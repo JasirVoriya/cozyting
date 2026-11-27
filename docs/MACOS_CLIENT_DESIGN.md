@@ -27,7 +27,7 @@
 | **常用音源管理与热切** | 枚举本机 App、高清图标、拖动排序、不断箱热切 | **`NSWorkspace` 完整支持**（高清原图标、排序、点击唤起、不断箱热切） | 受沙箱限制不支持 |
 | **自动识别正在播放音源** | `MediaSession` 播放状态上升沿 | Core Audio `kAudioProcessPropertyIsRunningOutput` 进程发声上升沿 + 白名单防抖 | 不支持 |
 | **「正在播放」封面/进度** | 通知监听统一读取任意第三方 App | **分层降级**（应对 macOS 15.4+ `mediaremoted` 权限封锁）：AppleScript 适配 Apple Music/Spotify；其余 App 诚实展示音源卡片 + 系统媒体键控制 | 沙箱降级展示 |
-| **快捷交互形态** | 控制中心磁贴 + 透明悬浮控制卡 + 常驻通知 | **顶部菜单栏常驻图标 + 毛玻璃悬浮控制卡** + 菜单栏滚轮调音量 + 可选主窗口 | `ControlWidget` + Deep Link `.sheet` |
+| **快捷交互形态** | 控制中心磁贴 + 透明悬浮控制卡 + 常驻通知 | **顶部菜单栏纯常驻图标（零 Dock 图标）+ 毛玻璃悬浮控制卡** + 菜单栏滚轮调音量 + 独立设置/日志/更新窗 | `ControlWidget` + Deep Link `.sheet` |
 | **DRM 加密内容** | 尊重 `allowAudioPlaybackCapture="false"`，不绕过 | **尊重 FairPlay / Widevine 内容保护，不绕过**，实测结果逐项登记进 `COMPATIBILITY.md` | FairPlay DRM 会被系统静音 |
 
 ### 1.3 明确「不做」清单（防止范围蔓延）
@@ -41,19 +41,19 @@
 
 ## 二、产品形态与界面雏形（对齐 `design/UI_SPEC.md` Style B）
 
-采用 **「Menu Bar 优先（90% 高频操作在悬浮卡完成） + 按需独立窗口（管理/设置/日志）」** 的原生桌面形态，严格消费 [`design/tokens.json`](../design/tokens.json) 明暗双主题色板与 `design/icons/*.svg` 线性矢量图标。
+采用 **「纯菜单栏常驻工具（100% 日常控制在悬浮卡完成，全程 `.accessory` 零 Dock 图标）+ 按需独立设置/日志/更新窗口」** 的原生桌面形态，严格消费 [`design/tokens.json`](../design/tokens.json) 明暗双主题色板与 `design/icons/*.svg` 线性矢量图标。
 
-### 2.1 顶部菜单栏图标（`MenuBarExtra`）
+### 2.1 顶部菜单栏图标（`NSStatusItem` + `NSPopover`）
 - 图标：复用新版 F2「深夜亮灯小屋 + 垂尾小猫」单色真镂空模板图标（Template Image），待机常规单色，投送中切换活跃态（带微高亮/计数提示）；
-- 左键点击：直接在当前桌面或全屏应用上方弹出毛玻璃悬浮控制卡（`NSPopover` / `MenuBarExtra(.window)`）；
+- 左键点击：直接在当前桌面或全屏应用上方弹出毛玻璃悬浮控制卡（`NSPopover`）；手动启动或再次点击应用图标时自动展开控制卡，避免无 Dock 图标形态下的“无反应”困惑；
 - 鼠标悬停菜单栏图标滚动滚轮：按步进 ±`5%` 快速调节投送总音量（跨安全上限仍触发高音量二次确认），无需额外辅助功能权限；
-- 右键菜单：提供快速暂停/恢复、切回本机播放、打开主窗口、偏好设置、退出应用。
+- 右键菜单：提供快速暂停/恢复、切回本机播放、偏好设置、退出应用。
 
-### 2.2 核心界面：菜单栏毛玻璃悬浮控制卡（宽 `352pt`）
+### 2.2 核心界面：菜单栏毛玻璃悬浮控制卡（宽 `356pt`）
 
 ```text
 ┌───────────────────────────────────────────────────┐
-│ 窝爱听   ● 投送中 · 2 台          [均衡 400ms ▾] ⚙ │  ← 顶栏：状态胶囊 / 4档延迟热切 / 设置与主窗入口
+│ 窝爱听   ● 投送中 · 2 台          [均衡 400ms ▾] ⚙ │  ← 顶栏：状态胶囊 / 4档延迟热切 / 设置入口
 ├───────────────────────────────────────────────────┤
 │ [非阻塞更新轻提示条：发现新版本 vX.Y.Z · 查看 · ×] │  ← 按需显示，点击 × 按 tag 持久化关闭
 ├───────────────────────────────────────────────────┤
@@ -74,16 +74,15 @@
 └───────────────────────────────────────────────────┘
 ```
 
-### 2.3 配套独立窗口（按需打开，不抢占桌面）
-1. **可选独立主窗口**：复用四段式信息架构，提供专辑封面柔和氛围底（`.ultraThinMaterial`）与更宽裕的多音箱/音源管理视图。
-2. **常用音源管理页**：经 `NSWorkspace` 枚举 `/Applications` 与运行中音频应用、展示高清原图标、支持自由增删与拖动排序、为每个常用音源提供独立「发声自动识别」开关，点击即可唤起对应软件。
-3. **设置窗口（与 Android 1:1 对齐的 4 张分组卡片）**：
+### 2.3 内联子视图与配套独立窗口（按需打开，不抢占桌面）
+1. **常用音源管理（Popover 内联切换）**：经 `NSWorkspace` 枚举 `/Applications` 与运行中音频应用、展示高清原图标、支持搜索与自由增删/拖动排序、为每个常用音源提供独立「发声自动识别」开关，点击即可唤起对应软件，全程留在 Popover 内不中断投送。
+2. **设置窗口（与 Android 1:1 对齐的 4 张分组卡片，全程保持 `.accessory` 无 Dock 图标）**：
    - **外观与发现**：三段式主题 `[跟随系统 | 浅色 | 深色]`、四段式语言 `[跟随系统 | 简体中文 | English | 日本語]`、显示全部发现设备开关、重新扫描入口；
    - **音频与系统权限**：「系统音频录制」权限实时状态与直达系统设置入口、投送时单 App 本机静音开关、高音量保护（默认开 / 上限 `60%` / `30%–90%` 步进 `5%`）、发声自动识别总开关、可选硬件音量键（F11/F12）接管开关（附辅助功能权限说明）；
    - **连接与调试**：直出「运行日志」入口（附本地日志体积）、折叠高级区（手动添加音箱 IP、音源模式：选定 App / 测试静音、自定义播放延迟 `ms`、房间参考模式、认证模式）；
    - **关于窝爱听**：居中 F2 品牌头 + 版本号、`检查更新`、`接收测试版更新` 开关、`版本发布与更新日志` 外链、`赞赏支持`（受 `ENABLE_SPONSOR_ENTRY` 宏控制，Style B 静态赞赏卡片，无支付 SDK 与弹窗推销）。
-4. **本地运行日志窗口（`LogViewerView`）**：结构化时间线（日分割线 + 级别/来源色条 + `key=value` 胶囊 + 长 JSON 折叠格式化）与原始文本切换、关键词搜索、一键导出 `.txt` 与清空。
-5. **Style B 更新详情弹窗**：消费 L1 `cozyting_update_evaluate_json` 返回的 `(current_version, target_version]` 跨版本日志，结构化渲染导语块、三语分组徽标与嵌套缩进，支持 SHA-256 校验与 DMG 下载打开。
+3. **本地运行日志窗口（`LogViewerView`）**：结构化时间线（日分割线 + 级别/来源色条 + `key=value` 胶囊 + 长 JSON 折叠格式化）与原始文本切换、关键词搜索、一键导出 `.txt` 与清空。
+4. **独立 Style B 更新详情窗口**：由 `AppDelegate` 托管独立毛玻璃窗口（避免在 `NSPopover` 内弹出 `.sheet` 被裁切或误关），消费 L1 `cozyting_update_evaluate_json` 返回的 `(current_version, target_version]` 跨版本日志，结构化渲染导语块、三语分组徽标与嵌套缩进，支持 SHA-256 校验与 DMG 下载打开。
 
 ---
 
@@ -193,7 +192,7 @@ cozyting_engine_push_aac(handle, ptr, len)
 - [x] **M4 · 菜单栏常驻图标、毛玻璃悬浮控制卡与 Style B 明暗双主题**
   - **交付物**：
     - `CozyTingDesignKit`：`CozyTingIcons`（28 个语义图标 + F2 深夜亮灯小屋垂尾小猫 `evenOdd` 矢量标）、`StyleBComponents`（4pt 细轨道 `CozyVolumeTrackSlider` 防轮询打断拖动、`CozyStatusBadge`、Style B 亮卡反显 `CozyDeviceRowCard`、`CozyHighVolumeConfirmView`）与 `PlatformAdapters`（18pt Template 菜单栏图标生成与明暗色板映射）；
-    - `apple/macOS/Sources/UI/`：`MenuBarStatusController`（`NSStatusItem` + `NSPopover` 352pt 悬浮卡 + 右键菜单 + 悬停图标滚轮调音量）、`PopoverControlCardView`（四段式毛玻璃控制卡）与 `MainWindowView`（可选独立主窗口 + 跟随系统/浅色/深色切换）。
+    - `apple/macOS/Sources/UI/`：`MenuBarStatusController`（`NSStatusItem` + `NSPopover` `356pt` 悬浮卡 + 右键菜单 + 悬停图标滚轮调音量 + 启动/重开自动展开）与 `PopoverControlCardView`（四段式毛玻璃控制卡，纯菜单栏 `.accessory` 形态、不保留冗余独立主窗口）。
   - **验收**：`cargo test --workspace` + C11 校验 + `swift test`（含 `CozyTingDesignKitTests` 图标/矢量/主题单测）+ `./scripts/build-macos.sh` Release 构建全绿。（注：浅/深/跟随系统实机桌面视觉与真机滑块手势流畅度待人工交互验收。）
 
 - [x] **M5 · 音量持久化、高音量二次确认、上次组合一键恢复与 4 档延迟热切**
@@ -220,7 +219,7 @@ cozyting_engine_push_aac(handle, ptr, len)
 - [x] **M8 · 中/英/日三语 i18n、本地运行日志查看导出与设置/关于页**
   - **交付物**：
     - `CozyTingDesignKit`：`CozyTingL10n`（`L10nKey` 全量三语词典 + 即时应用内语言切换 + 品牌名与 `MiPlay` 解耦）、`Resources/Localizable.xcstrings`、`CozyLogViewerView`（4 段筛选 / 搜索 / 结构化时间线与原始模式 / 日期分割线 / `key=value` 胶囊 / 长 JSON 折叠格式化 / `.txt` 导出 / 复制 / 二次确认清空）、`CozyAboutView`（F2 居中品牌头 / 检查更新 / Beta 开关 / Releases 外链 / `ENABLE_SPONSOR_ENTRY` 静态赞赏码弹窗）及 `LocalizationM8Tests`（100% 三语键完整性校验）；
-    - `apple/macOS`：4 组卡片 `SettingsWindowView`（外观与发现 / 音频与系统权限 / 连接与调试含运行日志入口与折叠高级项 / 关于窝爱听），全量界面（菜单栏菜单、悬浮卡、主窗口、音源管理、延迟引导）接入三语词典，零硬编码残留。
+    - `apple/macOS`：4 组卡片 `SettingsWindowView`（外观与发现 / 音频与系统权限 / 连接与调试含运行日志入口与折叠高级项 / 关于窝爱听），全量界面（菜单栏菜单、悬浮卡、内联音源管理、延迟引导、独立更新窗口）接入三语词典，零硬编码残留。
   - **验收**：`cargo test --workspace` + C11 校验 + `swift test`（含 `LocalizationM8Tests`）+ `./scripts/build-macos.sh` Release 构建全绿。（注：中/英/日三语桌面实机排版与导出日志交互验收待人工确认。）
 
 - [x] **M9 · 透明版本更新、DMG 打包签名公证、CI 门禁与公开文档同步**

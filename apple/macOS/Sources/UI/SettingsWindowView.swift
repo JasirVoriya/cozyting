@@ -9,6 +9,7 @@ public struct SettingsWindowView: View {
     public let updateService: UpdateService
     public let onAppearanceChanged: (ThemeMode) -> Void
     public let onLanguageChanged: ((AppLanguage) -> Void)?
+    public let onOpenUpdateDetail: ((UpdateDecision) -> Void)?
 
     @Environment(\.colorScheme) private var systemColorScheme
     @State private var showAdvancedDebug: Bool = false
@@ -27,12 +28,14 @@ public struct SettingsWindowView: View {
         coordinator: CastCoordinator,
         updateService: UpdateService,
         onAppearanceChanged: @escaping (ThemeMode) -> Void,
-        onLanguageChanged: ((AppLanguage) -> Void)? = nil
+        onLanguageChanged: ((AppLanguage) -> Void)? = nil,
+        onOpenUpdateDetail: ((UpdateDecision) -> Void)? = nil
     ) {
         self.coordinator = coordinator
         self.updateService = updateService
         self.onAppearanceChanged = onAppearanceChanged
         self.onLanguageChanged = onLanguageChanged
+        self.onOpenUpdateDetail = onOpenUpdateDetail
     }
 
     private var lang: AppLanguage { coordinator.appLanguage }
@@ -416,6 +419,11 @@ public struct SettingsWindowView: View {
             customDelayText = newDelay == 0 ? "" : "\(newDelay)"
             customDelayFeedback = nil
         }
+        .onChange(of: coordinator.hasUpdateBadge) { _, _ in
+            Task {
+                updateState = await updateService.state
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             accessibilityGranted = HardwareVolumeKeyInterceptor.isAccessibilityGranted()
         }
@@ -448,7 +456,7 @@ public struct SettingsWindowView: View {
                     Task {
                         if hasNewUpdate, case .ready(let decision, _, _) = updateState {
                             showAboutSheet = false
-                            coordinator.presentUpdateSheet(decision, host: .settings)
+                            onOpenUpdateDetail?(decision)
                         } else {
                             let next = await updateService.checkManually()
                             updateState = next
@@ -456,7 +464,7 @@ public struct SettingsWindowView: View {
                             if case .ready(let decision, _, _) = next,
                                decision.status == .updateAvailable {
                                 showAboutSheet = false
-                                coordinator.presentUpdateSheet(decision, host: .settings)
+                                onOpenUpdateDetail?(decision)
                             }
                         }
                     }
@@ -475,32 +483,6 @@ public struct SettingsWindowView: View {
                 onSaveAlipayQR: { saveBundledQRToDownloads(named: "alipay-tip", outName: "cozyting-alipay-tip.png") },
                 onClose: { showAboutSheet = false }
             )
-        }
-        .sheet(
-            isPresented: Binding(
-                get: { coordinator.presentedUpdateTarget?.host == .settings },
-                set: { if !$0 { coordinator.dismissUpdateSheet() } }
-            )
-        ) {
-            if let target = coordinator.presentedUpdateTarget, target.host == .settings {
-                let decision = target.decision
-                CozyUpdateDetailSheetView(
-                    decision: decision,
-                    language: lang,
-                    palette: palette,
-                    onOpenReleasePage: { url in NSWorkspace.shared.open(url) },
-                    onOpenDownloadedDMG: { url in
-                        NSWorkspace.shared.activateFileViewerSelecting([url])
-                    },
-                    onSkipVersion: {
-                        Task {
-                            await coordinator.skipUpdateVersion(decision.latestTag)
-                            updateState = await updateService.state
-                        }
-                    },
-                    onDismiss: { coordinator.dismissUpdateSheet() }
-                )
-            }
         }
     }
 

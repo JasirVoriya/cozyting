@@ -145,16 +145,16 @@
   - iOS 18+ 在系统控制中心通过 `ControlWidget`（WidgetKit）提供对等「CozyTing / 窝爱听」快捷控制项，支持点击 Deep Link 呼出 App 内轻量 `.sheet` / `.presentationDetents([.medium, .large])` 悬浮控制卡（复用主界面的正在播放卡、总音量条与样式 B 音箱列表）；主界面底部在用户未关闭引导时提供对等的可关闭轻量添加指引条（受 iOS 限制无法一键弹窗添加控制中心项，点击展示手动编辑控制中心步骤）。
   - 受 iOS 沙箱与 `ControlWidget` 交互限制，iOS 无法在第三方 App 画面上方直接叠透底层页面级浮窗，也无法通过 `ControlWidget` 跳过系统 `RPSystemBroadcastPickerView` 首次录屏授权弹窗；需统一由 Deep Link 唤起 App 轻量控制面板承载。
 
-## 8. macOS 端视觉与交互映射（Menu Bar 优先 · `apple/` 方案 A）
+## 8. macOS 端视觉与交互映射（纯菜单栏常驻形态 · `apple/` 方案 A）
 
 > 完整产品雏形、架构与 M1–M9 任务清单见 [`docs/MACOS_CLIENT_DESIGN.md`](../docs/MACOS_CLIENT_DESIGN.md)，工程红线见 [`apple/AGENTS.md`](../apple/AGENTS.md)。
 
 - **主入口形态（对应移动端控制中心磁贴 + 悬浮卡 + 常驻通知）**：
-  - 顶部菜单栏常驻新版 F2「深夜亮灯小屋 + 垂尾小猫」单色模板图标（Template Image），待机常规单色、投送中呈现活跃态；鼠标悬停图标支持滚轮按 ±`5%` 快速调节投送总音量（跨安全上限仍触发 Style B 高音量二次确认）。
-  - 左键点击在任意桌面或全屏应用上方直接弹出毛玻璃悬浮控制卡（宽约 `352pt`，复用 `CozyTingDesignKit` 共享组件，承载四段式核心高频操作：顶栏与 4 档延迟胶囊 / 正在播放与总音量 / 单 App 常用音源快捷胶囊 / 输出设备多选与行内独立音量）；右键菜单提供快捷暂停/恢复、切回本机、打开完整主窗口、设置与退出。
+  - 全程以 `LSUIElement` / `.accessory` 纯菜单栏常驻运行（无 Dock 图标、无冗余独立主窗口）；顶部菜单栏常驻新版 F2「深夜亮灯小屋 + 垂尾小猫」单色模板图标（Template Image），待机常规单色、投送中呈现活跃态；鼠标悬停图标支持滚轮按 ±`5%` 快速调节投送总音量（跨安全上限仍触发 Style B 高音量二次确认）。
+  - 左键点击（以及用户手动启动或再次点击应用图标）在任意桌面或全屏应用上方直接弹出毛玻璃悬浮控制卡（宽 `356pt`，动态适配设备列表高度至 `360pt`，复用 `CozyTingDesignKit` 共享组件，承载四段式核心高频操作：顶栏与 4 档延迟胶囊 / 正在播放与总音量 / 单 App 常用音源快捷胶囊与内联管理 / 输出设备多选与行内独立音量）；右键菜单提供快捷暂停/恢复、切回本机、设置与退出。
 - **视觉主题与品牌一致性**：
   - 严格消费 `design/tokens.json` 的 Style B 深/浅色语义色板与 `design/icons/*.svg`（设为 Template Image），支持 `跟随系统 / 浅色 / 深色` 三态切换与 `zh-CN / en / ja` 三语（集中收口在 `CozyTingDesignKit` 的 `Localizable.xcstrings`）。
-  - 悬浮卡与可选主窗口采用原生 `.ultraThinMaterial` 毛玻璃与专辑封面柔和氛围底；设备行选中反显、高音量琥珀告警轨道、跨版本结构化更新日志弹窗与结构化时间线日志页（`LogViewerView`）与 Android 保持 1:1 语义一致。
+  - 悬浮卡与独立设置 / 日志 / 更新窗口采用原生 `NSVisualEffectView` behind-window 毛玻璃材质；设备行选中反显、高音量琥珀告警轨道、跨版本结构化更新日志独立窗口（避免在 `NSPopover` 内弹出 `.sheet` 裁切或误关）与结构化时间线日志页（`LogViewerView`）与 Android 保持 1:1 语义一致。
 - **平台能力与诚实降级边界（macOS 14.2+）**：
   - **单 App 捕获与本机静音**：直接通过原生 Core Audio Process Tap + `CATapDescription(.mutedWhenTapped)` 实现真·单 App 隔离与真·单 App 本机静音，无需无线调试配对向导，设置页仅保留「系统音频录制」权限状态引导与静音开关。
   - **常用音源管理**：通过 `NSWorkspace` 完整支持应用枚举、高清原图标、拖动排序、点击唤起与不断箱热切，配合 `kAudioProcessPropertyIsRunningOutput` 实现发声自动识别热切。

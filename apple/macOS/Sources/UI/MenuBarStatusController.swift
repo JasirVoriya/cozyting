@@ -7,14 +7,14 @@ import SwiftUI
 /// Native `NSStatusItem` + `NSPopover` controller for macOS 14.2+.
 ///
 /// Delivers `docs/MACOS_CLIENT_DESIGN.md` §2.1:
-/// - Left-click toggles the `352pt` frosted-glass Style B popover directly above any Space/fullscreen app.
-/// - Right-click opens a native context menu (Pause/Resume, Switch to Mac, Open Main Window, Settings, Quit).
+/// - Left-click toggles the `356pt` frosted-glass Style B popover directly above any Space/fullscreen app.
+/// - Right-click opens a native context menu (Pause/Resume, Switch to Mac, Settings, Quit).
 /// - Scroll-wheel over the status bar icon adjusts master volume by ±5% with zero Accessibility permissions.
 @MainActor
 public final class MenuBarStatusController: NSObject, NSPopoverDelegate {
     private let castCoordinator: CastCoordinator
-    private let onOpenMainWindow: () -> Void
     private let onOpenSettings: () -> Void
+    private let onOpenUpdateDetail: (UpdateDecision) -> Void
 
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
@@ -23,12 +23,12 @@ public final class MenuBarStatusController: NSObject, NSPopoverDelegate {
 
     public init(
         castCoordinator: CastCoordinator,
-        onOpenMainWindow: @escaping () -> Void,
-        onOpenSettings: @escaping () -> Void
+        onOpenSettings: @escaping () -> Void,
+        onOpenUpdateDetail: @escaping (UpdateDecision) -> Void
     ) {
         self.castCoordinator = castCoordinator
-        self.onOpenMainWindow = onOpenMainWindow
         self.onOpenSettings = onOpenSettings
+        self.onOpenUpdateDetail = onOpenUpdateDetail
         super.init()
         setupStatusItem()
         setupPopover()
@@ -53,6 +53,32 @@ public final class MenuBarStatusController: NSObject, NSPopoverDelegate {
 
     public func closePopover() {
         popover.performClose(nil)
+    }
+
+    /// Shows the control popover anchored to the menu bar icon (idempotent if already open).
+    public func showPopover() {
+        guard !isInvalidated, let button = statusItem?.button, button.window != nil else { return }
+        if popover.isShown {
+            NSApp.activate(ignoringOtherApps: true)
+            popover.contentViewController?.view.window?.makeKeyAndOrderFront(nil)
+            return
+        }
+        presentPopover(relativeTo: button)
+    }
+
+    /// Presents the popover shortly after launch once `NSStatusBar` finishes laying out the status item window.
+    public func showPopoverAfterLaunch() {
+        Task { @MainActor [weak self] in
+            guard let self, !self.isInvalidated else { return }
+            for _ in 0..<8 {
+                if self.statusItem?.button?.window != nil {
+                    self.showPopover()
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(60))
+            }
+            self.showPopover()
+        }
     }
 
     public func refreshStatusIcon() {
@@ -84,14 +110,13 @@ public final class MenuBarStatusController: NSObject, NSPopoverDelegate {
         popover.delegate = self
         let rootView = PopoverControlCardView(
             coordinator: castCoordinator,
-            isEmbeddedInMainWindow: false,
-            onOpenMainWindow: { [weak self] in
-                self?.closePopover()
-                self?.onOpenMainWindow()
-            },
             onOpenSettings: { [weak self] in
                 self?.closePopover()
                 self?.onOpenSettings()
+            },
+            onOpenUpdateDetail: { [weak self] decision in
+                self?.closePopover()
+                self?.onOpenUpdateDetail(decision)
             }
         )
         let hosting = NSHostingController(rootView: rootView)
@@ -118,14 +143,18 @@ public final class MenuBarStatusController: NSObject, NSPopoverDelegate {
         if popover.isShown {
             popover.performClose(nil)
         } else {
-            NSApp.activate(ignoringOtherApps: true)
-            castCoordinator.sourceCatalog.refreshCatalog()
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            popover.contentViewController?.view.window?.makeKey()
-            popover.contentViewController?.view.window?.makeFirstResponder(nil)
-            Task { [weak self] in
-                await self?.castCoordinator.discoverDevicesIfStale(minInterval: 30)
-            }
+            presentPopover(relativeTo: button)
+        }
+    }
+
+    private func presentPopover(relativeTo button: NSStatusBarButton) {
+        NSApp.activate(ignoringOtherApps: true)
+        castCoordinator.sourceCatalog.refreshCatalog()
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
+        popover.contentViewController?.view.window?.makeFirstResponder(nil)
+        Task { [weak self] in
+            await self?.castCoordinator.discoverDevicesIfStale(minInterval: 30)
         }
     }
 
@@ -166,14 +195,6 @@ public final class MenuBarStatusController: NSObject, NSPopoverDelegate {
             menu.addItem(stopItem)
             menu.addItem(.separator())
         }
-
-        let mainItem = NSMenuItem(
-            title: CozyTingL10n.format(.menuOpenApp, language: lang, appName),
-            action: #selector(menuOpenMainWindow),
-            keyEquivalent: ""
-        )
-        mainItem.target = self
-        menu.addItem(mainItem)
 
         let settingsItem = NSMenuItem(
             title: CozyTingL10n.text(.menuSettings, language: lang),
@@ -235,10 +256,6 @@ public final class MenuBarStatusController: NSObject, NSPopoverDelegate {
 
     @objc private func menuStopCast() {
         Task { await castCoordinator.selectThisDevice() }
-    }
-
-    @objc private func menuOpenMainWindow() {
-        onOpenMainWindow()
     }
 
     @objc private func menuOpenSettings() {

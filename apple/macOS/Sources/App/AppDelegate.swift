@@ -14,10 +14,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private(set) lazy var updateService = UpdateService(preferences: preferences)
 
     private var menuBarController: MenuBarStatusController?
-    private var mainWindowController: NSWindowController?
     private var settingsWindowController: NSWindowController?
+    private var updateWindowController: NSWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
         MuteGuard.shared.installTerminationHooks()
         logManager.initializeCoreLog()
         CozyTingCoreBridge.setVolumeGuardPolicy(
@@ -30,18 +31,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         menuBarController = MenuBarStatusController(
             castCoordinator: castCoordinator,
-            onOpenMainWindow: { [weak self] in
-                self?.openMainWindow()
-            },
             onOpenSettings: { [weak self] in
                 self?.openSettingsWindow()
+            },
+            onOpenUpdateDetail: { [weak self] decision in
+                self?.openUpdateWindow(decision: decision)
             }
         )
 
-        logManager.runtimeLogger.info(tag: "App", "CozyTingMac launched (Native macOS Frosted Glass)")
+        logManager.runtimeLogger.info(tag: "App", "CozyTingMac launched (Menu Bar Utility · Frosted Glass)")
         castCoordinator.refreshWifiFrequency()
 
-        openMainWindow()
+        // Present the menu bar popover on manual launch so users immediately see where CozyTing lives.
+        menuBarController?.showPopoverAfterLaunch()
 
         Task { [weak self] in
             guard let self else { return }
@@ -52,8 +54,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        openMainWindow()
-        return true
+        menuBarController?.showPopover()
+        return false
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -78,63 +80,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    func openMainWindow() {
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
-
-        if let existing = mainWindowController?.window {
-            existing.title = BrandStrings.appDisplayName(for: castCoordinator.appLanguage)
-            if existing.isMiniaturized {
-                existing.deminiaturize(nil)
-            }
-            existing.makeKeyAndOrderFront(nil)
-            castCoordinator.setMainWindowVisible(true)
-            castCoordinator.sourceCatalog.refreshCatalog()
-            return
-        }
-
-        let title = BrandStrings.appDisplayName(for: castCoordinator.appLanguage)
-        let content = MainWindowView(
-            coordinator: castCoordinator,
-            onOpenSettings: { [weak self] in
-                self?.openSettingsWindow()
-            },
-            onAppearanceChanged: { [weak self] mode in
-                self?.applyAppAppearance(mode)
-            }
-        )
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 420, height: 650),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        let hosting = NSHostingController(rootView: content)
-        hosting.sizingOptions = [.minSize]
-        window.title = title
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.isMovableByWindowBackground = true
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.contentViewController = hosting
-        window.setContentSize(NSSize(width: 420, height: 650))
-        window.contentMinSize = NSSize(width: 390, height: 540)
-        window.isReleasedWhenClosed = false
-        window.delegate = self
-        window.center()
-        let controller = NSWindowController(window: window)
-        mainWindowController = controller
-        controller.showWindow(nil)
-        window.makeKeyAndOrderFront(nil)
-    }
-
     func openSettingsWindow() {
-        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
 
         if let existing = settingsWindowController?.window {
             existing.title = CozyTingL10n.text(.settingsTitle, language: castCoordinator.appLanguage)
+            if existing.isMiniaturized {
+                existing.deminiaturize(nil)
+            }
             existing.makeKeyAndOrderFront(nil)
             return
         }
@@ -147,6 +100,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             },
             onLanguageChanged: { [weak self] lang in
                 self?.refreshWindowTitles(for: lang)
+            },
+            onOpenUpdateDetail: { [weak self] decision in
+                self?.openUpdateWindow(decision: decision)
             }
         )
         let window = NSWindow(
@@ -173,55 +129,110 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
-    func refreshWindowTitles(for language: AppLanguage) {
-        mainWindowController?.window?.title = BrandStrings.appDisplayName(for: language)
-        settingsWindowController?.window?.title = CozyTingL10n.text(.settingsTitle, language: language)
-    }
+    func openUpdateWindow(decision: UpdateDecision) {
+        NSApp.activate(ignoringOtherApps: true)
 
-    // MARK: - NSWindowDelegate
-
-    func windowWillClose(_ notification: Notification) {
-        let closingWindow = notification.object as? NSWindow
-        if closingWindow === mainWindowController?.window {
-            castCoordinator.setMainWindowVisible(false)
-        }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let mainVisible = (self.mainWindowController?.window != closingWindow)
-                && (self.mainWindowController?.window?.isVisible == true)
-            let settingsVisible = (self.settingsWindowController?.window != closingWindow)
-                && (self.settingsWindowController?.window?.isVisible == true)
-            if !mainVisible && !settingsVisible {
-                NSApp.setActivationPolicy(.accessory)
+        let title = CozyTingL10n.text(.updateDialogTitle, language: castCoordinator.appLanguage)
+        let content = UpdateDetailWindowContainerView(
+            coordinator: castCoordinator,
+            decision: decision,
+            onSkipVersion: { [weak self] tag in
+                guard let self else { return }
+                Task { @MainActor in
+                    await self.castCoordinator.skipUpdateVersion(tag)
+                    self.updateWindowController?.close()
+                }
+            },
+            onDismiss: { [weak self] in
+                self?.updateWindowController?.close()
             }
+        )
+
+        if let existing = updateWindowController?.window {
+            let hosting = NSHostingController(rootView: content)
+            hosting.sizingOptions = [.minSize]
+            existing.title = title
+            existing.contentViewController = hosting
+            if existing.isMiniaturized {
+                existing.deminiaturize(nil)
+            }
+            existing.makeKeyAndOrderFront(nil)
+            return
         }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 470),
+            styleMask: [.titled, .closable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        let hosting = NSHostingController(rootView: content)
+        hosting.sizingOptions = [.minSize]
+        window.title = title
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.contentViewController = hosting
+        window.setContentSize(NSSize(width: 460, height: 470))
+        window.contentMinSize = NSSize(width: 420, height: 360)
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center()
+        let controller = NSWindowController(window: window)
+        updateWindowController = controller
+        controller.showWindow(nil)
+        window.makeKeyAndOrderFront(nil)
     }
 
-    func windowDidMiniaturize(_ notification: Notification) {
-        if (notification.object as? NSWindow) === mainWindowController?.window {
-            castCoordinator.setMainWindowVisible(false)
-        }
+    func refreshWindowTitles(for language: AppLanguage) {
+        settingsWindowController?.window?.title = CozyTingL10n.text(.settingsTitle, language: language)
+        updateWindowController?.window?.title = CozyTingL10n.text(.updateDialogTitle, language: language)
+    }
+}
+
+/// Standalone translucent window wrapper for `CozyUpdateDetailSheetView`, avoiding SwiftUI `.sheet`
+/// clipping or transient dismissal inside `NSPopover`.
+private struct UpdateDetailWindowContainerView: View {
+    @Bindable var coordinator: CastCoordinator
+    let decision: UpdateDecision
+    let onSkipVersion: (String) -> Void
+    let onDismiss: () -> Void
+
+    @Environment(\.colorScheme) private var systemColorScheme
+
+    private var effectiveScheme: ColorScheme {
+        PlatformAdapters.preferredColorScheme(for: coordinator.themeMode) ?? systemColorScheme
     }
 
-    func windowDidDeminiaturize(_ notification: Notification) {
-        if (notification.object as? NSWindow) === mainWindowController?.window {
-            castCoordinator.setMainWindowVisible(true)
-            castCoordinator.sourceCatalog.refreshCatalog()
-        }
+    private var palette: DesignTokens.ThemePalette {
+        DesignTokens.ThemePalette.palette(for: effectiveScheme)
     }
 
-    // MARK: - NSApplicationDelegate Visibility
+    var body: some View {
+        ZStack {
+            VisualEffectBackground(
+                material: .underWindowBackground,
+                blendingMode: .behindWindow,
+                state: .followsWindowActiveState
+            )
+            .ignoresSafeArea()
 
-    func applicationDidHide(_ notification: Notification) {
-        castCoordinator.setMainWindowVisible(false)
-    }
-
-    func applicationDidUnhide(_ notification: Notification) {
-        if let window = mainWindowController?.window,
-           window.isVisible,
-           !window.isMiniaturized {
-            castCoordinator.setMainWindowVisible(true)
-            castCoordinator.sourceCatalog.refreshCatalog()
+            CozyUpdateDetailSheetView(
+                decision: decision,
+                language: coordinator.appLanguage,
+                palette: palette,
+                onOpenReleasePage: { url in NSWorkspace.shared.open(url) },
+                onOpenDownloadedDMG: { url in
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                },
+                onSkipVersion: { onSkipVersion(decision.latestTag) },
+                onDismiss: onDismiss
+            )
+            .padding(.top, 12)
         }
+        .frame(minWidth: 420, idealWidth: 460)
+        .preferredColorScheme(PlatformAdapters.preferredColorScheme(for: coordinator.themeMode))
     }
 }

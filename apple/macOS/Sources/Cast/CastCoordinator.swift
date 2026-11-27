@@ -14,7 +14,7 @@ public struct PendingVolumeConfirmation: Sendable, Equatable, Identifiable {
     public let safeLimit: Int
 }
 
-/// Actionable, localized user-facing error banner displayed in Popover & Main Window.
+/// Actionable, localized user-facing error banner displayed in the menu bar popover.
 public struct CastErrorNotice: Sendable, Equatable {
     public enum Action: Sendable, Equatable {
         case none
@@ -35,30 +35,11 @@ public struct CastErrorNotice: Sendable, Equatable {
     }
 }
 
-/// Host surface presenting the update detail sheet (`P1-6`, `P2-12`).
-public enum UpdateSheetHost: Sendable, Equatable {
-    case mainWindow
-    case popover
-    case settings
-}
-
-/// Host-scoped update detail sheet presentation state (`P1-6`).
-public struct UpdateSheetPresentation: Sendable, Equatable, Identifiable {
-    public let id = UUID()
-    public let decision: UpdateDecision
-    public let host: UpdateSheetHost
-
-    public init(decision: UpdateDecision, host: UpdateSheetHost) {
-        self.decision = decision
-        self.host = host
-    }
-}
-
 /// Central `@MainActor` coordinator integrating L1 discovery, multi-speaker sync engine,
 /// `ProcessTapAudioEngine`, 1 Hz stats polling, and volume / delay / source state.
 ///
 /// All blocking L1 and Core Audio HAL calls execute on dedicated background queues,
-/// keeping the macOS menu bar, popover, and windows strictly responsive.
+/// keeping the macOS menu bar, popover, and settings/update windows strictly responsive.
 @MainActor
 @Observable
 public final class CastCoordinator {
@@ -105,17 +86,7 @@ public final class CastCoordinator {
     public var pendingVolumeConfirmation: PendingVolumeConfirmation?
     public private(set) var availableUpdateBanner: UpdateDecision?
     public private(set) var hasUpdateBadge: Bool = false
-    public var presentedUpdateTarget: UpdateSheetPresentation?
-    public var presentedUpdateDecision: UpdateDecision? {
-        get { presentedUpdateTarget?.decision }
-        set {
-            if let newValue {
-                presentedUpdateTarget = UpdateSheetPresentation(decision: newValue, host: .mainWindow)
-            } else {
-                presentedUpdateTarget = nil
-            }
-        }
-    }
+    public private(set) var isPopoverVisible: Bool = false
 
     // MARK: - Internal Session Handles
 
@@ -127,8 +98,6 @@ public final class CastCoordinator {
     private var coldRetryTask: Task<Void, Never>?
     private var hasScheduledColdDiscoveryRetry: Bool = false
     private var lastDiscoveryUptime: TimeInterval = -.infinity
-    private var isMainWindowVisible: Bool = false
-    private var isPopoverVisible: Bool = false
     private var updateService: UpdateService?
     private var autoDetector: AudioSourceAutoDetector?
     private var hardwareVolumeKeyInterceptor: HardwareVolumeKeyInterceptor?
@@ -646,12 +615,6 @@ public final class CastCoordinator {
         }
     }
 
-    public func setMainWindowVisible(_ visible: Bool) {
-        guard isMainWindowVisible != visible else { return }
-        isMainWindowVisible = visible
-        updateNowPlayingPollingState()
-    }
-
     public func setPopoverVisible(_ visible: Bool) {
         guard isPopoverVisible != visible else { return }
         isPopoverVisible = visible
@@ -659,7 +622,7 @@ public final class CastCoordinator {
     }
 
     private var isUISurfaceVisible: Bool {
-        isMainWindowVisible || isPopoverVisible
+        isPopoverVisible
     }
 
     private func updateNowPlayingPollingState() {
@@ -938,14 +901,6 @@ public final class CastCoordinator {
         self.updateService = service
     }
 
-    public func presentUpdateSheet(_ decision: UpdateDecision, host: UpdateSheetHost) {
-        presentedUpdateTarget = UpdateSheetPresentation(decision: decision, host: host)
-    }
-
-    public func dismissUpdateSheet() {
-        presentedUpdateTarget = nil
-    }
-
     public func syncUpdatePresentation(from updateService: UpdateService) async {
         self.updateService = updateService
         availableUpdateBanner = await updateService.activeBannerDecision()
@@ -974,7 +929,6 @@ public final class CastCoordinator {
             availableUpdateBanner = nil
             hasUpdateBadge = false
         }
-        presentedUpdateTarget = nil
     }
 
     public func dismissUpdateBanner(using updateService: UpdateService) async {
@@ -990,7 +944,6 @@ public final class CastCoordinator {
         _ = await updateService.ignoreVersion(tag)
         availableUpdateBanner = nil
         hasUpdateBadge = false
-        presentedUpdateTarget = nil
     }
 
     // MARK: - Teardown (Strict 4-Step Deadlock-Free Stop)

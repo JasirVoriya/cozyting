@@ -3,7 +3,7 @@ import CozyTingCoreKit
 import CozyTingDesignKit
 import SwiftUI
 
-/// Native macOS Control Center frosted-glass control panel (`NSPopover` & translucent `MainWindow`).
+/// Native macOS Control Center frosted-glass menu bar control panel (`NSPopover`).
 public struct PopoverControlCardView: View {
     private enum InlineSubView {
         case main
@@ -12,33 +12,24 @@ public struct PopoverControlCardView: View {
     }
 
     @Bindable public var coordinator: CastCoordinator
-    public let isEmbeddedInMainWindow: Bool
-    public let onOpenMainWindow: () -> Void
     public let onOpenSettings: () -> Void
+    public let onOpenUpdateDetail: (UpdateDecision) -> Void
 
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.appearsActive) private var appearsActive
-    @State private var showLatencyGuideSheet: Bool = false
-    @State private var showSourcePickerSheet: Bool = false
     @State private var inlineSubView: InlineSubView = .main
 
     public init(
         coordinator: CastCoordinator,
-        isEmbeddedInMainWindow: Bool = false,
-        onOpenMainWindow: @escaping () -> Void,
-        onOpenSettings: @escaping () -> Void
+        onOpenSettings: @escaping () -> Void,
+        onOpenUpdateDetail: @escaping (UpdateDecision) -> Void
     ) {
         self.coordinator = coordinator
-        self.isEmbeddedInMainWindow = isEmbeddedInMainWindow
-        self.onOpenMainWindow = onOpenMainWindow
         self.onOpenSettings = onOpenSettings
+        self.onOpenUpdateDetail = onOpenUpdateDetail
     }
 
     private var lang: AppLanguage { coordinator.appLanguage }
-
-    private var updateSheetHost: UpdateSheetHost {
-        isEmbeddedInMainWindow ? .mainWindow : .popover
-    }
 
     private func t(_ key: L10nKey) -> String {
         CozyTingL10n.text(key, language: lang)
@@ -66,19 +57,25 @@ public struct PopoverControlCardView: View {
         return t(.statusIdle)
     }
 
+    private var estimatedDevicesListHeight: CGFloat {
+        let estimatedTotal: CGFloat = coordinator.visibleDevices.reduce(0) { sum, dev in
+            let rowHeight: CGFloat = (dev.selected && dev.kind != .thisDevice) ? 84 : 48
+            return sum + rowHeight + 6
+        }
+        return min(max(estimatedTotal, 165), 360)
+    }
+
     public var body: some View {
         ZStack {
-            if !isEmbeddedInMainWindow {
-                VisualEffectBackground(
-                    material: .popover,
-                    blendingMode: .behindWindow,
-                    state: .active
-                )
-                .ignoresSafeArea()
-            }
+            VisualEffectBackground(
+                material: .popover,
+                blendingMode: .behindWindow,
+                state: .active
+            )
+            .ignoresSafeArea()
 
             Group {
-                if !isEmbeddedInMainWindow && inlineSubView == .sourcePicker {
+                if inlineSubView == .sourcePicker {
                     AudioSourcePickerView(
                         coordinator: coordinator,
                         palette: palette,
@@ -86,7 +83,7 @@ public struct PopoverControlCardView: View {
                         embeddedInPopover: true,
                         onClose: { inlineSubView = .main }
                     )
-                } else if !isEmbeddedInMainWindow && inlineSubView == .latencyGuide {
+                } else if inlineSubView == .latencyGuide {
                     CozyLatencyGuideSheetView(
                         currentDelayMs: coordinator.delayMs,
                         wifiFrequencyMHz: coordinator.activeWifiFrequencyMHz,
@@ -188,58 +185,12 @@ public struct PopoverControlCardView: View {
                 .padding(18)
             }
         }
-        .frame(width: isEmbeddedInMainWindow ? nil : 356)
-        .frame(maxWidth: isEmbeddedInMainWindow ? .infinity : 356)
+        .frame(width: 356)
+        .frame(maxWidth: 356)
         .preferredColorScheme(PlatformAdapters.preferredColorScheme(for: coordinator.themeMode))
-        .sheet(isPresented: $showLatencyGuideSheet) {
-            CozyLatencyGuideSheetView(
-                currentDelayMs: coordinator.delayMs,
-                wifiFrequencyMHz: coordinator.activeWifiFrequencyMHz,
-                language: lang,
-                palette: palette,
-                onSelectDelayMs: { ms in
-                    Task { await coordinator.setPlaybackDelay(ms) }
-                },
-                onOpenSettings: {
-                    showLatencyGuideSheet = false
-                    onOpenSettings()
-                },
-                onClose: { showLatencyGuideSheet = false }
-            )
-        }
-        .sheet(isPresented: $showSourcePickerSheet) {
-            AudioSourcePickerView(
-                coordinator: coordinator,
-                palette: palette,
-                preferredWidth: 420,
-                onClose: { showSourcePickerSheet = false }
-            )
-        }
-        .sheet(
-            isPresented: Binding(
-                get: { coordinator.presentedUpdateTarget?.host == updateSheetHost },
-                set: {
-                    if !$0 && coordinator.presentedUpdateTarget?.host == updateSheetHost {
-                        coordinator.dismissUpdateSheet()
-                    }
-                }
-            )
-        ) {
-            if let target = coordinator.presentedUpdateTarget, target.host == updateSheetHost {
-                let decision = target.decision
-                CozyUpdateDetailSheetView(
-                    decision: decision,
-                    language: lang,
-                    palette: palette,
-                    onOpenReleasePage: { url in NSWorkspace.shared.open(url) },
-                    onOpenDownloadedDMG: { url in
-                        NSWorkspace.shared.activateFileViewerSelecting([url])
-                    },
-                    onSkipVersion: {
-                        Task { await coordinator.skipUpdateVersion(decision.latestTag) }
-                    },
-                    onDismiss: { coordinator.dismissUpdateSheet() }
-                )
+        .onChange(of: coordinator.isPopoverVisible) { _, visible in
+            if !visible {
+                inlineSubView = .main
             }
         }
         .background {
@@ -252,6 +203,10 @@ public struct PopoverControlCardView: View {
                     .keyboardShortcut("=", modifiers: [])
                 Button("") { Task { await coordinator.stepMasterVolume(by: -5) } }
                     .keyboardShortcut("-", modifiers: [])
+                Button("") { onOpenSettings() }
+                    .keyboardShortcut(",", modifiers: [.command])
+                Button("") { NSApp.terminate(nil) }
+                    .keyboardShortcut("q", modifiers: [.command])
             }
             .opacity(0)
             .allowsHitTesting(false)
@@ -267,7 +222,7 @@ public struct PopoverControlCardView: View {
                     latestTag: bannerDecision.latestTag,
                     language: lang,
                     palette: palette,
-                    onView: { coordinator.presentUpdateSheet(bannerDecision, host: updateSheetHost) },
+                    onView: { onOpenUpdateDetail(bannerDecision) },
                     onDismiss: {
                         Task { await coordinator.dismissUpdateBanner() }
                     }
@@ -279,40 +234,30 @@ public struct PopoverControlCardView: View {
             outputDevicesSection
         }
         .padding(.horizontal, 14)
-        .padding(.top, isEmbeddedInMainWindow ? 2 : 14)
+        .padding(.top, 14)
         .padding(.bottom, 14)
     }
 
     private func openSourcePicker() {
-        if isEmbeddedInMainWindow {
-            showSourcePickerSheet = true
-        } else {
-            inlineSubView = .sourcePicker
-        }
+        inlineSubView = .sourcePicker
     }
 
     private func openLatencyGuide() {
-        if isEmbeddedInMainWindow {
-            showLatencyGuideSheet = true
-        } else {
-            inlineSubView = .latencyGuide
-        }
+        inlineSubView = .latencyGuide
     }
 
     // MARK: - Section 1: Header Bar
 
     private var headerBar: some View {
         HStack(spacing: 6) {
-            if !isEmbeddedInMainWindow {
-                CozyTingIconView(.cozyHouse, size: 15)
-                    .foregroundStyle(DesignTokens.Brand.coral)
+            CozyTingIconView(.cozyHouse, size: 15)
+                .foregroundStyle(DesignTokens.Brand.coral)
 
-                Text(brandTitle)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
+            Text(brandTitle)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
 
             // Native Control Center frosted status pill
             HStack(spacing: 5) {
@@ -351,29 +296,20 @@ public struct PopoverControlCardView: View {
                 onOpenGuide: openLatencyGuide
             )
 
-            if !isEmbeddedInMainWindow {
-                GlassCircleIconButton(size: 26, action: onOpenMainWindow) {
-                    Image(systemName: "macwindow")
-                        .font(.system(size: 11.5, weight: .medium))
+            GlassCircleIconButton(size: 26, action: onOpenSettings) {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
-                }
-                .accessibilityLabel(CozyTingL10n.format(.menuOpenApp, language: lang, brandTitle))
-
-                GlassCircleIconButton(size: 26, action: onOpenSettings) {
-                    ZStack(alignment: .topTrailing) {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                        if coordinator.hasUpdateBadge {
-                            Circle()
-                                .fill(DesignTokens.Brand.coral)
-                                .frame(width: 6, height: 6)
-                                .offset(x: 2, y: -2)
-                        }
+                    if coordinator.hasUpdateBadge {
+                        Circle()
+                            .fill(DesignTokens.Brand.coral)
+                            .frame(width: 6, height: 6)
+                            .offset(x: 2, y: -2)
                     }
                 }
-                .accessibilityLabel(t(.a11ySettingsButtonLabel))
             }
+            .accessibilityLabel(t(.a11ySettingsButtonLabel))
         }
     }
 
@@ -791,9 +727,9 @@ public struct PopoverControlCardView: View {
                 }
             }
             .frame(
-                minHeight: isEmbeddedInMainWindow ? 170 : 165,
-                idealHeight: isEmbeddedInMainWindow ? 240 : 200,
-                maxHeight: isEmbeddedInMainWindow ? .infinity : 250
+                minHeight: 165,
+                idealHeight: estimatedDevicesListHeight,
+                maxHeight: 360
             )
         }
     }

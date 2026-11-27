@@ -7,15 +7,21 @@ struct CozyTingMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        // Window lifecycle (Main Window, Settings Window, and Menu Bar Popover) is managed
-        // through a single unified NSWindowController layer in `AppDelegate`, preventing
-        // duplicate windows and guaranteeing reliable Settings opening under LSUIElement.
+        // Menu-bar-only lifecycle (Menu Bar Popover + standalone Settings & Update windows)
+        // is managed through a single unified NSWindowController layer in `AppDelegate`,
+        // keeping the app strictly `.accessory` (zero Dock icon) under LSUIElement.
         Settings {
             SettingsWindowView(
                 coordinator: appDelegate.castCoordinator,
                 updateService: appDelegate.updateService,
                 onAppearanceChanged: { mode in
                     appDelegate.applyAppAppearance(mode)
+                },
+                onLanguageChanged: { lang in
+                    appDelegate.refreshWindowTitles(for: lang)
+                },
+                onOpenUpdateDetail: { decision in
+                    appDelegate.openUpdateWindow(decision: decision)
                 }
             )
         }
