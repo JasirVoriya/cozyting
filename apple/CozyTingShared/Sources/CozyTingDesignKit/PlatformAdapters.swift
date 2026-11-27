@@ -91,11 +91,20 @@ public enum PlatformAdapters {
         }
     }
 
-    /// Renders the F2 monochrome brand mark as a crisp macOS menu bar Template `NSImage` (18×18 pt).
+    /// Renders the full F2 monochrome brand mark as a crisp macOS menu bar Template `NSImage` (20×20 pt).
+    /// Paired with a widened `NSStatusItem` slot (`32 pt`) so the system click-highlight circle has
+    /// comfortable separation from neighboring status items while keeping the full logo bold inside the circle.
     public static func makeMenuBarBrandTemplateImage(active: Bool) -> NSImage {
-        let size = NSSize(width: 18, height: 18)
+        let size = NSSize(width: 20, height: 20)
         let image = NSImage(size: size, flipped: true) { rect in
-            let cgPath = CozyHouseBrandShape().path(in: rect).cgPath
+            let iconSide: CGFloat = 19.2
+            let iconRect = CGRect(
+                x: (rect.width - iconSide) * 0.5,
+                y: (rect.height - iconSide) * 0.5,
+                width: iconSide,
+                height: iconSide
+            )
+            let cgPath = CozyHouseBrandShape().path(in: iconRect).cgPath
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
             ctx.saveGState()
             ctx.setFillColor(NSColor.black.cgColor)
@@ -103,9 +112,28 @@ public enum PlatformAdapters {
             ctx.fillPath(using: .evenOdd)
 
             if active {
-                // Subtle solid status dot in bottom-right corner when actively casting.
-                let dotRect = CGRect(x: rect.maxX - 4.5, y: rect.maxY - 4.5, width: 4.0, height: 4.0)
-                ctx.fillEllipse(in: dotRect)
+                // Crisp casting badge dot with a clear knockout halo at bottom-right,
+                // staying strictly inside the system circular highlight without fusing into the house corner.
+                let dotCenter = CGPoint(x: rect.minX + 16.4, y: rect.minY + 15.8)
+                let haloRadius: CGFloat = 2.45
+                let dotRadius: CGFloat = 1.65
+
+                ctx.setBlendMode(.clear)
+                ctx.fillEllipse(in: CGRect(
+                    x: dotCenter.x - haloRadius,
+                    y: dotCenter.y - haloRadius,
+                    width: haloRadius * 2,
+                    height: haloRadius * 2
+                ))
+
+                ctx.setBlendMode(.normal)
+                ctx.setFillColor(NSColor.black.cgColor)
+                ctx.fillEllipse(in: CGRect(
+                    x: dotCenter.x - dotRadius,
+                    y: dotCenter.y - dotRadius,
+                    width: dotRadius * 2,
+                    height: dotRadius * 2
+                ))
             }
             ctx.restoreGState()
             return true

@@ -93,10 +93,13 @@ public final class MenuBarStatusController: NSObject, NSPopoverDelegate {
     }
 
     private func setupStatusItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        // Reserve a 32pt horizontal slot so macOS's circular click highlight (~26-28pt)
+        // never bleeds into or overlaps neighboring menu bar icons.
+        let item = NSStatusBar.system.statusItem(withLength: 32)
         if let button = item.button {
             button.image = PlatformAdapters.makeMenuBarBrandTemplateImage(active: false)
             button.imagePosition = .imageOnly
+            button.imageScaling = .scaleNone
             button.target = self
             button.action = #selector(handleStatusItemClick(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])

@@ -50,7 +50,7 @@ struct DesignTokensAndBrandTests {
         #expect(path.boundingRect.height > 12)
     }
 
-    @Test("PlatformAdapters maps theme modes and renders 18x18 template menu bar icon")
+    @Test("PlatformAdapters maps theme modes and renders 20x20 full-brand template menu bar icon")
     func platformAdaptersThemeAndMenuBarIcon() {
         #expect(PlatformAdapters.preferredColorScheme(for: .system) == nil)
         #expect(PlatformAdapters.preferredColorScheme(for: .light) == .light)
@@ -61,8 +61,8 @@ struct DesignTokensAndBrandTests {
         let active = PlatformAdapters.makeMenuBarBrandTemplateImage(active: true)
         #expect(idle.isTemplate)
         #expect(active.isTemplate)
-        #expect(idle.size == NSSize(width: 18, height: 18))
-        #expect(active.size == NSSize(width: 18, height: 18))
+        #expect(idle.size == NSSize(width: 20, height: 20))
+        #expect(active.size == NSSize(width: 20, height: 20))
         #endif
     }
 }
