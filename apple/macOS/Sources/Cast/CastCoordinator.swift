@@ -680,6 +680,10 @@ public final class CastCoordinator {
         handleMediaKeyDispatchResult(outcome)
     }
 
+    public func performMediaSeek(toSeconds seconds: Double) {
+        nowPlayingBridge.seek(toSeconds: seconds, source: activeSource)
+    }
+
     private func handleMediaKeyDispatchResult(_ outcome: MediaKeyDispatchResult) {
         switch outcome {
         case .dispatched:

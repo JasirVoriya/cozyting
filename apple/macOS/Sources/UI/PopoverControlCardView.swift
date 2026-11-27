@@ -318,7 +318,7 @@ public struct PopoverControlCardView: View {
         return coordinator.isPaused ? .orange : .green
     }
 
-    // MARK: - Section 2: Centered macOS Control Center Now Playing & Volume Module
+    // MARK: - Section 2: Unified Style B Now Playing & Volume Module (Aligned with Android §2.2)
 
     private var nowPlayingAndMasterVolumeModule: some View {
         let np = coordinator.nowPlayingBridge.snapshot
@@ -374,10 +374,12 @@ public struct PopoverControlCardView: View {
             && !coordinator.isCasting
             && coordinator.sourceMode == .app
 
+        let playIconForeground: Color = effectiveScheme == .dark ? palette.bgCanvas : Color.white
+
         return ZStack(alignment: .topTrailing) {
-            VStack(spacing: 12) {
-                // Centered Media Artwork + Track/App Info
-                VStack(spacing: 8) {
+            VStack(spacing: 10) {
+                // Horizontal Left-Artwork + Right-Meta/Controls row (1:1 aligned with Android NowPlayingCardController)
+                HStack(alignment: .center, spacing: 14) {
                     Button {
                         if let bid = coordinator.activeSource?.bundleIdentifier, !bid.isEmpty {
                             coordinator.sourceCatalog.launchApplication(bundleIdentifier: bid)
@@ -390,28 +392,28 @@ public struct PopoverControlCardView: View {
                                 Image(nsImage: art)
                                     .resizable()
                                     .aspectRatio(contentMode: .fill)
-                                    .frame(width: 54, height: 54)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .frame(width: 78, height: 78)
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
                                             .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
                                     )
-                                    .shadow(color: .black.opacity(0.22), radius: 8, y: 4)
+                                    .shadow(color: .black.opacity(0.20), radius: 8, y: 3)
                             } else if let bid = coordinator.activeSource?.bundleIdentifier,
                                       let icon = coordinator.sourceCatalog.icon(for: bid) {
                                 Image(nsImage: icon)
                                     .resizable()
                                     .interpolation(.high)
-                                    .frame(width: 54, height: 54)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .shadow(color: .black.opacity(0.20), radius: 8, y: 4)
+                                    .frame(width: 78, height: 78)
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
                             } else {
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
                                     .fill(Color.primary.opacity(0.10))
-                                    .frame(width: 54, height: 54)
+                                    .frame(width: 78, height: 78)
                                     .overlay(
                                         Image(systemName: "music.note")
-                                            .font(.system(size: 22, weight: .medium))
+                                            .font(.system(size: 26, weight: .medium))
                                             .foregroundStyle(.secondary)
                                     )
                             }
@@ -422,22 +424,31 @@ public struct PopoverControlCardView: View {
                                 Image(nsImage: badgeIcon)
                                     .resizable()
                                     .interpolation(.high)
-                                    .frame(width: 18, height: 18)
+                                    .frame(width: 20, height: 20)
                                     .clipShape(Circle())
-                                    .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
-                                    .offset(x: 3, y: 3)
+                                    .padding(1.5)
+                                    .background(
+                                        Circle().fill(effectiveScheme == .dark ? Color(red: 0.07, green: 0.09, blue: 0.12).opacity(0.92) : Color.white)
+                                    )
+                                    .overlay(
+                                        Circle().strokeBorder(Color.primary.opacity(0.22), lineWidth: 0.75)
+                                    )
+                                    .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
+                                    .padding(4)
                             }
                         }
                     }
                     .buttonStyle(GlassPressButtonStyle())
                     .focusEffectDisabled()
 
-                    VStack(spacing: 2.5) {
+                    // Right column: vertically centered title, subtitle & transport controls along shared axis
+                    VStack(alignment: .center, spacing: 0) {
                         Text(primaryTitle)
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.system(size: 14.5, weight: .bold))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                             .multilineTextAlignment(.center)
+                            .padding(.horizontal, isMediaPlaying ? 14 : 2)
 
                         HStack(spacing: 4) {
                             if sourceRunning && isOutputtingAudio && !coordinator.isCasting && np?.mode != .scriptablePlayer {
@@ -450,64 +461,46 @@ public struct PopoverControlCardView: View {
                                 .foregroundStyle(subtitleIsWarning ? .orange : .secondary)
                                 .lineLimit(1)
                         }
-                    }
-                    .frame(maxWidth: .infinity)
-                }
+                        .padding(.top, 2.5)
 
-                // Sleek glass progress bar (Apple Music / Spotify when seekable)
-                if sourceRunning, let np, np.mode == .scriptablePlayer, np.canSeek, np.durationSeconds > 0 {
-                    VStack(spacing: 4) {
-                        GeometryReader { geo in
-                            let ratio = min(max(np.positionSeconds / np.durationSeconds, 0), 1)
-                            ZStack(alignment: .leading) {
-                                Capsule()
-                                    .fill(Color.primary.opacity(0.12))
-                                Capsule()
-                                    .fill(Color.primary.opacity(0.75))
-                                    .frame(width: max(geo.size.width * ratio, 4))
+                        HStack(spacing: 16) {
+                            NowPlayingTransportButton(size: 32, highContrast: false, palette: palette, iconForeground: .primary.opacity(0.86)) {
+                                coordinator.performMediaPrevious()
+                            } content: {
+                                Image(systemName: "backward.fill")
+                                    .font(.system(size: 13, weight: .semibold))
+                            }
+
+                            NowPlayingTransportButton(size: 38, highContrast: true, palette: palette, iconForeground: playIconForeground) {
+                                coordinator.performMediaPlayPause()
+                            } content: {
+                                Image(systemName: isMediaPlaying ? "pause.fill" : "play.fill")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .offset(x: isMediaPlaying ? 0 : 1)
+                            }
+
+                            NowPlayingTransportButton(size: 32, highContrast: false, palette: palette, iconForeground: .primary.opacity(0.86)) {
+                                coordinator.performMediaNext()
+                            } content: {
+                                Image(systemName: "forward.fill")
+                                    .font(.system(size: 13, weight: .semibold))
                             }
                         }
-                        .frame(height: 4)
-
-                        HStack {
-                            Text(NowPlayingParser.formatTime(np.positionSeconds))
-                            Spacer()
-                            Text(NowPlayingParser.formatTime(np.durationSeconds))
-                        }
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .padding(.top, 8)
                     }
-                    .padding(.horizontal, 4)
+                    .frame(maxWidth: .infinity, minHeight: 78)
                 }
 
-                // Centered Apple Control Center Borderless Frosted-Glass Transport Controls
-                HStack(spacing: 24) {
-                    GlassCircleIconButton(size: 34) {
-                        coordinator.performMediaPrevious()
-                    } content: {
-                        Image(systemName: "backward.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.primary.opacity(0.86))
-                    }
-
-                    GlassCircleIconButton(size: 42, prominent: true) {
-                        coordinator.performMediaPlayPause()
-                    } content: {
-                        Image(systemName: isMediaPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .offset(x: isMediaPlaying ? 0 : 1)
-                    }
-
-                    GlassCircleIconButton(size: 34) {
-                        coordinator.performMediaNext()
-                    } content: {
-                        Image(systemName: "forward.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.primary.opacity(0.86))
+                // Full-width 4pt interactive seek bar (Apple Music / Spotify when seekable)
+                if sourceRunning, let np, np.mode == .scriptablePlayer, np.canSeek, np.durationSeconds > 0 {
+                    NowPlayingSeekBar(
+                        positionSeconds: np.positionSeconds,
+                        durationSeconds: np.durationSeconds,
+                        palette: palette
+                    ) { targetSeconds in
+                        coordinator.performMediaSeek(toSeconds: targetSeconds)
                     }
                 }
-                .frame(maxWidth: .infinity)
 
                 // Authentic macOS Control Center Glass Capsule Volume Slider
                 ControlCenterVolumeBar(
@@ -521,9 +514,9 @@ public struct PopoverControlCardView: View {
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 14)
+            .padding(.vertical, 12)
 
-            // Live animated audio waveform indicator in top-right corner when actively casting audio
+            // Subtle live audio waveform indicator in top-right corner when actively playing
             if isMediaPlaying {
                 let shouldAnimateWaveform = coordinator.isCasting
                     && !coordinator.isPaused
@@ -537,9 +530,10 @@ public struct PopoverControlCardView: View {
                         Image(systemName: "waveform")
                     }
                 }
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
-                .padding(12)
+                .padding(.top, 10)
+                .padding(.trailing, 10)
             }
         }
         .background(.regularMaterial.opacity(0.62), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -986,5 +980,147 @@ private struct NativeMacDeviceRow: View {
                 isHovered = hovering
             }
         }
+    }
+}
+
+/// Style B circular media transport button aligned with Android `NowPlayingCardController`:
+/// soft circular surface for prev/next, high-contrast solid circular primary button for play/pause.
+private struct NowPlayingTransportButton<Content: View>: View {
+    let size: CGFloat
+    let highContrast: Bool
+    let palette: DesignTokens.ThemePalette
+    let iconForeground: Color
+    let action: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            content()
+                .foregroundStyle(iconForeground)
+                .frame(width: size, height: size)
+                .background(
+                    Circle().fill(
+                        highContrast
+                            ? palette.textPrimary.opacity(isHovered ? 0.88 : 1.0)
+                            : Color.primary.opacity(isHovered ? 0.15 : 0.08)
+                    )
+                )
+                .overlay(
+                    Circle().strokeBorder(
+                        highContrast
+                            ? Color.clear
+                            : Color.primary.opacity(isHovered ? 0.18 : 0.09),
+                        lineWidth: 0.5
+                    )
+                )
+                .shadow(
+                    color: highContrast ? .black.opacity(0.16) : .clear,
+                    radius: highContrast ? 4 : 0,
+                    y: highContrast ? 1.5 : 0
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(GlassPressButtonStyle())
+        .focusEffectDisabled()
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) {
+                isHovered = hovering
+            }
+        }
+    }
+}
+
+/// Interactive 4pt slim capsule seek bar with live drag preview, matching Android `NowPlayingCardController`.
+private struct NowPlayingSeekBar: View {
+    let positionSeconds: Double
+    let durationSeconds: Double
+    let palette: DesignTokens.ThemePalette
+    let onSeek: (Double) -> Void
+
+    @State private var dragRatio: Double?
+    @State private var isHovered: Bool = false
+
+    private var activeRatio: Double {
+        if let dragRatio { return dragRatio }
+        guard durationSeconds > 0 else { return 0 }
+        return min(max(positionSeconds / durationSeconds, 0), 1)
+    }
+
+    private var displayPosition: Double {
+        if let dragRatio {
+            return dragRatio * durationSeconds
+        }
+        return positionSeconds
+    }
+
+    var body: some View {
+        VStack(spacing: 3) {
+            GeometryReader { geo in
+                let width = max(geo.size.width, 1)
+                let thumbSize: CGFloat = (dragRatio != nil || isHovered) ? 12 : 10
+                let fillWidth = max(width * activeRatio, 4)
+                let thumbX = min(max(width * activeRatio, thumbSize / 2), width - thumbSize / 2)
+
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.14))
+                        .frame(height: 4)
+
+                    Capsule()
+                        .fill(palette.textPrimary.opacity(0.88))
+                        .frame(width: fillWidth, height: 4)
+
+                    Circle()
+                        .fill(palette.textPrimary)
+                        .frame(width: thumbSize, height: thumbSize)
+                        .overlay(
+                            Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.75)
+                        )
+                        .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
+                        .position(x: thumbX, y: geo.size.height / 2)
+                }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            let ratio = min(max(Double(value.location.x / width), 0), 1)
+                            dragRatio = ratio
+                        }
+                        .onEnded { value in
+                            let ratio = min(max(Double(value.location.x / width), 0), 1)
+                            dragRatio = nil
+                            onSeek(ratio * durationSeconds)
+                        }
+                )
+            }
+            .frame(height: 16)
+            .onHover { hovering in
+                withAnimation(.easeOut(duration: 0.12)) {
+                    isHovered = hovering
+                }
+            }
+            .accessibilityRepresentation {
+                Slider(
+                    value: Binding(
+                        get: { displayPosition },
+                        set: { newPos in
+                            onSeek(min(max(newPos, 0), durationSeconds))
+                        }
+                    ),
+                    in: 0...max(durationSeconds, 1)
+                )
+            }
+
+            HStack {
+                Text(NowPlayingParser.formatTime(displayPosition))
+                Spacer()
+                Text(NowPlayingParser.formatTime(durationSeconds))
+            }
+            .font(.system(size: 10.5).monospacedDigit())
+            .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 2)
     }
 }
