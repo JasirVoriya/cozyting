@@ -1,0 +1,20 @@
+apple/macOS/Sources/UI/MenuBarStatusController.swift
+  h_75f437d5bc136b 102
+  h_75f437d5bc136b 96-98
+apple/CozyTingShared/Sources/CozyTingDesignKit/PlatformAdapters.swift
+  h_75f437d5bc136b 94-96,98,100-107,115-119,122-126,130-131,134,136
+  h_75f437d5bc136b 120-121,127-129,132-133,135
+apple/CozyTingShared/Tests/CozyTingDesignKitTests/DesignTokensAndBrandTests.swift
+  h_75f437d5bc136b 53,64-65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bd1b40788d433550cb24363247d6098305ad4608",
+  "prompts": {},
+  "humans": {
+    "h_75f437d5bc136b": {
+      "author": "JasirVoriya <jasirvoriya@gmail.com>"
+    }
+  }
+}
