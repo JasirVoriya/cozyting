@@ -35,9 +35,10 @@ public struct CastErrorNotice: Sendable, Equatable {
     }
 }
 
-/// Host surface presenting the update detail sheet (`P1-6`).
+/// Host surface presenting the update detail sheet (`P1-6`, `P2-12`).
 public enum UpdateSheetHost: Sendable, Equatable {
-    case mainCard
+    case mainWindow
+    case popover
     case settings
 }
 
@@ -109,7 +110,7 @@ public final class CastCoordinator {
         get { presentedUpdateTarget?.decision }
         set {
             if let newValue {
-                presentedUpdateTarget = UpdateSheetPresentation(decision: newValue, host: .mainCard)
+                presentedUpdateTarget = UpdateSheetPresentation(decision: newValue, host: .mainWindow)
             } else {
                 presentedUpdateTarget = nil
             }

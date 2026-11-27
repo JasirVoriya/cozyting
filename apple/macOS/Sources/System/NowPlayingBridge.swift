@@ -69,7 +69,9 @@ public final class NowPlayingBridge {
     }
 
     public func stopPolling() {
-        isPollingActive = false
+        if isPollingActive {
+            isPollingActive = false
+        }
         pollTask?.cancel()
         pollTask = nil
         artworkFetchTask?.cancel()
@@ -85,10 +87,16 @@ public final class NowPlayingBridge {
         refreshGeneration &+= 1
         artworkFetchTask?.cancel()
         artworkFetchTask = nil
-        snapshot = nil
-        artworkImage = nil
+        if snapshot != nil {
+            snapshot = nil
+        }
+        if artworkImage != nil {
+            artworkImage = nil
+        }
         lastArtworkKey = nil
-        isActiveSourceOutputtingAudio = false
+        if isActiveSourceOutputtingAudio {
+            isActiveSourceOutputtingAudio = false
+        }
     }
 
     public func refreshOnce(
@@ -100,10 +108,16 @@ public final class NowPlayingBridge {
         let capturedGen = refreshGeneration
 
         guard let source, !source.bundleIdentifier.isEmpty else {
-            snapshot = nil
-            artworkImage = nil
+            if snapshot != nil {
+                snapshot = nil
+            }
+            if artworkImage != nil {
+                artworkImage = nil
+            }
             lastArtworkKey = nil
-            isActiveSourceOutputtingAudio = false
+            if isActiveSourceOutputtingAudio {
+                isActiveSourceOutputtingAudio = false
+            }
             return
         }
 
@@ -114,14 +128,18 @@ public final class NowPlayingBridge {
         // so non-scriptable players still reflect live Playing state without duplicate HAL polling.
         let isOutputActive = processMonitor.isBundleOutputtingAudio(bid)
         guard capturedGen == refreshGeneration else { return }
-        isActiveSourceOutputtingAudio = isOutputActive
+        if isActiveSourceOutputtingAudio != isOutputActive {
+            isActiveSourceOutputtingAudio = isOutputActive
+        }
 
         #if !COZYTING_APP_STORE
         if NowPlayingParser.isScriptablePlayer(bundleIdentifier: bid),
            isAppRunning(bundleIdentifier: bid) {
             if let parsed = await queryScriptablePlayer(bundleIdentifier: bid, appDisplayName: name) {
                 guard capturedGen == refreshGeneration else { return }
-                snapshot = parsed
+                if snapshot != parsed {
+                    snapshot = parsed
+                }
                 updateArtworkIfNeeded(for: parsed)
                 return
             }
@@ -130,15 +148,20 @@ public final class NowPlayingBridge {
         #endif
 
         // Honest Layer 2 fallback: clear remote artwork and reflect live audio output state.
-        artworkImage = nil
+        if artworkImage != nil {
+            artworkImage = nil
+        }
         lastArtworkKey = nil
-        snapshot = NowPlayingSnapshot.honestFallback(
+        let fallback = NowPlayingSnapshot.honestFallback(
             bundleIdentifier: bid,
             appDisplayName: name,
             isCasting: isCasting,
             isPaused: isPaused,
             isAudioOutputActive: isOutputActive
         )
+        if snapshot != fallback {
+            snapshot = fallback
+        }
     }
 
     // MARK: - Playback Controls
@@ -316,7 +339,7 @@ public final class NowPlayingBridge {
                 guard !Task.isCancelled, self.refreshGeneration == capturedGen else { return }
                 if let imageData, !imageData.isEmpty, let img = NSImage(data: imageData) {
                     self.artworkImage = img
-                } else {
+                } else if self.artworkImage != nil {
                     self.artworkImage = nil
                 }
             }
@@ -324,7 +347,9 @@ public final class NowPlayingBridge {
         }
         #endif
 
-        artworkImage = nil
+        if artworkImage != nil {
+            artworkImage = nil
+        }
         lastArtworkKey = nil
     }
 

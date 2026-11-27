@@ -84,7 +84,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         if let existing = mainWindowController?.window {
             existing.title = BrandStrings.appDisplayName(for: castCoordinator.appLanguage)
+            if existing.isMiniaturized {
+                existing.deminiaturize(nil)
+            }
             existing.makeKeyAndOrderFront(nil)
+            castCoordinator.setMainWindowVisible(true)
+            castCoordinator.sourceCatalog.refreshCatalog()
             return
         }
 
@@ -177,6 +182,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         let closingWindow = notification.object as? NSWindow
+        if closingWindow === mainWindowController?.window {
+            castCoordinator.setMainWindowVisible(false)
+        }
         Task { @MainActor [weak self] in
             guard let self else { return }
             let mainVisible = (self.mainWindowController?.window != closingWindow)
@@ -186,6 +194,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if !mainVisible && !settingsVisible {
                 NSApp.setActivationPolicy(.accessory)
             }
+        }
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        if (notification.object as? NSWindow) === mainWindowController?.window {
+            castCoordinator.setMainWindowVisible(false)
+        }
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        if (notification.object as? NSWindow) === mainWindowController?.window {
+            castCoordinator.setMainWindowVisible(true)
+            castCoordinator.sourceCatalog.refreshCatalog()
+        }
+    }
+
+    // MARK: - NSApplicationDelegate Visibility
+
+    func applicationDidHide(_ notification: Notification) {
+        castCoordinator.setMainWindowVisible(false)
+    }
+
+    func applicationDidUnhide(_ notification: Notification) {
+        if let window = mainWindowController?.window,
+           window.isVisible,
+           !window.isMiniaturized {
+            castCoordinator.setMainWindowVisible(true)
+            castCoordinator.sourceCatalog.refreshCatalog()
         }
     }
 }

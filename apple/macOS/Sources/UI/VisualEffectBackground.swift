@@ -30,10 +30,18 @@ public struct VisualEffectBackground: NSViewRepresentable {
     }
 
     public func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = material
-        nsView.blendingMode = blendingMode
-        nsView.state = state
-        nsView.isEmphasized = isEmphasized
+        if nsView.material != material {
+            nsView.material = material
+        }
+        if nsView.blendingMode != blendingMode {
+            nsView.blendingMode = blendingMode
+        }
+        if nsView.state != state {
+            nsView.state = state
+        }
+        if nsView.isEmphasized != isEmphasized {
+            nsView.isEmphasized = isEmphasized
+        }
     }
 }
 
@@ -254,19 +262,23 @@ public struct ControlCenterVolumeBar: View {
                 .foregroundStyle(isAboveSafeLimit ? .orange : .secondary)
                 .frame(width: 34, alignment: .trailing)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityLabelText)
-        .accessibilityValue("\(Int(displayed.rounded()))%")
-        .accessibilityAdjustableAction { direction in
-            let current = Int(displayed.rounded())
-            switch direction {
-            case .increment:
-                onCommit(min(current + 5, 100))
-            case .decrement:
-                onCommit(max(current - 5, 0))
-            @unknown default:
-                break
+        .accessibilityRepresentation {
+            Slider(
+                value: Binding(
+                    get: { Double(value) },
+                    set: { newVal in
+                        let clamped = min(max(Int(newVal.rounded()), 0), 100)
+                        if clamped != value {
+                            onCommit(clamped)
+                        }
+                    }
+                ),
+                in: 0...100,
+                step: 5
+            ) {
+                Text(accessibilityLabelText)
             }
+            .accessibilityValue("\(Int(displayed.rounded()))%")
         }
     }
 }

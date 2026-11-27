@@ -36,6 +36,10 @@ public struct PopoverControlCardView: View {
 
     private var lang: AppLanguage { coordinator.appLanguage }
 
+    private var updateSheetHost: UpdateSheetHost {
+        isEmbeddedInMainWindow ? .mainWindow : .popover
+    }
+
     private func t(_ key: L10nKey) -> String {
         CozyTingL10n.text(key, language: lang)
     }
@@ -213,11 +217,15 @@ public struct PopoverControlCardView: View {
         }
         .sheet(
             isPresented: Binding(
-                get: { coordinator.presentedUpdateTarget?.host == .mainCard },
-                set: { if !$0 { coordinator.dismissUpdateSheet() } }
+                get: { coordinator.presentedUpdateTarget?.host == updateSheetHost },
+                set: {
+                    if !$0 && coordinator.presentedUpdateTarget?.host == updateSheetHost {
+                        coordinator.dismissUpdateSheet()
+                    }
+                }
             )
         ) {
-            if let target = coordinator.presentedUpdateTarget, target.host == .mainCard {
+            if let target = coordinator.presentedUpdateTarget, target.host == updateSheetHost {
                 let decision = target.decision
                 CozyUpdateDetailSheetView(
                     decision: decision,
@@ -259,7 +267,7 @@ public struct PopoverControlCardView: View {
                     latestTag: bannerDecision.latestTag,
                     language: lang,
                     palette: palette,
-                    onView: { coordinator.presentUpdateSheet(bannerDecision, host: .mainCard) },
+                    onView: { coordinator.presentUpdateSheet(bannerDecision, host: updateSheetHost) },
                     onDismiss: {
                         Task { await coordinator.dismissUpdateBanner() }
                     }
@@ -579,13 +587,23 @@ public struct PopoverControlCardView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 14)
 
-            // Live animated audio waveform indicator in top-right corner when playing
+            // Live animated audio waveform indicator in top-right corner when actively casting audio
             if isMediaPlaying {
-                Image(systemName: "waveform")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .symbolEffect(.variableColor.iterative, isActive: isMediaPlaying && appearsActive)
-                    .padding(12)
+                let shouldAnimateWaveform = coordinator.isCasting
+                    && !coordinator.isPaused
+                    && !coordinator.isStandbyWaitingForAudio
+                    && appearsActive
+                Group {
+                    if shouldAnimateWaveform {
+                        Image(systemName: "waveform")
+                            .symbolEffect(.variableColor.iterative, isActive: true)
+                    } else {
+                        Image(systemName: "waveform")
+                    }
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(12)
             }
         }
         .background(.regularMaterial.opacity(0.62), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
