@@ -91,7 +91,7 @@ fi
 echo "==> Generating apple/macOS/CozyTingMac.xcodeproj via xcodegen..."
 xcodegen generate --spec "$ROOT/apple/macOS/project.yml" --project "$ROOT/apple/macOS"
 
-echo "==> Building CozyTingMac (Release, ad-hoc signed)..."
+echo "==> Building CozyTingMac (Release)..."
 xcodebuild \
   -project "$ROOT/apple/macOS/CozyTingMac.xcodeproj" \
   -scheme CozyTingMac \
@@ -100,5 +100,17 @@ xcodebuild \
   CODE_SIGN_IDENTITY="-" \
   CODE_SIGNING_ALLOWED=YES \
   build
+
+APP_BUNDLE="$ROOT/apple/macOS/DerivedData/Build/Products/Release/CozyTingMac.app"
+CODESIGN_IDENTITY="${MACOS_CODESIGN_IDENTITY:-}"
+if [ -n "$CODESIGN_IDENTITY" ] && [ "$CODESIGN_IDENTITY" != "-" ]; then
+  echo "==> Re-signing CozyTingMac.app with MACOS_CODESIGN_IDENTITY..."
+  codesign --force --deep \
+    --sign "$CODESIGN_IDENTITY" \
+    --entitlements "$ROOT/apple/macOS/Resources/CozyTingMac.entitlements" \
+    --timestamp=none \
+    "$APP_BUNDLE"
+  codesign --verify --deep --strict "$APP_BUNDLE"
+fi
 
 echo "==> macOS build and tests passed."
