@@ -59,6 +59,10 @@ public final class ProcessTapAudioEngine: @unchecked Sendable {
     private var pipeline: AudioEncodingPipeline?
     private var captureErrorHandler: (@Sendable (Error) -> Void)?
     private var processListListenerBlock: AudioObjectPropertyListenerBlock?
+    private var tapFormatListenerBlock: AudioObjectPropertyListenerBlock?
+    private var tapFormatObservedID: AudioObjectID = kAudioObjectUnknown
+    private var aggregateFormatListenerBlock: AudioObjectPropertyListenerBlock?
+    private var aggregateFormatObservedID: AudioObjectID = kAudioObjectUnknown
     private var standbyTimer: DispatchSourceTimer?
     private let listenerQueue = DispatchQueue(label: "com.cozyting.macos.process-tree-listener", qos: .utility)
     private let controlQueue = DispatchQueue(label: "com.cozyting.macos.process-tap-control", qos: .userInitiated)
@@ -66,7 +70,7 @@ public final class ProcessTapAudioEngine: @unchecked Sendable {
     // Pre-allocated RT context pointer read strictly by the Core Audio IOProc callback.
     private final class RTIOContext {
         let pipeline: AudioEncodingPipeline
-        let asbd: AudioStreamBasicDescription
+        let formatBox: AtomicStreamFormatBox
         let stoppingFlag: AtomicFlag
         var sampleTimeCounter: Int64 = 0
 
@@ -76,7 +80,7 @@ public final class ProcessTapAudioEngine: @unchecked Sendable {
             stoppingFlag: AtomicFlag
         ) {
             self.pipeline = pipeline
-            self.asbd = asbd
+            self.formatBox = AtomicStreamFormatBox(asbd)
             self.stoppingFlag = stoppingFlag
         }
     }
@@ -234,6 +238,10 @@ public final class ProcessTapAudioEngine: @unchecked Sendable {
     }
 
     /// Hot-switches the tapped target app (or mute mode) WITHOUT stopping the L1 `CozyTingEngine` session.
+    ///
+    /// Rollback-safe (`P1-2`): validates the target app before destroying the active tap, and if
+    /// re-attaching the new tap fails after teardown, attempts to restore the previous tap/standby
+    /// (or tears down completely if rollback also fails) before rethrowing.
     public func hotSwitchTargetApp(
         bundleIdentifier: String,
         muteLocalAudio: Bool
@@ -248,10 +256,15 @@ public final class ProcessTapAudioEngine: @unchecked Sendable {
             throw ProcessTapError.targetAppNotRunning(bundleIdentifier: cleanBundle)
         }
 
+        // Validate target BEFORE destroying the currently active tap.
         let objectIDs = ProcessTreeResolver.resolveAudioObjectIDs(forBundleIdentifier: cleanBundle)
         let appRunning = ProcessTreeResolver.isApplicationRunning(bundleIdentifier: cleanBundle)
         guard !objectIDs.isEmpty || appRunning else {
             throw ProcessTapError.targetAppNotRunning(bundleIdentifier: cleanBundle)
+        }
+
+        let previousState: (bundleID: String?, mute: Bool, standby: Bool) = stateLock.withLock {
+            (currentBundleID, currentMuteLocalAudio, isStandby)
         }
 
         stopStandbyTimer()
@@ -273,27 +286,106 @@ public final class ProcessTapAudioEngine: @unchecked Sendable {
             return
         }
 
-        try attachTapAndStartIO(
-            bundleIdentifier: cleanBundle,
-            processObjectIDs: objectIDs,
-            muteLocalAudio: muteLocalAudio,
-            pipeline: existingPipeline
-        )
-        logger?.info(
-            tag: "ProcessTap",
-            "Hot-switched capture bundle=\(cleanBundle) processes=\(objectIDs.count) mute=\(muteLocalAudio)"
-        )
+        do {
+            try attachTapAndStartIO(
+                bundleIdentifier: cleanBundle,
+                processObjectIDs: objectIDs,
+                muteLocalAudio: muteLocalAudio,
+                pipeline: existingPipeline
+            )
+            logger?.info(
+                tag: "ProcessTap",
+                "Hot-switched capture bundle=\(cleanBundle) processes=\(objectIDs.count) mute=\(muteLocalAudio)"
+            )
+        } catch {
+            // Attempt fail-safe rollback to previous bundle so active casts don't stay silent with zero tap.
+            var rolledBack = false
+            if let prevBundle = previousState.bundleID {
+                let prevIDs = ProcessTreeResolver.resolveAudioObjectIDs(forBundleIdentifier: prevBundle)
+                let prevRunning = ProcessTreeResolver.isApplicationRunning(bundleIdentifier: prevBundle)
+                if !prevIDs.isEmpty {
+                    do {
+                        try attachTapAndStartIO(
+                            bundleIdentifier: prevBundle,
+                            processObjectIDs: prevIDs,
+                            muteLocalAudio: previousState.mute,
+                            pipeline: existingPipeline
+                        )
+                        rolledBack = true
+                    } catch {
+                        rolledBack = false
+                    }
+                } else if prevRunning {
+                    stateLock.withLock {
+                        self.currentBundleID = prevBundle
+                        self.currentMuteLocalAudio = previousState.mute
+                        self.currentTappedObjectIDs = []
+                        self.isStandby = true
+                    }
+                    startStandbyTimer()
+                    rolledBack = true
+                }
+            }
+
+            if rolledBack {
+                logger?.warn(
+                    tag: "ProcessTap",
+                    "Hot-switch failed for bundle=\(cleanBundle); rolled back to previous bundle=\(previousState.bundleID ?? "")"
+                )
+            } else {
+                stopCapture()
+                logger?.error(
+                    tag: "ProcessTap",
+                    "Hot-switch failed for bundle=\(cleanBundle) and rollback failed; stopped capture"
+                )
+            }
+            throw error
+        }
     }
 
-    /// Updates local mute behavior while capturing the same target app.
+    /// Updates local mute behavior in-place via `kAudioTapPropertyDescription` (`P1-3`)
+    /// without destroying the tap or resetting `AudioEncodingPipeline`.
     public func setMuteLocalAudio(_ muteLocalAudio: Bool) throws {
-        let (bundle, standby): (String?, Bool) = stateLock.withLock { (currentBundleID, isStandby) }
-        guard let bundle else { return }
-        if standby {
+        let snapshot: (bundle: String?, standby: Bool, tapID: AudioObjectID, desc: CATapDescription?, previousMute: Bool) = stateLock.withLock {
+            (currentBundleID, isStandby, tapID, tapDescription, currentMuteLocalAudio)
+        }
+        guard snapshot.bundle != nil else {
             stateLock.withLock { currentMuteLocalAudio = muteLocalAudio }
             return
         }
-        try hotSwitchTargetApp(bundleIdentifier: bundle, muteLocalAudio: muteLocalAudio)
+        if snapshot.standby || snapshot.tapID == kAudioObjectUnknown {
+            stateLock.withLock { currentMuteLocalAudio = muteLocalAudio }
+            return
+        }
+        guard let desc = snapshot.desc else {
+            throw ProcessTapError.permissionDeniedOrTapCreationFailed(status: OSStatus(kAudioHardwareBadObjectError))
+        }
+
+        let targetBehavior: CATapMuteBehavior = muteLocalAudio ? .mutedWhenTapped : .unmuted
+        desc.muteBehavior = targetBehavior
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioTapPropertyDescription,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var unmanagedDesc = Unmanaged.passUnretained(desc)
+        let status = AudioObjectSetPropertyData(
+            snapshot.tapID,
+            &address,
+            0,
+            nil,
+            UInt32(MemoryLayout<Unmanaged<CATapDescription>>.size),
+            &unmanagedDesc
+        )
+        guard status == noErr else {
+            desc.muteBehavior = snapshot.previousMute ? .mutedWhenTapped : .unmuted
+            throw ProcessTapError.permissionDeniedOrTapCreationFailed(status: status)
+        }
+
+        stateLock.withLock {
+            currentMuteLocalAudio = muteLocalAudio
+        }
+        logger?.info(tag: "ProcessTap", "Updated tap muteBehavior in-place mute=\(muteLocalAudio)")
     }
 
     /// Deadlock-free Steps 1–2 of `apple/AGENTS.md` §3.3:
@@ -410,6 +502,8 @@ public final class ProcessTapAudioEngine: @unchecked Sendable {
             self.rtStoppingFlag = stopFlag
         }
 
+        installStreamFormatListeners(tapID: createdTapID, aggregateDeviceID: createdAggID)
+
         let startStatus = AudioDeviceStart(createdAggID, createdIOProcID)
         guard startStatus == noErr else {
             teardownTapOnly()
@@ -506,6 +600,8 @@ public final class ProcessTapAudioEngine: @unchecked Sendable {
     }
 
     private func teardownTapOnly() {
+        removeStreamFormatListeners()
+
         let (aggID, procID, oldTapID): (AudioObjectID, AudioDeviceIOProcID?, AudioObjectID) = stateLock.withLock {
             rtStoppingFlag.value = true
             let agg = aggregateDeviceID
@@ -615,7 +711,58 @@ public final class ProcessTapAudioEngine: @unchecked Sendable {
         guard let state, let activePipeline = state.pipeline else { return }
 
         let latestIDs = ProcessTreeResolver.resolveAudioObjectIDs(forBundleIdentifier: state.bundle)
-        guard !latestIDs.isEmpty else { return }
+        if latestIDs.isEmpty {
+            let appRunning = ProcessTreeResolver.isApplicationRunning(bundleIdentifier: state.bundle)
+            if !appRunning {
+                // P0-1: Target app exited — immediately tear down Tap/MuteGuard and surface .targetAppNotRunning.
+                let bundle = state.bundle
+                let onError = state.onError
+                controlQueue.async { [weak self] in
+                    guard let self else { return }
+                    let stillTargeting: Bool = self.stateLock.withLock {
+                        self.currentBundleID == bundle && self.pipeline != nil
+                    }
+                    guard stillTargeting else { return }
+                    self.stopCapture()
+                    self.logger?.warn(
+                        tag: "ProcessTap",
+                        "Target app exited during capture/standby; tore down tap & MuteGuard bundle=\(bundle)"
+                    )
+                    onError?(ProcessTapError.targetAppNotRunning(bundleIdentifier: bundle))
+                }
+                return
+            }
+
+            // Target app is still running without Core Audio process nodes: transition cleanly to standby
+            // without holding stale AudioObjectIDs.
+            if !state.standby || state.tapID != kAudioObjectUnknown || !state.currentIDs.isEmpty {
+                let bundle = state.bundle
+                controlQueue.async { [weak self] in
+                    guard let self else { return }
+                    let current: (matches: Bool, pipeline: AudioEncodingPipeline?) = self.stateLock.withLock {
+                        (self.currentBundleID == bundle, self.pipeline)
+                    }
+                    guard current.matches, let pipeline = current.pipeline else { return }
+                    let rechecked = ProcessTreeResolver.resolveAudioObjectIDs(forBundleIdentifier: bundle)
+                    guard rechecked.isEmpty,
+                          ProcessTreeResolver.isApplicationRunning(bundleIdentifier: bundle) else {
+                        return
+                    }
+                    self.teardownTapOnly()
+                    pipeline.requestReset()
+                    self.stateLock.withLock {
+                        self.isStandby = true
+                        self.currentTappedObjectIDs = []
+                    }
+                    self.startStandbyTimer()
+                    self.logger?.info(
+                        tag: "ProcessTap",
+                        "Target app audio nodes cleared while running; entered standby bundle=\(bundle)"
+                    )
+                }
+            }
+            return
+        }
 
         // Case 1: Armed standby -> target app just created its first Core Audio process node!
         if state.standby || state.tapID == kAudioObjectUnknown {
@@ -710,6 +857,116 @@ public final class ProcessTapAudioEngine: @unchecked Sendable {
         return asbd
     }
 
+    private func installStreamFormatListeners(
+        tapID: AudioObjectID,
+        aggregateDeviceID: AudioObjectID
+    ) {
+        removeStreamFormatListeners()
+
+        if tapID != kAudioObjectUnknown {
+            var tapAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioTapPropertyFormat,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            let tapBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                self?.refreshStreamFormatIfNeeded()
+            }
+            if AudioObjectAddPropertyListenerBlock(tapID, &tapAddr, listenerQueue, tapBlock) == noErr {
+                stateLock.withLock {
+                    tapFormatListenerBlock = tapBlock
+                    tapFormatObservedID = tapID
+                }
+            }
+        }
+
+        if aggregateDeviceID != kAudioObjectUnknown {
+            var aggAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyStreamFormat,
+                mScope: kAudioDevicePropertyScopeInput,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            let aggBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                self?.refreshStreamFormatIfNeeded()
+            }
+            if AudioObjectAddPropertyListenerBlock(aggregateDeviceID, &aggAddr, listenerQueue, aggBlock) == noErr {
+                stateLock.withLock {
+                    aggregateFormatListenerBlock = aggBlock
+                    aggregateFormatObservedID = aggregateDeviceID
+                }
+            }
+        }
+    }
+
+    private func removeStreamFormatListeners() {
+        let listeners: (
+            tapID: AudioObjectID,
+            tapBlock: AudioObjectPropertyListenerBlock?,
+            aggID: AudioObjectID,
+            aggBlock: AudioObjectPropertyListenerBlock?
+        ) = stateLock.withLock {
+            let result = (tapFormatObservedID, tapFormatListenerBlock, aggregateFormatObservedID, aggregateFormatListenerBlock)
+            tapFormatObservedID = kAudioObjectUnknown
+            tapFormatListenerBlock = nil
+            aggregateFormatObservedID = kAudioObjectUnknown
+            aggregateFormatListenerBlock = nil
+            return result
+        }
+
+        if listeners.tapID != kAudioObjectUnknown, let tapBlock = listeners.tapBlock {
+            var tapAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioTapPropertyFormat,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            _ = AudioObjectRemovePropertyListenerBlock(listeners.tapID, &tapAddr, listenerQueue, tapBlock)
+        }
+        if listeners.aggID != kAudioObjectUnknown, let aggBlock = listeners.aggBlock {
+            var aggAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyStreamFormat,
+                mScope: kAudioDevicePropertyScopeInput,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            _ = AudioObjectRemovePropertyListenerBlock(listeners.aggID, &aggAddr, listenerQueue, aggBlock)
+        }
+    }
+
+    private func refreshStreamFormatIfNeeded() {
+        let snapshot: (tapID: AudioObjectID, aggID: AudioObjectID, currentASBD: AudioStreamBasicDescription, ctx: RTIOContext?) = stateLock.withLock {
+            (tapID, aggregateDeviceID, streamASBD, rtContext)
+        }
+        guard snapshot.tapID != kAudioObjectUnknown || snapshot.aggID != kAudioObjectUnknown,
+              let ctx = snapshot.ctx,
+              let updated = try? readTapStreamASBD(tapID: snapshot.tapID, aggregateDeviceID: snapshot.aggID),
+              updated.mBytesPerFrame > 0,
+              !Self.isSameASBD(snapshot.currentASBD, updated) else {
+            return
+        }
+
+        stateLock.withLock {
+            if tapID == snapshot.tapID && aggregateDeviceID == snapshot.aggID {
+                streamASBD = updated
+            }
+        }
+        ctx.formatBox.update(updated)
+        logger?.info(
+            tag: "ProcessTap",
+            "Updated runtime stream format sampleRate=\(updated.mSampleRate) channels=\(updated.mChannelsPerFrame) bits=\(updated.mBitsPerChannel)"
+        )
+    }
+
+    private static func isSameASBD(
+        _ a: AudioStreamBasicDescription,
+        _ b: AudioStreamBasicDescription
+    ) -> Bool {
+        abs(a.mSampleRate - b.mSampleRate) < 0.01
+            && a.mFormatID == b.mFormatID
+            && a.mFormatFlags == b.mFormatFlags
+            && a.mBytesPerFrame == b.mBytesPerFrame
+            && a.mChannelsPerFrame == b.mChannelsPerFrame
+            && a.mBitsPerChannel == b.mBitsPerChannel
+    }
+
     // MARK: - Real-Time Audio IOProc (ZERO alloc, ZERO locks, ZERO I/O)
 
     private static let realTimeIOProc: AudioDeviceIOProc = {
@@ -728,14 +985,15 @@ public final class ProcessTapAudioEngine: @unchecked Sendable {
         for i in 0..<bufferCount {
             payloadBytes &+= abl[i].mDataByteSize
         }
-        guard payloadBytes > 0, ctx.asbd.mBytesPerFrame > 0 else { return noErr }
+        let currentASBD = ctx.formatBox.read()
+        guard payloadBytes > 0, currentASBD.mBytesPerFrame > 0 else { return noErr }
 
         let firstBufferBytes = abl[0].mDataByteSize
-        let frameCount = firstBufferBytes / ctx.asbd.mBytesPerFrame
+        let frameCount = firstBufferBytes / currentASBD.mBytesPerFrame
         guard frameCount > 0 else { return noErr }
 
         let header = AudioChunkHeader(
-            asbd: ctx.asbd,
+            asbd: currentASBD,
             frameCount: frameCount,
             bufferCount: UInt32(bufferCount),
             payloadByteCount: payloadBytes,

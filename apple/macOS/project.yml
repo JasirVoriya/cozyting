@@ -1,6 +1,11 @@
 name: CozyTingMac
 options:
   bundleIdPrefix: com.cozyting
+  developmentLanguage: en
+  knownRegions:
+    - en
+    - zh-Hans
+    - ja
   deploymentTarget:
     macOS: "14.2"
 packages:

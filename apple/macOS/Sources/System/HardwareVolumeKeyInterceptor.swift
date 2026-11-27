@@ -93,7 +93,14 @@ public final class HardwareVolumeKeyInterceptor {
         type: CGEventType,
         cgEvent: CGEvent
     ) -> Unmanaged<CGEvent>? {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+        if type == .tapDisabledByTimeout {
+            Task { @MainActor [weak self] in
+                guard let self, self.isEnabled, let tap = self.eventTap else { return }
+                CGEvent.tapEnable(tap: tap, enable: true)
+            }
+            return Unmanaged.passUnretained(cgEvent)
+        }
+        if type == .tapDisabledByUserInput {
             return Unmanaged.passUnretained(cgEvent)
         }
         guard let nsEvent = NSEvent(cgEvent: cgEvent),

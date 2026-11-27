@@ -92,7 +92,10 @@ public enum ProcessTreeResolver {
         let runningApps = NSWorkspace.shared.runningApplications
         let rootPIDs = Set(
             runningApps
-                .filter { $0.bundleIdentifier?.caseInsensitiveCompare(targetBundle) == .orderedSame }
+                .filter {
+                    !$0.isTerminated
+                        && $0.bundleIdentifier?.caseInsensitiveCompare(targetBundle) == .orderedSame
+                }
                 .map(\.processIdentifier)
                 .filter { $0 > 0 && $0 != selfPID }
         )
@@ -129,10 +132,18 @@ public enum ProcessTreeResolver {
     /// Returns the set of parent-normalized app Bundle Identifiers currently outputting audio.
     /// Used for M6 debounced auto-detection via `kAudioProcessPropertyIsRunningOutput`.
     public static func activeOutputBundleIdentifiers() -> Set<String> {
+        activeOutputBundleIdentifiers(from: listAudioProcesses())
+    }
+
+    /// Computes parent-normalized outputting bundle identifiers from a pre-fetched process list.
+    public static func activeOutputBundleIdentifiers(from processes: [AudioProcessInfo]) -> Set<String> {
         let selfPID = ProcessInfo.processInfo.processIdentifier
         let runningByPID: [pid_t: String] = Dictionary(
             uniqueKeysWithValues: NSWorkspace.shared.runningApplications.compactMap { app in
-                guard app.processIdentifier > 0, let bid = app.bundleIdentifier, !bid.isEmpty else {
+                guard app.processIdentifier > 0,
+                      !app.isTerminated,
+                      let bid = app.bundleIdentifier,
+                      !bid.isEmpty else {
                     return nil
                 }
                 return (app.processIdentifier, bid)
@@ -140,7 +151,7 @@ public enum ProcessTreeResolver {
         )
 
         var activeBundles: Set<String> = []
-        for proc in listAudioProcesses() where proc.isRunningOutput && proc.pid != selfPID {
+        for proc in processes where proc.isRunningOutput && proc.pid != selfPID {
             if let rootBundle = resolveOwnerBundleIdentifier(pid: proc.pid, runningByPID: runningByPID) {
                 activeBundles.insert(rootBundle)
             } else if !proc.bundleIdentifier.isEmpty {

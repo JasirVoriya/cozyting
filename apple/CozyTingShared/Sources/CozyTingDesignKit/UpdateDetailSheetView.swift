@@ -44,6 +44,7 @@ public struct CozyUpdateBannerView: View {
                     .background(palette.accent, in: Capsule())
             }
             .buttonStyle(.plain)
+            .cozyFocusEffectDisabled()
 
             Button(action: onDismiss) {
                 CozyTingIconView(.close, size: 10, weight: .semibold)
@@ -51,6 +52,7 @@ public struct CozyUpdateBannerView: View {
                     .frame(width: 20, height: 20)
             }
             .buttonStyle(.plain)
+            .cozyFocusEffectDisabled()
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -134,6 +136,7 @@ public struct CozyUpdateDetailSheetView: View {
                         .background(palette.controlSurface, in: Circle())
                 }
                 .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
             }
 
             if decision.status == .unsupportedOs {
@@ -166,7 +169,7 @@ public struct CozyUpdateDetailSheetView: View {
                                 )
                             }
                             .padding(10)
-                            .background(palette.rowIdleBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(palette.rowIdleBg.opacity(0.75), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                     } else {
                         CozyChangelogMarkdownView(
@@ -175,7 +178,7 @@ public struct CozyUpdateDetailSheetView: View {
                             palette: palette
                         )
                         .padding(10)
-                        .background(palette.rowIdleBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(palette.rowIdleBg.opacity(0.75), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                 }
             }
@@ -218,6 +221,7 @@ public struct CozyUpdateDetailSheetView: View {
                         .background(palette.statusSuccess, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
             } else if decision.installable && !decision.downloadUrl.isEmpty && decision.status != .unsupportedOs {
                 Button { startDownload() } label: {
                     Text(t(.updateDialogDownloadDMG))
@@ -228,6 +232,7 @@ public struct CozyUpdateDetailSheetView: View {
                         .background(palette.accent, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
                 .disabled(downloadProgress != nil)
             }
 
@@ -245,6 +250,7 @@ public struct CozyUpdateDetailSheetView: View {
                             .background(palette.accentSoftBg, in: RoundedRectangle(cornerRadius: 9))
                     }
                     .buttonStyle(.plain)
+                    .cozyFocusEffectDisabled()
                 }
 
                 Spacer()
@@ -255,6 +261,7 @@ public struct CozyUpdateDetailSheetView: View {
                         .foregroundStyle(palette.textTertiary)
                 }
                 .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
 
                 Button(action: onDismiss) {
                     Text(t(.updateDialogRemindLater))
@@ -265,11 +272,42 @@ public struct CozyUpdateDetailSheetView: View {
                         .background(palette.controlSurface, in: RoundedRectangle(cornerRadius: 9))
                 }
                 .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
             }
         }
         .padding(DesignTokens.Spacing.lg)
         .frame(width: 440)
-        .background(palette.panelBg)
+        .background(PlatformFrostedBackground(style: .sheet))
+    }
+
+    nonisolated public static func localizedDownloadErrorMessage(for error: Error, language: AppLanguage) -> String {
+        if let dmgErr = error as? DMGDownloadError {
+            switch dmgErr {
+            case .nonHTTPSURL:
+                return CozyTingL10n.text(.updateDownloadErrSecurity, language: language)
+            case .httpStatus(let code):
+                return code > 0
+                    ? CozyTingL10n.format(.updateDownloadErrHttp, language: language, code)
+                    : CozyTingL10n.text(.updateDownloadErrNetwork, language: language)
+            case .missingExpectedChecksum, .checksumMismatch:
+                return CozyTingL10n.text(.updateDownloadErrChecksum, language: language)
+            case .fileWriteFailed:
+                return CozyTingL10n.text(.updateDownloadErrFile, language: language)
+            }
+        }
+        if let transportErr = error as? UpdateTransportError {
+            switch transportErr {
+            case .nonHTTPSURL, .tooManyRedirects:
+                return CozyTingL10n.text(.updateDownloadErrSecurity, language: language)
+            case .responseTooLarge, .invalidUTF8Response, .networkError:
+                return CozyTingL10n.text(.updateDownloadErrNetwork, language: language)
+            }
+        }
+        let nsErr = error as NSError
+        if nsErr.domain == NSCocoaErrorDomain {
+            return CozyTingL10n.text(.updateDownloadErrFile, language: language)
+        }
+        return CozyTingL10n.text(.updateDownloadErrNetwork, language: language)
     }
 
     private func startDownload() {
@@ -303,7 +341,7 @@ public struct CozyUpdateDetailSheetView: View {
                 await MainActor.run {
                     downloadProgress = nil
                     isVerifying = false
-                    downloadError = String(describing: error)
+                    downloadError = Self.localizedDownloadErrorMessage(for: error, language: language)
                 }
             }
         }

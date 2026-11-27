@@ -114,4 +114,51 @@ struct LockFreeRingBufferAndProbeTests {
         #expect(s2.nonSilentFrames == 1024)
         #expect(s2.silentFrames == 1024)
     }
+
+    @Test("AtomicStreamFormatBox updates ASBD lock-free across sample rate changes")
+    func atomicStreamFormatBoxConcurrentUpdate() async {
+        let initial = AudioStreamBasicDescription(
+            mSampleRate: 44_100,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: 8,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 8,
+            mChannelsPerFrame: 2,
+            mBitsPerChannel: 32,
+            mReserved: 0
+        )
+        let box = AtomicStreamFormatBox(initial)
+        #expect(box.read().mSampleRate == 44_100)
+
+        let target96k = AudioStreamBasicDescription(
+            mSampleRate: 96_000,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: 8,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 8,
+            mChannelsPerFrame: 2,
+            mBitsPerChannel: 32,
+            mReserved: 0
+        )
+
+        let writer = Task.detached {
+            for i in 0..<2000 {
+                box.update(i.isMultiple(of: 2) ? target96k : initial)
+            }
+            box.update(target96k)
+        }
+        let reader = Task.detached {
+            for _ in 0..<2000 {
+                let snap = box.read()
+                #expect(snap.mSampleRate == 44_100 || snap.mSampleRate == 96_000)
+                #expect(snap.mChannelsPerFrame == 2)
+                #expect(snap.mBytesPerFrame == 8)
+            }
+        }
+        await writer.value
+        await reader.value
+        #expect(box.read().mSampleRate == 96_000)
+    }
 }

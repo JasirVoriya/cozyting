@@ -1,7 +1,14 @@
 import AppKit
+import ApplicationServices
 import CozyTingCoreKit
 import Foundation
 import Observation
+
+/// Outcome of attempting a playback transport command (`P1-4`).
+public enum MediaKeyDispatchResult: Sendable, Equatable {
+    case dispatched
+    case accessibilityRequired
+}
 
 /// Layered Now Playing bridge compliant with macOS 15.4+ `mediaremoted` restrictions (`M7`).
 ///
@@ -18,17 +25,26 @@ public final class NowPlayingBridge {
     public private(set) var snapshot: NowPlayingSnapshot?
     public private(set) var artworkImage: NSImage?
     public private(set) var isActiveSourceOutputtingAudio: Bool = false
+    public private(set) var isPollingActive: Bool = false
 
+    private let processMonitor: AudioProcessMonitor
     private let scriptQueue = DispatchQueue(label: "com.cozyting.macos.nowplaying-script", qos: .utility)
     @ObservationIgnored nonisolated(unsafe) private var pollTask: Task<Void, Never>?
+    @ObservationIgnored nonisolated(unsafe) private var monitorObserverID: UUID?
     private var lastArtworkKey: String?
+    private var refreshGeneration: UInt64 = 0
     @ObservationIgnored nonisolated(unsafe) private var artworkFetchTask: Task<Void, Never>?
 
-    public init() {}
+    public init(processMonitor: AudioProcessMonitor = .shared) {
+        self.processMonitor = processMonitor
+    }
 
     deinit {
         pollTask?.cancel()
         artworkFetchTask?.cancel()
+        if let id = monitorObserverID {
+            processMonitor.removeObserver(id)
+        }
     }
 
     public func startPolling(
@@ -36,6 +52,8 @@ public final class NowPlayingBridge {
         castingStateProvider: @escaping @MainActor () -> (isCasting: Bool, isPaused: Bool)
     ) {
         stopPolling()
+        isPollingActive = true
+        monitorObserverID = processMonitor.addObserver { _ in }
         pollTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 let source = sourceProvider()
@@ -51,10 +69,26 @@ public final class NowPlayingBridge {
     }
 
     public func stopPolling() {
+        isPollingActive = false
         pollTask?.cancel()
         pollTask = nil
         artworkFetchTask?.cancel()
         artworkFetchTask = nil
+        if let id = monitorObserverID {
+            processMonitor.removeObserver(id)
+            monitorObserverID = nil
+        }
+    }
+
+    /// Immediately clears stale Now Playing metadata and output state when switching audio sources (`P1-5`).
+    public func resetForSourceChange() {
+        refreshGeneration &+= 1
+        artworkFetchTask?.cancel()
+        artworkFetchTask = nil
+        snapshot = nil
+        artworkImage = nil
+        lastArtworkKey = nil
+        isActiveSourceOutputtingAudio = false
     }
 
     public func refreshOnce(
@@ -62,6 +96,9 @@ public final class NowPlayingBridge {
         isCasting: Bool,
         isPaused: Bool
     ) async {
+        refreshGeneration &+= 1
+        let capturedGen = refreshGeneration
+
         guard let source, !source.bundleIdentifier.isEmpty else {
             snapshot = nil
             artworkImage = nil
@@ -73,19 +110,22 @@ public final class NowPlayingBridge {
         let bid = source.bundleIdentifier
         let name = source.displayName
 
-        // Query Core Audio `kAudioProcessPropertyIsRunningOutput` off `@MainActor` so non-scriptable
-        // players (QQ Music, NetEase, Chrome, Podcasts, etc.) still accurately reflect live Playing state.
-        let isOutputActive = await queryIsOutputtingAudio(bundleIdentifier: bid)
+        // Read cached Core Audio `kAudioProcessPropertyIsRunningOutput` from shared `AudioProcessMonitor`
+        // so non-scriptable players still reflect live Playing state without duplicate HAL polling.
+        let isOutputActive = processMonitor.isBundleOutputtingAudio(bid)
+        guard capturedGen == refreshGeneration else { return }
         isActiveSourceOutputtingAudio = isOutputActive
 
         #if !COZYTING_APP_STORE
         if NowPlayingParser.isScriptablePlayer(bundleIdentifier: bid),
            isAppRunning(bundleIdentifier: bid) {
             if let parsed = await queryScriptablePlayer(bundleIdentifier: bid, appDisplayName: name) {
+                guard capturedGen == refreshGeneration else { return }
                 snapshot = parsed
                 updateArtworkIfNeeded(for: parsed)
                 return
             }
+            guard capturedGen == refreshGeneration else { return }
         }
         #endif
 
@@ -103,43 +143,46 @@ public final class NowPlayingBridge {
 
     // MARK: - Playback Controls
 
-    public func playPause(source: AudioSourceSelection?) {
+    @discardableResult
+    public func playPause(source: AudioSourceSelection?) -> MediaKeyDispatchResult {
         #if !COZYTING_APP_STORE
         if let bid = source?.bundleIdentifier,
            NowPlayingParser.isScriptablePlayer(bundleIdentifier: bid),
            isAppRunning(bundleIdentifier: bid) {
             let appName = scriptApplicationName(for: bid)
             runAppleScriptAsync("tell application \"\(appName)\" to playpause")
-            return
+            return .dispatched
         }
         #endif
-        postSystemMediaKey(NX_KEYTYPE_PLAY)
+        return postSystemMediaKeyIfTrusted(NX_KEYTYPE_PLAY)
     }
 
-    public func nextTrack(source: AudioSourceSelection?) {
+    @discardableResult
+    public func nextTrack(source: AudioSourceSelection?) -> MediaKeyDispatchResult {
         #if !COZYTING_APP_STORE
         if let bid = source?.bundleIdentifier,
            NowPlayingParser.isScriptablePlayer(bundleIdentifier: bid),
            isAppRunning(bundleIdentifier: bid) {
             let appName = scriptApplicationName(for: bid)
             runAppleScriptAsync("tell application \"\(appName)\" to next track")
-            return
+            return .dispatched
         }
         #endif
-        postSystemMediaKey(NX_KEYTYPE_NEXT)
+        return postSystemMediaKeyIfTrusted(NX_KEYTYPE_NEXT)
     }
 
-    public func previousTrack(source: AudioSourceSelection?) {
+    @discardableResult
+    public func previousTrack(source: AudioSourceSelection?) -> MediaKeyDispatchResult {
         #if !COZYTING_APP_STORE
         if let bid = source?.bundleIdentifier,
            NowPlayingParser.isScriptablePlayer(bundleIdentifier: bid),
            isAppRunning(bundleIdentifier: bid) {
             let appName = scriptApplicationName(for: bid)
             runAppleScriptAsync("tell application \"\(appName)\" to previous track")
-            return
+            return .dispatched
         }
         #endif
-        postSystemMediaKey(NX_KEYTYPE_PREVIOUS)
+        return postSystemMediaKeyIfTrusted(NX_KEYTYPE_PREVIOUS)
     }
 
     public func seek(toSeconds seconds: Double, source: AudioSourceSelection?) {
@@ -229,19 +272,8 @@ public final class NowPlayingBridge {
         }
     }
 
-    private func queryIsOutputtingAudio(bundleIdentifier: String) async -> Bool {
-        await withCheckedContinuation { cont in
-            scriptQueue.async {
-                let active = ProcessTreeResolver.activeOutputBundleIdentifiers()
-                let matched = active.contains {
-                    $0.caseInsensitiveCompare(bundleIdentifier) == .orderedSame
-                }
-                cont.resume(returning: matched)
-            }
-        }
-    }
-
     private func updateArtworkIfNeeded(for snapshot: NowPlayingSnapshot) {
+        let capturedGen = refreshGeneration
         if let urlStr = snapshot.artworkURLString, let url = URL(string: urlStr) {
             guard urlStr != lastArtworkKey else { return }
             lastArtworkKey = urlStr
@@ -249,10 +281,12 @@ public final class NowPlayingBridge {
             artworkFetchTask = Task { [weak self] in
                 guard let (data, _) = try? await URLSession.shared.data(from: url),
                       !Task.isCancelled,
+                      let self,
+                      self.refreshGeneration == capturedGen,
                       let image = NSImage(data: data) else {
                     return
                 }
-                self?.artworkImage = image
+                self.artworkImage = image
             }
             return
         }
@@ -279,7 +313,7 @@ public final class NowPlayingBridge {
                         cont.resume(returning: desc?.data)
                     }
                 }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.refreshGeneration == capturedGen else { return }
                 if let imageData, !imageData.isEmpty, let img = NSImage(data: imageData) {
                     self.artworkImage = img
                 } else {
@@ -292,6 +326,15 @@ public final class NowPlayingBridge {
 
         artworkImage = nil
         lastArtworkKey = nil
+    }
+
+    private func postSystemMediaKeyIfTrusted(_ keyType: Int32) -> MediaKeyDispatchResult {
+        // Read-only Accessibility check: NEVER prompt silently on startup or polling.
+        guard AXIsProcessTrusted() else {
+            return .accessibilityRequired
+        }
+        postSystemMediaKey(keyType)
+        return .dispatched
     }
 
     private func postSystemMediaKey(_ keyType: Int32) {

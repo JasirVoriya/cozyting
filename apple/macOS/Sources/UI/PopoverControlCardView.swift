@@ -17,6 +17,7 @@ public struct PopoverControlCardView: View {
     public let onOpenSettings: () -> Void
 
     @Environment(\.colorScheme) private var systemColorScheme
+    @Environment(\.appearsActive) private var appearsActive
     @State private var showLatencyGuideSheet: Bool = false
     @State private var showSourcePickerSheet: Bool = false
     @State private var inlineSubView: InlineSubView = .main
@@ -78,6 +79,7 @@ public struct PopoverControlCardView: View {
                         coordinator: coordinator,
                         palette: palette,
                         preferredWidth: 356,
+                        embeddedInPopover: true,
                         onClose: { inlineSubView = .main }
                     )
                 } else if !isEmbeddedInMainWindow && inlineSubView == .latencyGuide {
@@ -86,6 +88,7 @@ public struct PopoverControlCardView: View {
                         wifiFrequencyMHz: coordinator.activeWifiFrequencyMHz,
                         language: lang,
                         palette: palette,
+                        embeddedInPopover: true,
                         onSelectDelayMs: { ms in
                             Task { await coordinator.setPlaybackDelay(ms) }
                         },
@@ -138,18 +141,37 @@ public struct PopoverControlCardView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    HStack {
+                    HStack(spacing: 8) {
                         Spacer()
-                        Button(CozyTingL10n.format(.volumeGuardKeep, language: lang, pending.currentVolume)) {
+                        Button {
                             coordinator.cancelPendingHighVolume()
+                        } label: {
+                            Text(CozyTingL10n.format(.volumeGuardKeep, language: lang, pending.currentVolume))
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Color.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+                                )
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(GlassPressButtonStyle())
+                        .focusEffectDisabled()
 
-                        Button(CozyTingL10n.format(.volumeGuardConfirm, language: lang, pending.targetVolume)) {
+                        Button {
                             Task { await coordinator.confirmPendingHighVolume() }
+                        } label: {
+                            Text(CozyTingL10n.format(.volumeGuardConfirm, language: lang, pending.targetVolume))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Color.orange, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.orange)
+                        .buttonStyle(GlassPressButtonStyle())
+                        .focusEffectDisabled()
                     }
                 }
                 .padding(16)
@@ -191,11 +213,12 @@ public struct PopoverControlCardView: View {
         }
         .sheet(
             isPresented: Binding(
-                get: { coordinator.presentedUpdateDecision != nil },
-                set: { if !$0 { coordinator.presentedUpdateDecision = nil } }
+                get: { coordinator.presentedUpdateTarget?.host == .mainCard },
+                set: { if !$0 { coordinator.dismissUpdateSheet() } }
             )
         ) {
-            if let decision = coordinator.presentedUpdateDecision {
+            if let target = coordinator.presentedUpdateTarget, target.host == .mainCard {
+                let decision = target.decision
                 CozyUpdateDetailSheetView(
                     decision: decision,
                     language: lang,
@@ -205,15 +228,9 @@ public struct PopoverControlCardView: View {
                         NSWorkspace.shared.activateFileViewerSelecting([url])
                     },
                     onSkipVersion: {
-                        coordinator.preferences.ignoredUpdateTag = decision.latestTag
-                        coordinator.presentedUpdateDecision = nil
-                        Task {
-                            await coordinator.syncUpdatePresentation(
-                                from: UpdateService(preferences: coordinator.preferences)
-                            )
-                        }
+                        Task { await coordinator.skipUpdateVersion(decision.latestTag) }
                     },
-                    onDismiss: { coordinator.presentedUpdateDecision = nil }
+                    onDismiss: { coordinator.dismissUpdateSheet() }
                 )
             }
         }
@@ -242,14 +259,9 @@ public struct PopoverControlCardView: View {
                     latestTag: bannerDecision.latestTag,
                     language: lang,
                     palette: palette,
-                    onView: { coordinator.presentedUpdateDecision = bannerDecision },
+                    onView: { coordinator.presentUpdateSheet(bannerDecision, host: .mainCard) },
                     onDismiss: {
-                        coordinator.preferences.dismissedUpdateBannerTag = bannerDecision.latestTag
-                        Task {
-                            await coordinator.syncUpdatePresentation(
-                                from: UpdateService(preferences: coordinator.preferences)
-                            )
-                        }
+                        Task { await coordinator.dismissUpdateBanner() }
                     }
                 )
             }
@@ -282,7 +294,7 @@ public struct PopoverControlCardView: View {
     // MARK: - Section 1: Header Bar
 
     private var headerBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             if !isEmbeddedInMainWindow {
                 CozyTingIconView(.cozyHouse, size: 15)
                     .foregroundStyle(DesignTokens.Brand.coral)
@@ -290,6 +302,8 @@ public struct PopoverControlCardView: View {
                 Text(brandTitle)
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
 
             // Native Control Center frosted status pill
@@ -301,17 +315,33 @@ public struct PopoverControlCardView: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(Color.primary.opacity(0.07), in: Capsule())
             .overlay(
                 Capsule().strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5)
             )
+            .layoutPriority(1)
 
             Spacer(minLength: 4)
 
-            latencyMenuButton
+            CozyLatencyPillMenu(
+                delayMs: coordinator.delayMs,
+                wifiFrequencyMHz: coordinator.activeWifiFrequencyMHz,
+                palette: palette,
+                standardLabel: t(.latencyStandard),
+                balancedLabel: t(.latencyBalanced),
+                lowLabel: t(.latencyLow),
+                ultraLabel: t(.latencyUltra),
+                customLabel: t(.latencyCustom),
+                guideLabel: t(.latencyGuideButton),
+                onSelectDelayMs: { ms in
+                    Task { await coordinator.setPlaybackDelay(ms) }
+                },
+                onOpenGuide: openLatencyGuide
+            )
 
             if !isEmbeddedInMainWindow {
                 GlassCircleIconButton(size: 26, action: onOpenMainWindow) {
@@ -319,6 +349,7 @@ public struct PopoverControlCardView: View {
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
+                .accessibilityLabel(CozyTingL10n.format(.menuOpenApp, language: lang, brandTitle))
 
                 GlassCircleIconButton(size: 26, action: onOpenSettings) {
                     ZStack(alignment: .topTrailing) {
@@ -333,6 +364,7 @@ public struct PopoverControlCardView: View {
                         }
                     }
                 }
+                .accessibilityLabel(t(.a11ySettingsButtonLabel))
             }
         }
     }
@@ -340,76 +372,6 @@ public struct PopoverControlCardView: View {
     private var statusDotColor: Color {
         if !coordinator.isCasting { return .secondary.opacity(0.55) }
         return coordinator.isPaused ? .orange : .green
-    }
-
-    private var latencyMenuButton: some View {
-        let preset = coordinator.currentLatencyPreset
-        let effMs = coordinator.effectiveDelayMs
-        let label: String = {
-            switch preset {
-            case .standard: return "\(effMs)ms"
-            case .balanced: return "\(t(.latencyBalanced)) 400ms"
-            case .low: return "\(t(.latencyLow)) 250ms"
-            case .ultra: return "\(t(.latencyUltra)) 150ms"
-            case .custom(let ms): return "\(ms)ms"
-            }
-        }()
-
-        return Menu {
-            let stdMs = LatencyPreset.standard.effectiveDelayMs(wifiFrequencyMHz: coordinator.activeWifiFrequencyMHz)
-            latencyMenuItem(title: t(.latencyStandard), ms: stdMs, selected: preset == .standard, target: 0)
-            latencyMenuItem(title: t(.latencyBalanced), ms: 400, selected: preset == .balanced, target: 400)
-            latencyMenuItem(title: t(.latencyLow), ms: 250, selected: preset == .low, target: 250)
-            latencyMenuItem(title: t(.latencyUltra), ms: 150, selected: preset == .ultra, target: 150)
-
-            if case let .custom(ms) = preset {
-                Divider()
-                Button {
-                    Task { await coordinator.setPlaybackDelay(ms) }
-                } label: {
-                    Label("\(t(.latencyCustom)) · \(ms)ms", systemImage: "checkmark")
-                }
-            }
-
-            Divider()
-
-            Button {
-                openLatencyGuide()
-            } label: {
-                Label(t(.latencyGuideButton), systemImage: "info.circle")
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "waveform.path.ecg")
-                    .font(.system(size: 10, weight: .semibold))
-                Text(label)
-                    .font(.caption.monospacedDigit().weight(.medium))
-            }
-            .foregroundStyle(preset == .ultra ? .orange : .secondary)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .padding(.horizontal, 9)
-        .padding(.vertical, 4)
-        .background(Color.primary.opacity(0.07), in: Capsule())
-        .overlay(
-            Capsule().strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5)
-        )
-        .focusEffectDisabled()
-    }
-
-    @ViewBuilder
-    private func latencyMenuItem(title: String, ms: Int, selected: Bool, target: Int) -> some View {
-        Button {
-            Task { await coordinator.setPlaybackDelay(target) }
-        } label: {
-            if selected {
-                Label("\(title)  \(ms)ms", systemImage: "checkmark")
-            } else {
-                Text("\(title)  \(ms)ms")
-            }
-        }
     }
 
     // MARK: - Section 2: Centered macOS Control Center Now Playing & Volume Module
@@ -420,13 +382,19 @@ public struct PopoverControlCardView: View {
         let isOutputtingAudio = coordinator.nowPlayingBridge.isActiveSourceOutputtingAudio
 
         let isMediaPlaying: Bool = {
+            if coordinator.isCasting {
+                if sourceRunning, let np, np.mode == .scriptablePlayer {
+                    return np.isPlaying
+                }
+                return !coordinator.isPaused
+            }
+            guard sourceRunning else { return false }
             if let np, np.mode == .scriptablePlayer { return np.isPlaying }
-            if coordinator.isCasting { return !coordinator.isPaused }
             return isOutputtingAudio
         }()
 
         let primaryTitle: String = {
-            if let np, np.mode == .scriptablePlayer, !np.title.isEmpty {
+            if sourceRunning, let np, np.mode == .scriptablePlayer, !np.title.isEmpty {
                 return np.title
             }
             if let source = coordinator.activeSource {
@@ -442,7 +410,7 @@ public struct PopoverControlCardView: View {
                let name = coordinator.activeSource?.displayName {
                 return CozyTingL10n.format(.sourceWaitingAudioHint, language: lang, name)
             }
-            if let np, np.mode == .scriptablePlayer {
+            if sourceRunning, let np, np.mode == .scriptablePlayer {
                 return np.artist.isEmpty ? np.appDisplayName : np.artist
             }
             if coordinator.isCasting {
@@ -451,7 +419,7 @@ public struct PopoverControlCardView: View {
             if coordinator.activeSource != nil && !sourceRunning && coordinator.sourceMode == .app {
                 return t(.sourceNotRunningHint)
             }
-            if isOutputtingAudio {
+            if sourceRunning && isOutputtingAudio {
                 return t(.nowPlayingPlaying)
             }
             return t(.nowPlayingReadyLan)
@@ -518,6 +486,7 @@ public struct PopoverControlCardView: View {
                         }
                     }
                     .buttonStyle(GlassPressButtonStyle())
+                    .focusEffectDisabled()
 
                     VStack(spacing: 2.5) {
                         Text(primaryTitle)
@@ -527,7 +496,7 @@ public struct PopoverControlCardView: View {
                             .multilineTextAlignment(.center)
 
                         HStack(spacing: 4) {
-                            if isOutputtingAudio && !coordinator.isCasting && np?.mode != .scriptablePlayer {
+                            if sourceRunning && isOutputtingAudio && !coordinator.isCasting && np?.mode != .scriptablePlayer {
                                 Circle()
                                     .fill(.green)
                                     .frame(width: 5.5, height: 5.5)
@@ -542,7 +511,7 @@ public struct PopoverControlCardView: View {
                 }
 
                 // Sleek glass progress bar (Apple Music / Spotify when seekable)
-                if let np, np.mode == .scriptablePlayer, np.canSeek, np.durationSeconds > 0 {
+                if sourceRunning, let np, np.mode == .scriptablePlayer, np.canSeek, np.durationSeconds > 0 {
                     VStack(spacing: 4) {
                         GeometryReader { geo in
                             let ratio = min(max(np.positionSeconds / np.durationSeconds, 0), 1)
@@ -570,7 +539,7 @@ public struct PopoverControlCardView: View {
                 // Centered Apple Control Center Borderless Frosted-Glass Transport Controls
                 HStack(spacing: 24) {
                     GlassCircleIconButton(size: 34) {
-                        coordinator.nowPlayingBridge.previousTrack(source: coordinator.activeSource)
+                        coordinator.performMediaPrevious()
                     } content: {
                         Image(systemName: "backward.fill")
                             .font(.system(size: 14, weight: .semibold))
@@ -578,16 +547,7 @@ public struct PopoverControlCardView: View {
                     }
 
                     GlassCircleIconButton(size: 42, prominent: true) {
-                        let isScriptable = coordinator.activeSource.map {
-                            NowPlayingParser.isScriptablePlayer(bundleIdentifier: $0.bundleIdentifier)
-                        } ?? false
-                        if isScriptable && sourceRunning {
-                            coordinator.nowPlayingBridge.playPause(source: coordinator.activeSource)
-                        } else if coordinator.isCasting {
-                            Task { await coordinator.togglePauseResume() }
-                        } else {
-                            coordinator.nowPlayingBridge.playPause(source: coordinator.activeSource)
-                        }
+                        coordinator.performMediaPlayPause()
                     } content: {
                         Image(systemName: isMediaPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 16, weight: .semibold))
@@ -596,7 +556,7 @@ public struct PopoverControlCardView: View {
                     }
 
                     GlassCircleIconButton(size: 34) {
-                        coordinator.nowPlayingBridge.nextTrack(source: coordinator.activeSource)
+                        coordinator.performMediaNext()
                     } content: {
                         Image(systemName: "forward.fill")
                             .font(.system(size: 14, weight: .semibold))
@@ -610,7 +570,8 @@ public struct PopoverControlCardView: View {
                     value: coordinator.masterVolume,
                     safeLimit: coordinator.volumeGuardSafeLimit,
                     guardEnabled: coordinator.volumeGuardEnabled,
-                    height: 22
+                    height: 22,
+                    accessibilityLabelText: t(.a11yVolumeSliderLabel)
                 ) { newVol in
                     Task { await coordinator.requestMasterVolume(newVol) }
                 }
@@ -623,7 +584,7 @@ public struct PopoverControlCardView: View {
                 Image(systemName: "waveform")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .symbolEffect(.variableColor.iterative, isActive: isMediaPlaying)
+                    .symbolEffect(.variableColor.iterative, isActive: isMediaPlaying && appearsActive)
                     .padding(12)
             }
         }
@@ -666,6 +627,7 @@ public struct PopoverControlCardView: View {
                     .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
             }
             .padding(.horizontal, 2)
 
@@ -793,6 +755,7 @@ public struct PopoverControlCardView: View {
                             volume: coordinator.speakerVolumes[device.id] ?? coordinator.masterVolume,
                             safeLimit: coordinator.volumeGuardSafeLimit,
                             guardEnabled: coordinator.volumeGuardEnabled,
+                            accessibilityVolumeLabel: "\(title) \(t(.a11yVolumeSliderLabel))",
                             onTap: {
                                 Task {
                                     if device.kind == .thisDevice {
@@ -841,6 +804,7 @@ public struct PopoverControlCardView: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
             }
 
             if let buttonTitle = actionTitle(for: notice.action) {
@@ -869,6 +833,8 @@ public struct PopoverControlCardView: View {
             return t(.errLaunchAndCast)
         case .openAudioPermission:
             return t(.settingsOpenSystemSettings)
+        case .openAccessibilitySettings:
+            return t(.errOpenAccessibilitySettings)
         case .openFirewallSettings:
             return t(.errOpenFirewallSettings)
         case .openLocalNetworkSettings:
@@ -933,6 +899,7 @@ private struct SourceGlassChip: View {
             .contentShape(Capsule())
         }
         .buttonStyle(GlassPressButtonStyle())
+        .focusEffectDisabled()
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.12)) {
                 isHovered = hovering
@@ -951,6 +918,7 @@ private struct NativeMacDeviceRow: View {
     let volume: Int
     let safeLimit: Int
     let guardEnabled: Bool
+    let accessibilityVolumeLabel: String
     let onTap: () -> Void
     let onVolumeCommit: ((Int) -> Void)?
 
@@ -1025,6 +993,7 @@ private struct NativeMacDeviceRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .focusEffectDisabled()
 
             if isSelected, device.kind != .thisDevice, let onVolumeCommit {
                 ControlCenterVolumeBar(
@@ -1032,6 +1001,7 @@ private struct NativeMacDeviceRow: View {
                     safeLimit: safeLimit,
                     guardEnabled: guardEnabled,
                     height: 18,
+                    accessibilityLabelText: accessibilityVolumeLabel,
                     onCommit: onVolumeCommit
                 )
                 .padding(.leading, 38)

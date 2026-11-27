@@ -223,6 +223,21 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case settingsFirewallSub
     case settingsOpenFirewall
     case errSpeakerSeized
+
+    // Accessibility, Layer 2 Media Keys, Route Rejections & Update Download Errors
+    case errAccessibilityMediaKeys
+    case errOpenAccessibilitySettings
+    case errRejectNotCastSink
+    case errRejectProtocolUnsupported
+    case errRejectNotCastable
+    case a11yVolumeSliderLabel
+    case a11yThemeButtonLabel
+    case a11ySettingsButtonLabel
+    case updateDownloadErrHttp
+    case updateDownloadErrChecksum
+    case updateDownloadErrNetwork
+    case updateDownloadErrFile
+    case updateDownloadErrSecurity
 }
 
 public enum CozyTingL10n {
@@ -477,6 +492,20 @@ public enum CozyTingL10n {
         .settingsFirewallSub: "MiPlay 需要音箱反向连回本机；若开启了防火墙请允许 CozyTing 传入连接",
         .settingsOpenFirewall: "打开防火墙",
         .errSpeakerSeized: "检测到局域网内其他设备（如手机端窝爱听或小米播控）正在抢占「%@」，导致反复断开重连；请先停止另一台设备的投送。",
+
+        .errAccessibilityMediaKeys: "控制该播放器媒体键需要授予「辅助功能」权限。",
+        .errOpenAccessibilitySettings: "打开辅助功能设置",
+        .errRejectNotCastSink: "该设备未声明 MiPlay 投送接收能力",
+        .errRejectProtocolUnsupported: "暂不支持 %@ 协议（仅支持 MiPlay）",
+        .errRejectNotCastable: "该设备暂不支持投送",
+        .a11yVolumeSliderLabel: "投送音量",
+        .a11yThemeButtonLabel: "切换外观",
+        .a11ySettingsButtonLabel: "设置",
+        .updateDownloadErrHttp: "下载失败（HTTP %d）",
+        .updateDownloadErrChecksum: "安装包 SHA-256 校验未通过，已拒绝打开。",
+        .updateDownloadErrNetwork: "下载失败：网络连接异常或已超时。",
+        .updateDownloadErrFile: "保存安装包到本地失败。",
+        .updateDownloadErrSecurity: "安全校验未通过：仅允许 HTTPS 官方下载链路。",
     ]
 
     public static let en: [L10nKey: String] = [
@@ -685,6 +714,20 @@ public enum CozyTingL10n {
         .settingsFirewallSub: "MiPlay speakers connect back to your Mac; allow CozyTing if Firewall is enabled",
         .settingsOpenFirewall: "Firewall Settings",
         .errSpeakerSeized: "Another device on your LAN (such as CozyTing on a phone) is seizing \"%@\", causing repeated disconnects. Stop casting on the other device first.",
+
+        .errAccessibilityMediaKeys: "Accessibility permission is required to send media keys to this player.",
+        .errOpenAccessibilitySettings: "Accessibility Settings",
+        .errRejectNotCastSink: "Device does not advertise MiPlay receiver capability",
+        .errRejectProtocolUnsupported: "Unsupported protocol: %@ (MiPlay only)",
+        .errRejectNotCastable: "This device is not castable",
+        .a11yVolumeSliderLabel: "Cast Volume",
+        .a11yThemeButtonLabel: "Switch Appearance",
+        .a11ySettingsButtonLabel: "Settings",
+        .updateDownloadErrHttp: "Download failed (HTTP %d)",
+        .updateDownloadErrChecksum: "Installer SHA-256 checksum verification failed.",
+        .updateDownloadErrNetwork: "Download failed due to a network error or timeout.",
+        .updateDownloadErrFile: "Failed to save the downloaded installer.",
+        .updateDownloadErrSecurity: "Security check failed: only HTTPS download URLs are allowed.",
     ]
 
     public static let ja: [L10nKey: String] = [
@@ -893,5 +936,19 @@ public enum CozyTingL10n {
         .settingsFirewallSub: "MiPlay はスピーカーから本機へ逆接続します。ファイアウォール有効時は CozyTing を許可してください",
         .settingsOpenFirewall: "ファイアウォール",
         .errSpeakerSeized: "LAN 内の別端末（スマホ版 CozyTing など）が「%@」を占有しており再接続が繰り返されています。別端末のキャストを先に停止してください。",
+
+        .errAccessibilityMediaKeys: "このプレーヤーをメディアキーで操作するには「アクセシビリティ」権限が必要です。",
+        .errOpenAccessibilitySettings: "アクセシビリティ設定",
+        .errRejectNotCastSink: "このデバイスは MiPlay 受信に対応していません",
+        .errRejectProtocolUnsupported: "未対応のプロトコルです：%@（MiPlay のみ対応）",
+        .errRejectNotCastable: "このデバイスはキャストに対応していません",
+        .a11yVolumeSliderLabel: "キャスト音量",
+        .a11yThemeButtonLabel: "外観を切り替え",
+        .a11ySettingsButtonLabel: "設定",
+        .updateDownloadErrHttp: "ダウンロードに失敗しました（HTTP %d）",
+        .updateDownloadErrChecksum: "インストーラーの SHA-256 検証に失敗しました。",
+        .updateDownloadErrNetwork: "ネットワークエラーまたはタイムアウトによりダウンロードに失敗しました。",
+        .updateDownloadErrFile: "インストーラーの保存に失敗しました。",
+        .updateDownloadErrSecurity: "セキュリティ検証に失敗しました：HTTPS ダウンロードのみ許可されています。",
     ]
 }

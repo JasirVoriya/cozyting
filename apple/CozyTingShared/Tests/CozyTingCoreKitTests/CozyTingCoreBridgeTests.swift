@@ -120,7 +120,24 @@ struct CozyTingCoreBridgeTests {
             action: .check,
             target: "192.0.2.99"
         )
-        #expect(rejectResult.effects.contains(.rejectNonCastable(id: "192.0.2.99", reason: "Unsupported protocol")))
+        #expect(rejectResult.effects.contains(.rejectNonCastable(
+            id: "192.0.2.99",
+            reason: "Unsupported protocol",
+            reasonCode: "protocol_unsupported",
+            protocolLabel: "DLNA"
+        )))
+
+        let rejectThisResult = try CozyTingCoreBridge.routeApply(
+            devices: checkResult.state.devices,
+            action: .check,
+            target: "this"
+        )
+        #expect(rejectThisResult.effects.contains(where: { effect in
+            if case .rejectNonCastable(let id, _, let code, _) = effect {
+                return id == "this" && code == "not_cast_sink"
+            }
+            return false
+        }))
 
         let selectThis = try CozyTingCoreBridge.routeApply(
             devices: checkResult.state.devices,
@@ -342,6 +359,26 @@ struct CozyTingCoreBridgeTests {
             #expect(stopElapsed < .seconds(1))
             #expect(engine.isStopped)
 
+            _ = connectTask
+        }
+    }
+
+    @Test("stopSync completes bounded synchronous teardown even with in-flight connect")
+    func stopSyncCompletesPromptly() async throws {
+        try await CoreDiagLogTestLock.shared.withLock {
+            let engine = CozyTingEngine(silent: false)
+            let connectTask = Task {
+                try await engine.connect(ips: ["192.0.2.1"])
+            }
+            try await Task.sleep(for: .milliseconds(80))
+
+            let start = ContinuousClock.now
+            let finished = engine.stopSync(timeoutSeconds: 1.5)
+            let elapsed = ContinuousClock.now - start
+
+            #expect(finished == true)
+            #expect(engine.isStopped == true)
+            #expect(elapsed < .seconds(1))
             _ = connectTask
         }
     }

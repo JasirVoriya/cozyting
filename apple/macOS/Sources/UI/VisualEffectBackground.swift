@@ -145,6 +145,7 @@ public struct ControlCenterVolumeBar: View {
     public let safeLimit: Int
     public let guardEnabled: Bool
     public let height: CGFloat
+    public let accessibilityLabelText: String
     public let onCommit: (Int) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -156,12 +157,14 @@ public struct ControlCenterVolumeBar: View {
         safeLimit: Int,
         guardEnabled: Bool,
         height: CGFloat = 22,
+        accessibilityLabelText: String = "Volume",
         onCommit: @escaping (Int) -> Void
     ) {
         self.value = value
         self.safeLimit = safeLimit
         self.guardEnabled = guardEnabled
         self.height = height
+        self.accessibilityLabelText = accessibilityLabelText
         self.onCommit = onCommit
     }
 
@@ -250,6 +253,20 @@ public struct ControlCenterVolumeBar: View {
                 .font(.caption.monospacedDigit().weight(.medium))
                 .foregroundStyle(isAboveSafeLimit ? .orange : .secondary)
                 .frame(width: 34, alignment: .trailing)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabelText)
+        .accessibilityValue("\(Int(displayed.rounded()))%")
+        .accessibilityAdjustableAction { direction in
+            let current = Int(displayed.rounded())
+            switch direction {
+            case .increment:
+                onCommit(min(current + 5, 100))
+            case .decrement:
+                onCommit(max(current - 5, 0))
+            @unknown default:
+                break
+            }
         }
     }
 }

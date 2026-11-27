@@ -35,4 +35,37 @@ struct LocalizationM8Tests {
         #expect(CozyTingL10n.text(.settingsShowAllSub, language: .en).contains("MiPlay"))
         #expect(CozyTingL10n.text(.settingsShowAllSub, language: .ja).contains("MiPlay"))
     }
+
+    @Test("Round 1 contract keys format arguments and decouple English/Japanese from Chinese")
+    func roundOneContractKeysAndDownloadErrorMapping() {
+        #expect(CozyTingL10n.format(.errRejectProtocolUnsupported, language: .en, "DLNA").contains("DLNA"))
+        #expect(CozyTingL10n.format(.updateDownloadErrHttp, language: .zhCN, 404).contains("404"))
+        #expect(CozyTingL10n.format(.updateDownloadErrHttp, language: .ja, 502).contains("502"))
+
+        let httpMsg = CozyUpdateDetailSheetView.localizedDownloadErrorMessage(
+            for: DMGDownloadError.httpStatus(503),
+            language: .en
+        )
+        #expect(httpMsg.contains("503"))
+        #expect(!httpMsg.contains("httpStatus"))
+
+        let checksumMsg = CozyUpdateDetailSheetView.localizedDownloadErrorMessage(
+            for: DMGDownloadError.checksumMismatch(expected: "a", actual: "b"),
+            language: .ja
+        )
+        #expect(checksumMsg.contains("SHA-256"))
+
+        let secMsg = CozyUpdateDetailSheetView.localizedDownloadErrorMessage(
+            for: UpdateTransportError.nonHTTPSURL("http://example.com"),
+            language: .zhCN
+        )
+        #expect(secMsg.contains("HTTPS"))
+
+        let fileMsg = CozyUpdateDetailSheetView.localizedDownloadErrorMessage(
+            for: DMGDownloadError.fileWriteFailed("disk full"),
+            language: .en
+        )
+        #expect(!fileMsg.contains("disk full"))
+        #expect(!fileMsg.isEmpty)
+    }
 }

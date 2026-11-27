@@ -48,6 +48,52 @@ public final class AtomicCounter: @unchecked Sendable {
     }
 }
 
+/// Lock-free seqlock box for `AudioStreamBasicDescription`, allowing real-time Core Audio `IOProc`
+/// threads to read dynamic format updates without locks, heap allocations, or blocking.
+public final class AtomicStreamFormatBox: @unchecked Sendable {
+    private let writerLock = NSLock()
+    private let sequencePtr: UnsafeMutablePointer<CTAtomicUInt64>
+    private let asbdPtr: UnsafeMutablePointer<AudioStreamBasicDescription>
+
+    public init(_ initial: AudioStreamBasicDescription) {
+        self.sequencePtr = UnsafeMutablePointer<CTAtomicUInt64>.allocate(capacity: 1)
+        ct_atomic_u64_init(self.sequencePtr, 0)
+        self.asbdPtr = UnsafeMutablePointer<AudioStreamBasicDescription>.allocate(capacity: 1)
+        self.asbdPtr.initialize(to: initial)
+    }
+
+    deinit {
+        sequencePtr.deallocate()
+        asbdPtr.deinitialize(count: 1)
+        asbdPtr.deallocate()
+    }
+
+    /// Updates the stored ASBD from a non-real-time control or HAL listener thread.
+    public func update(_ newASBD: AudioStreamBasicDescription) {
+        writerLock.withLock {
+            let s = ct_atomic_u64_load_relaxed(sequencePtr)
+            ct_atomic_u64_store_relaxed(sequencePtr, s &+ 1)
+            ct_atomic_fence_seq_cst()
+            asbdPtr.pointee = newASBD
+            ct_atomic_u64_store_release(sequencePtr, s &+ 2)
+        }
+    }
+
+    /// Reads a consistent `AudioStreamBasicDescription` snapshot on a real-time `IOProc` thread.
+    public func read() -> AudioStreamBasicDescription {
+        while true {
+            let s1 = ct_atomic_u64_load_acquire(sequencePtr)
+            if (s1 & 1) != 0 { continue }
+            let snapshot = asbdPtr.pointee
+            ct_atomic_fence_seq_cst()
+            let s2 = ct_atomic_u64_load_acquire(sequencePtr)
+            if s1 == s2 {
+                return snapshot
+            }
+        }
+    }
+}
+
 /// Fixed-layout 48-byte framing header serialized into `LockFreeRingBuffer` alongside each `AudioBufferList` chunk.
 ///
 /// Propagates the exact Core Audio `AudioStreamBasicDescription` per callback chunk so the background

@@ -184,4 +184,28 @@ struct LoggingTests {
         #expect(lines.count == 1)
         #expect(lines.first?.contains("I/Bad Tag Name: payload line") == true)
     }
+
+    @Test("warnErrorCounts returns uncapped totals even beyond 2000 info lines")
+    func warnErrorCountsUncapped() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let manager = CozyTingLogManager(baseDirectory: dir, runtimeMaxBytes: 1024 * 1024)
+        let baseDate = Date(timeIntervalSince1970: 1_764_150_000)
+        manager.runtimeLogger.warn(tag: "Sync", "early_warn_1", date: baseDate)
+        manager.runtimeLogger.warn(tag: "Sync", "early_warn_2", date: baseDate)
+        manager.runtimeLogger.error(tag: "Sync", "early_error_1", date: baseDate)
+        for i in 1...2500 {
+            manager.runtimeLogger.info(
+                tag: "Sync",
+                "noise_\(i)",
+                date: baseDate.addingTimeInterval(Double(i) * 0.001)
+            )
+        }
+        manager.runtimeLogger.flush()
+
+        let counts = manager.warnErrorCounts()
+        #expect(counts.warnings == 2)
+        #expect(counts.errors == 1)
+    }
 }

@@ -22,6 +22,7 @@ public struct CastErrorNotice: Sendable, Equatable {
         case openAudioPermission
         case openFirewallSettings
         case openLocalNetworkSettings
+        case openAccessibilitySettings
         case retryDiscovery
     }
 
@@ -31,6 +32,24 @@ public struct CastErrorNotice: Sendable, Equatable {
     public init(message: String, action: Action = .none) {
         self.message = message
         self.action = action
+    }
+}
+
+/// Host surface presenting the update detail sheet (`P1-6`).
+public enum UpdateSheetHost: Sendable, Equatable {
+    case mainCard
+    case settings
+}
+
+/// Host-scoped update detail sheet presentation state (`P1-6`).
+public struct UpdateSheetPresentation: Sendable, Equatable, Identifiable {
+    public let id = UUID()
+    public let decision: UpdateDecision
+    public let host: UpdateSheetHost
+
+    public init(decision: UpdateDecision, host: UpdateSheetHost) {
+        self.decision = decision
+        self.host = host
     }
 }
 
@@ -77,6 +96,7 @@ public final class CastCoordinator {
     public private(set) var volumeGuardEnabled: Bool
     public private(set) var volumeGuardSafeLimit: Int
     public private(set) var authMode: AuthMode
+    public private(set) var refFunction: String
     public private(set) var sourceMode: SourceMode
     public private(set) var themeMode: ThemeMode
     public private(set) var appLanguage: AppLanguage
@@ -84,15 +104,31 @@ public final class CastCoordinator {
     public var pendingVolumeConfirmation: PendingVolumeConfirmation?
     public private(set) var availableUpdateBanner: UpdateDecision?
     public private(set) var hasUpdateBadge: Bool = false
-    public var presentedUpdateDecision: UpdateDecision?
+    public var presentedUpdateTarget: UpdateSheetPresentation?
+    public var presentedUpdateDecision: UpdateDecision? {
+        get { presentedUpdateTarget?.decision }
+        set {
+            if let newValue {
+                presentedUpdateTarget = UpdateSheetPresentation(decision: newValue, host: .mainCard)
+            } else {
+                presentedUpdateTarget = nil
+            }
+        }
+    }
 
     // MARK: - Internal Session Handles
 
     private var l1Engine: CozyTingEngine?
+    private var sessionGeneration: UInt64 = 0
+    private var transitionTailTask: Task<Void, Never>?
     private var statsPollingTask: Task<Void, Never>?
     private var connectTask: Task<Void, Never>?
     private var coldRetryTask: Task<Void, Never>?
     private var hasScheduledColdDiscoveryRetry: Bool = false
+    private var lastDiscoveryUptime: TimeInterval = -.infinity
+    private var isMainWindowVisible: Bool = false
+    private var isPopoverVisible: Bool = false
+    private var updateService: UpdateService?
     private var autoDetector: AudioSourceAutoDetector?
     private var hardwareVolumeKeyInterceptor: HardwareVolumeKeyInterceptor?
     private var thisDeviceNameProvider: () -> String
@@ -119,6 +155,7 @@ public final class CastCoordinator {
         self.muteLocalAudio = preferences.muteLocalAudio
         self.showAllDiscovered = preferences.showAllDiscovered
         self.authMode = preferences.authMode
+        self.refFunction = preferences.refFunction
         self.sourceMode = preferences.sourceMode
         self.themeMode = preferences.themeMode
         self.appLanguage = preferences.appLanguage
@@ -166,10 +203,8 @@ public final class CastCoordinator {
             }
         }
 
-        self.nowPlayingBridge.startPolling(
-            sourceProvider: { [weak self] in self?.activeSource },
-            castingStateProvider: { [weak self] in (self?.isCasting ?? false, self?.isPaused ?? false) }
-        )
+        // NowPlayingBridge polling is gated on `isCasting || isUISurfaceVisible` (P1-1).
+        updateNowPlayingPollingState()
     }
 
     // MARK: - Computed Helpers
@@ -232,27 +267,32 @@ public final class CastCoordinator {
                 return
             }
             let targetSelection = AudioSourceSelection(bundleIdentifier: bundleID, displayName: name)
-            if isCasting && l1Engine != nil {
-                // Already casting: seamlessly hot-switch to the newly launched app without dropping speakers.
-                await selectAudioSource(targetSelection, manual: true)
-                return
-            }
-            activeSource = targetSelection
-            preferences.saveSelectedAudioSource(targetSelection)
-            if !speakerIds.isEmpty {
-                var working = devices
-                for id in speakerIds {
-                    if let transition = try? CozyTingCoreBridge.routeApply(
-                        devices: working,
-                        action: .check,
-                        target: id
-                    ) {
-                        working = transition.state.devices
-                    }
+            await enqueueTransition { [weak self] in
+                guard let self else { return }
+                if self.isCasting && self.l1Engine != nil {
+                    // Already casting: seamlessly hot-switch to the newly launched app without dropping speakers.
+                    await self.selectAudioSourceInternal(targetSelection, manual: true)
+                    return
                 }
-                rebuildDeviceList(from: working)
-                selectedSpeakerIds = speakerIds
-                await startCastSession(speakerIds: speakerIds)
+                self.activeSource = targetSelection
+                self.preferences.saveSelectedAudioSource(targetSelection)
+                self.nowPlayingBridge.resetForSourceChange()
+                self.refreshNowPlayingIfVisibleOrCasting()
+                if !speakerIds.isEmpty {
+                    var working = self.devices
+                    for id in speakerIds {
+                        if let transition = try? CozyTingCoreBridge.routeApply(
+                            devices: working,
+                            action: .check,
+                            target: id
+                        ) {
+                            working = transition.state.devices
+                        }
+                    }
+                    self.rebuildDeviceList(from: working)
+                    self.selectedSpeakerIds = speakerIds
+                    await self.startCastSessionInternal(speakerIds: speakerIds)
+                }
             }
         case .openAudioPermission:
             Self.openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")
@@ -260,6 +300,8 @@ public final class CastCoordinator {
             Self.openSystemSettings("x-apple.systempreferences:com.apple.Network-Settings.extension")
         case .openLocalNetworkSettings:
             Self.openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")
+        case .openAccessibilitySettings:
+            HardwareVolumeKeyInterceptor.openAccessibilitySettings()
         case .retryDiscovery:
             clearError()
             await discoverDevices(manual: true)
@@ -284,6 +326,13 @@ public final class CastCoordinator {
         logManager.runtimeLogger.info(tag: "WiFi", "Detected Wi-Fi band frequency=\(detected)MHz")
     }
 
+    public func discoverDevicesIfStale(minInterval: TimeInterval = 30) async {
+        guard !isDiscovering else { return }
+        let elapsed = ProcessInfo.processInfo.systemUptime - lastDiscoveryUptime
+        guard elapsed >= minInterval else { return }
+        await discoverDevices(manual: false)
+    }
+
     public func discoverDevices(manual: Bool, timeoutMs: Int32 = 1500) async {
         guard !isDiscovering else { return }
         isDiscovering = true
@@ -302,28 +351,26 @@ public final class CastCoordinator {
                 forceRefreshNames: manual
             )
             preferences.saveCachedDevices(result.cacheable)
+            lastDiscoveryUptime = ProcessInfo.processInfo.systemUptime
 
             var incoming = result.merged
-            if manual && !selectedSpeakerIds.isEmpty {
+            if !selectedSpeakerIds.isEmpty {
                 let incomingIDs = Set(incoming.map(\.id))
                 for existing in devices where selectedSpeakerIds.contains(existing.id) && !incomingIDs.contains(existing.id) {
                     incoming.append(existing)
                 }
             }
 
-            let mergedDevices: [Device]
             if isCasting {
                 let transition = try CozyTingCoreBridge.routeApply(
                     devices: devices,
                     action: .mergeDiscovered,
                     target: encodeDevicesJSON(incoming)
                 )
-                mergedDevices = transition.state.devices
+                applyRouteState(transition.state)
             } else {
-                mergedDevices = [makeThisDevice(selected: true)] + incoming
+                rebuildDeviceList(from: [makeThisDevice(selected: true)] + incoming)
             }
-
-            rebuildDeviceList(from: mergedDevices)
             hasScheduledColdDiscoveryRetry = false
             // Clear stale discovery errors once a scan succeeds.
             if case .openLocalNetworkSettings = errorNotice?.action {
@@ -394,9 +441,25 @@ public final class CastCoordinator {
         return true
     }
 
-    // MARK: - Route Selection & Multi-Speaker Sync
+    // MARK: - Route Selection & Multi-Speaker Sync (Serialized w/ Generation Guard)
+
+    private func enqueueTransition(_ operation: @escaping @MainActor () async -> Void) async {
+        let previous = transitionTailTask
+        let task = Task { @MainActor in
+            await previous?.value
+            await operation()
+        }
+        transitionTailTask = task
+        await task.value
+    }
 
     public func selectThisDevice() async {
+        await enqueueTransition { [weak self] in
+            await self?.selectThisDeviceInternal()
+        }
+    }
+
+    private func selectThisDeviceInternal() async {
         do {
             let transition = try CozyTingCoreBridge.routeApply(
                 devices: devices,
@@ -410,6 +473,12 @@ public final class CastCoordinator {
     }
 
     public func toggleSpeaker(id: String) async {
+        await enqueueTransition { [weak self] in
+            await self?.toggleSpeakerInternal(id: id)
+        }
+    }
+
+    private func toggleSpeakerInternal(id: String) async {
         guard let target = devices.first(where: { $0.id == id }) else { return }
         let action: RouteAction = target.selected ? .uncheck : .check
         do {
@@ -426,6 +495,12 @@ public final class CastCoordinator {
     }
 
     public func restoreLastSelectedSpeakers() async {
+        await enqueueTransition { [weak self] in
+            await self?.restoreLastSelectedSpeakersInternal()
+        }
+    }
+
+    private func restoreLastSelectedSpeakersInternal() async {
         let availableIDs = Set(devices.filter { $0.kind != .thisDevice && $0.castable }.map(\.id))
         let targets = lastSelectedSpeakerIds.filter { availableIDs.contains($0) }
         guard !targets.isEmpty else { return }
@@ -442,12 +517,18 @@ public final class CastCoordinator {
         }
         rebuildDeviceList(from: working)
         selectedSpeakerIds = targets
-        await startCastSession(speakerIds: targets)
+        await startCastSessionInternal(speakerIds: targets)
     }
 
     // MARK: - Audio Source Selection, Favorites & Auto-Detect Hot Switch
 
     public func selectAudioSource(_ selection: AudioSourceSelection, manual: Bool = true) async {
+        await enqueueTransition { [weak self] in
+            await self?.selectAudioSourceInternal(selection, manual: manual)
+        }
+    }
+
+    private func selectAudioSourceInternal(_ selection: AudioSourceSelection, manual: Bool) async {
         let previous = activeSource
         if manual {
             autoDetector?.recordManualSelection(bundleIdentifier: selection.bundleIdentifier)
@@ -455,9 +536,12 @@ public final class CastCoordinator {
         lastSourceSwitchWasAuto = !manual
 
         if isCasting, sourceMode == .app, let engine = l1Engine {
+            let capturedGen = sessionGeneration
             if previous?.bundleIdentifier.caseInsensitiveCompare(selection.bundleIdentifier) == .orderedSame {
                 activeSource = selection
                 preferences.saveSelectedAudioSource(selection)
+                nowPlayingBridge.resetForSourceChange()
+                refreshNowPlayingIfVisibleOrCasting()
                 return
             }
             do {
@@ -465,20 +549,33 @@ public final class CastCoordinator {
                     bundleIdentifier: selection.bundleIdentifier,
                     muteLocalAudio: muteLocalAudio
                 )
+                guard sessionGeneration == capturedGen, l1Engine === engine, isCasting else { return }
                 _ = try? await engine.switchSource()
+                guard sessionGeneration == capturedGen, l1Engine === engine, isCasting else { return }
                 activeSource = selection
                 preferences.saveSelectedAudioSource(selection)
+                nowPlayingBridge.resetForSourceChange()
+                refreshNowPlayingIfVisibleOrCasting()
                 isStandbyWaitingForAudio = audioEngine.status().isStandbyWaitingForAudio
                 clearError()
                 logManager.castOpsLogger.record(
                     "SOURCE hot_switch bundle=\(selection.bundleIdentifier) auto=\(!manual)"
                 )
             } catch {
-                // Fail-closed: preserve previous source metadata when hot-switch fails.
-                errorNotice = makeErrorNotice(for: error, speakerIds: selectedSpeakerIds)
+                guard sessionGeneration == capturedGen, l1Engine === engine else { return }
+                let tapStatus = audioEngine.status()
+                let tapStillAlive = tapStatus.isCapturing || tapStatus.isStandbyWaitingForAudio
+                let notice = makeErrorNotice(for: error, speakerIds: selectedSpeakerIds)
+                if tapStillAlive {
+                    // Rollback restored previous tap: preserve active cast & previous source metadata.
+                    errorNotice = notice
+                } else {
+                    // Fail-closed: tap is no longer active, stop cast cleanly.
+                    await stopCastInternal(preservingError: notice)
+                }
                 logManager.runtimeLogger.warn(
                     tag: "Cast",
-                    "Hot-switch failed bundle=\(selection.bundleIdentifier) err=\(error)"
+                    "Hot-switch failed bundle=\(selection.bundleIdentifier) tapStillAlive=\(tapStillAlive) err=\(error)"
                 )
             }
             return
@@ -486,6 +583,8 @@ public final class CastCoordinator {
 
         activeSource = selection
         preferences.saveSelectedAudioSource(selection)
+        nowPlayingBridge.resetForSourceChange()
+        refreshNowPlayingIfVisibleOrCasting()
         if case .launchAndCast = errorNotice?.action {
             errorNotice = nil
         }
@@ -546,6 +645,91 @@ public final class CastCoordinator {
         }
     }
 
+    public func setMainWindowVisible(_ visible: Bool) {
+        guard isMainWindowVisible != visible else { return }
+        isMainWindowVisible = visible
+        updateNowPlayingPollingState()
+    }
+
+    public func setPopoverVisible(_ visible: Bool) {
+        guard isPopoverVisible != visible else { return }
+        isPopoverVisible = visible
+        updateNowPlayingPollingState()
+    }
+
+    private var isUISurfaceVisible: Bool {
+        isMainWindowVisible || isPopoverVisible
+    }
+
+    private func updateNowPlayingPollingState() {
+        let shouldPoll = isCasting || isUISurfaceVisible
+        if shouldPoll {
+            if !nowPlayingBridge.isPollingActive {
+                nowPlayingBridge.startPolling(
+                    sourceProvider: { [weak self] in self?.activeSource },
+                    castingStateProvider: { [weak self] in (self?.isCasting ?? false, self?.isPaused ?? false) }
+                )
+            }
+        } else {
+            nowPlayingBridge.stopPolling()
+        }
+    }
+
+    private func refreshNowPlayingIfVisibleOrCasting() {
+        guard isCasting || isUISurfaceVisible else { return }
+        let source = activeSource
+        let casting = isCasting
+        let paused = isPaused
+        Task { @MainActor [weak self] in
+            await self?.nowPlayingBridge.refreshOnce(
+                source: source,
+                isCasting: casting,
+                isPaused: paused
+            )
+        }
+    }
+
+    public func performMediaPrevious() {
+        let outcome = nowPlayingBridge.previousTrack(source: activeSource)
+        handleMediaKeyDispatchResult(outcome)
+    }
+
+    public func performMediaPlayPause() {
+        let isScriptable = activeSource.map {
+            NowPlayingParser.isScriptablePlayer(bundleIdentifier: $0.bundleIdentifier)
+        } ?? false
+        if isScriptable && isActiveSourceRunning {
+            let outcome = nowPlayingBridge.playPause(source: activeSource)
+            handleMediaKeyDispatchResult(outcome)
+        } else if isCasting {
+            Task { @MainActor [weak self] in
+                await self?.togglePauseResume()
+            }
+        } else {
+            let outcome = nowPlayingBridge.playPause(source: activeSource)
+            handleMediaKeyDispatchResult(outcome)
+        }
+    }
+
+    public func performMediaNext() {
+        let outcome = nowPlayingBridge.nextTrack(source: activeSource)
+        handleMediaKeyDispatchResult(outcome)
+    }
+
+    private func handleMediaKeyDispatchResult(_ outcome: MediaKeyDispatchResult) {
+        switch outcome {
+        case .dispatched:
+            if case .openAccessibilitySettings = errorNotice?.action {
+                errorNotice = nil
+            }
+        case .accessibilityRequired:
+            errorNotice = CastErrorNotice(
+                message: CozyTingL10n.text(.errAccessibilityMediaKeys, language: appLanguage),
+                action: .openAccessibilitySettings
+            )
+        }
+    }
+
     public func stopBackgroundMonitors() {
         coldRetryTask?.cancel()
         coldRetryTask = nil
@@ -555,11 +739,28 @@ public final class CastCoordinator {
     }
 
     public func setMuteLocalAudio(_ mute: Bool) {
+        let previous = muteLocalAudio
         muteLocalAudio = mute
         preferences.muteLocalAudio = mute
         if isCasting && sourceMode == .app {
-            Task { [weak self] in
-                try? await self?.audioEngine.setMuteLocalAudioAsync(mute)
+            let capturedGen = sessionGeneration
+            let engine = l1Engine
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    try await self.audioEngine.setMuteLocalAudioAsync(mute)
+                } catch {
+                    guard self.sessionGeneration == capturedGen,
+                          self.l1Engine === engine,
+                          self.isCasting else { return }
+                    self.muteLocalAudio = previous
+                    self.preferences.muteLocalAudio = previous
+                    self.errorNotice = self.makeErrorNotice(for: error, speakerIds: self.selectedSpeakerIds)
+                    self.logManager.runtimeLogger.warn(
+                        tag: "ProcessTap",
+                        "Failed to update muteLocalAudio=\(mute): \(error)"
+                    )
+                }
             }
         }
     }
@@ -568,17 +769,21 @@ public final class CastCoordinator {
 
     public func togglePauseResume() async {
         guard isCasting, let engine = l1Engine else { return }
+        let capturedGen = sessionGeneration
         do {
             if isPaused {
                 _ = try await engine.resume()
+                guard sessionGeneration == capturedGen, l1Engine === engine, isCasting else { return }
                 isPaused = false
                 logManager.castOpsLogger.record("CAST resume")
             } else {
                 _ = try await engine.pause()
+                guard sessionGeneration == capturedGen, l1Engine === engine, isCasting else { return }
                 isPaused = true
                 logManager.castOpsLogger.record("CAST pause")
             }
         } catch {
+            guard sessionGeneration == capturedGen, l1Engine === engine, isCasting else { return }
             errorNotice = CastErrorNotice(message: formatFriendlyError(error))
         }
     }
@@ -590,10 +795,12 @@ public final class CastCoordinator {
         logManager.castOpsLogger.record("DELAY set ms=\(clean)")
 
         guard isCasting, let engine = l1Engine else { return }
+        let capturedGen = sessionGeneration
         let resolvedDelay = Int32(LatencyPreset(delayMs: clean).effectiveDelayMs(wifiFrequencyMHz: activeWifiFrequencyMHz))
         do {
             _ = try await engine.setPlaybackDelay(delayMs: clean == 0 ? 0 : resolvedDelay)
         } catch {
+            guard sessionGeneration == capturedGen, l1Engine === engine, isCasting else { return }
             errorNotice = CastErrorNotice(message: formatFriendlyError(error))
         }
     }
@@ -705,6 +912,12 @@ public final class CastCoordinator {
         CozyTingCoreBridge.setAuthMode(mode)
     }
 
+    public func setRefFunction(_ value: String) {
+        let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        refFunction = clean
+        preferences.refFunction = clean
+    }
+
     public func setSourceMode(_ mode: SourceMode) {
         sourceMode = mode
         preferences.sourceMode = mode
@@ -720,12 +933,51 @@ public final class CastCoordinator {
         preferences.appLanguage = language
     }
 
+    public func attachUpdateService(_ service: UpdateService) {
+        self.updateService = service
+    }
+
+    public func presentUpdateSheet(_ decision: UpdateDecision, host: UpdateSheetHost) {
+        presentedUpdateTarget = UpdateSheetPresentation(decision: decision, host: host)
+    }
+
+    public func dismissUpdateSheet() {
+        presentedUpdateTarget = nil
+    }
+
     public func syncUpdatePresentation(from updateService: UpdateService) async {
+        self.updateService = updateService
         availableUpdateBanner = await updateService.activeBannerDecision()
         hasUpdateBadge = await updateService.shouldShowUpdateBadge()
     }
 
+    public func dismissUpdateBanner() async {
+        if let tag = availableUpdateBanner?.latestTag {
+            if let updateService {
+                await updateService.dismissBanner(for: tag)
+                await syncUpdatePresentation(from: updateService)
+                return
+            } else {
+                preferences.dismissedUpdateBannerTag = tag
+            }
+        }
+        availableUpdateBanner = nil
+    }
+
+    public func skipUpdateVersion(_ tag: String) async {
+        if let updateService {
+            _ = await updateService.ignoreVersion(tag)
+            await syncUpdatePresentation(from: updateService)
+        } else {
+            preferences.ignoredUpdateTag = tag
+            availableUpdateBanner = nil
+            hasUpdateBadge = false
+        }
+        presentedUpdateTarget = nil
+    }
+
     public func dismissUpdateBanner(using updateService: UpdateService) async {
+        self.updateService = updateService
         if let tag = availableUpdateBanner?.latestTag {
             await updateService.dismissBanner(for: tag)
         }
@@ -733,15 +985,76 @@ public final class CastCoordinator {
     }
 
     public func skipUpdateVersion(_ tag: String, using updateService: UpdateService) async {
+        self.updateService = updateService
         _ = await updateService.ignoreVersion(tag)
         availableUpdateBanner = nil
         hasUpdateBadge = false
-        presentedUpdateDecision = nil
+        presentedUpdateTarget = nil
     }
 
     // MARK: - Teardown (Strict 4-Step Deadlock-Free Stop)
 
     public func stopCast(preservingError: CastErrorNotice? = nil) async {
+        await enqueueTransition { [weak self] in
+            await self?.stopCastInternal(preservingError: preservingError)
+        }
+    }
+
+    /// Bounded synchronous 4-step teardown invoked from `AppDelegate.applicationWillTerminate` (`P0-3`).
+    public func stopCastSyncForTermination() {
+        sessionGeneration &+= 1
+        connectTask?.cancel()
+        connectTask = nil
+        statsPollingTask?.cancel()
+        statsPollingTask = nil
+        stopBackgroundMonitors()
+
+        let hadActiveCast = isCasting || l1Engine != nil
+
+        // Steps 1–2: Flip atomic stopping flag, stop IOProc / Tap / AggregateDevice, drain encoder.
+        audioEngine.stopCapture()
+
+        // Step 3: Bounded synchronous L1 teardown (CLOSE(0x0002) / RTSP TEARDOWN) off MainActor.
+        if let engine = l1Engine {
+            l1Engine = nil
+            let completed = engine.stopSync(timeoutSeconds: 1.5)
+            if !completed {
+                logManager.runtimeLogger.warn(tag: "App", "Bounded L1 stopSync timed out during termination")
+            }
+        }
+
+        // Step 4: Emergency MuteGuard cleanup & log flush.
+        MuteGuard.shared.emergencyTeardownAll()
+        if hadActiveCast {
+            isCasting = false
+            isPaused = false
+            isStandbyWaitingForAudio = false
+            selectedSpeakerIds = []
+            receiverStatsByIP = [:]
+            engineStats = nil
+            logManager.castOpsLogger.record("CAST stopped")
+        }
+        logManager.castOpsLogger.flush()
+        logManager.runtimeLogger.flush()
+    }
+
+    private func stopCastIfCurrent(
+        generation expectedGeneration: UInt64,
+        engine: CozyTingEngine,
+        preservingError: CastErrorNotice?
+    ) async {
+        await enqueueTransition { [weak self] in
+            guard let self,
+                  self.sessionGeneration == expectedGeneration,
+                  self.l1Engine === engine else {
+                return
+            }
+            await self.stopCastInternal(preservingError: preservingError)
+        }
+    }
+
+    private func stopCastInternal(preservingError: CastErrorNotice? = nil) async {
+        sessionGeneration &+= 1
         connectTask?.cancel()
         connectTask = nil
         statsPollingTask?.cancel()
@@ -779,6 +1092,7 @@ public final class CastCoordinator {
             )
         }
         rebuildDeviceList(from: resetDevices)
+        updateNowPlayingPollingState()
         logManager.castOpsLogger.record("CAST stopped")
     }
 
@@ -788,35 +1102,57 @@ public final class CastCoordinator {
         for effect in effects {
             switch effect {
             case .stopCastToThisDevice:
-                await stopCast()
+                await stopCastInternal()
             case .startCast(let speakerIds):
-                await startCastSession(speakerIds: speakerIds)
+                await startCastSessionInternal(speakerIds: speakerIds)
             case .addSpeaker(let id):
                 await addSpeakerInFlight(id: id)
             case .removeSpeaker(let id):
                 await removeSpeakerInFlight(id: id)
-            case .rejectNonCastable(let id, let reason):
-                errorNotice = CastErrorNotice(message: "\(id): \(reason)")
-                logManager.runtimeLogger.warn(tag: "Route", "Rejected non-castable device id=\(id) reason=\(reason)")
+            case .rejectNonCastable(let id, let reason, let reasonCode, let protocolLabel):
+                let localizedReason: String
+                switch reasonCode {
+                case "not_cast_sink":
+                    localizedReason = CozyTingL10n.text(.errRejectNotCastSink, language: appLanguage)
+                case "protocol_unsupported":
+                    if let proto = protocolLabel, !proto.isEmpty {
+                        localizedReason = CozyTingL10n.format(.errRejectProtocolUnsupported, language: appLanguage, proto)
+                    } else {
+                        localizedReason = CozyTingL10n.text(.errRejectNotCastable, language: appLanguage)
+                    }
+                case "not_castable":
+                    localizedReason = CozyTingL10n.text(.errRejectNotCastable, language: appLanguage)
+                default:
+                    localizedReason = reason.isEmpty
+                        ? CozyTingL10n.text(.errRejectNotCastable, language: appLanguage)
+                        : reason
+                }
+                errorNotice = CastErrorNotice(message: "\(id): \(localizedReason)")
+                logManager.runtimeLogger.warn(
+                    tag: "Route",
+                    "Rejected non-castable device id=\(id) reasonCode=\(reasonCode ?? "") reason=\(reason)"
+                )
             }
         }
     }
 
-    private func startCastSession(speakerIds: [String]) async {
+    private func startCastSessionInternal(speakerIds: [String]) async {
         guard !speakerIds.isEmpty else { return }
 
         // Stop any stale session first using strict 4-step order.
         if l1Engine != nil {
-            await stopCast()
+            await stopCastInternal()
         }
 
         let isSilent = (sourceMode == .silent)
         if !isSilent && (activeSource == nil || activeSource!.bundleIdentifier.isEmpty) {
             let notice = CastErrorNotice(message: CozyTingL10n.text(.errNoAudioSource, language: appLanguage))
-            await stopCast(preservingError: notice)
+            await stopCastInternal(preservingError: notice)
             return
         }
 
+        sessionGeneration &+= 1
+        let capturedGen = sessionGeneration
         let engine = CozyTingEngine(silent: isSilent)
         self.l1Engine = engine
         self.isCasting = true
@@ -825,6 +1161,7 @@ public final class CastCoordinator {
         self.lastSelectedSpeakerIds = speakerIds
         self.errorNotice = nil
         preferences.saveLastSelectedSpeakerIds(speakerIds)
+        updateNowPlayingPollingState()
 
         if !isSilent, let source = activeSource {
             do {
@@ -833,20 +1170,34 @@ public final class CastCoordinator {
                     muteLocalAudio: muteLocalAudio,
                     onError: { [weak self] err in
                         Task { @MainActor [weak self] in
-                            guard let self, self.isCasting else { return }
+                            guard let self,
+                                  self.isCasting,
+                                  self.sessionGeneration == capturedGen,
+                                  self.l1Engine === engine else {
+                                return
+                            }
                             let notice = self.makeErrorNotice(for: err, speakerIds: self.selectedSpeakerIds)
                             self.logManager.runtimeLogger.error(tag: "ProcessTap", "Async capture failed: \(err)")
-                            await self.stopCast(preservingError: notice)
+                            await self.stopCastIfCurrent(
+                                generation: capturedGen,
+                                engine: engine,
+                                preservingError: notice
+                            )
                         }
                     }
                 ) { frame in
                     engine.pushAac(frame.rawAccessUnit)
                 }
+                guard sessionGeneration == capturedGen, l1Engine === engine, isCasting else {
+                    await audioEngine.stopCaptureAsync()
+                    return
+                }
                 self.isStandbyWaitingForAudio = audioEngine.status().isStandbyWaitingForAudio
             } catch {
+                guard sessionGeneration == capturedGen, l1Engine === engine else { return }
                 let notice = makeErrorNotice(for: error, speakerIds: speakerIds)
                 logManager.runtimeLogger.error(tag: "ProcessTap", "Failed to start capture: \(error)")
-                await stopCast(preservingError: notice)
+                await stopCastInternal(preservingError: notice)
                 return
             }
         }
@@ -854,8 +1205,14 @@ public final class CastCoordinator {
         let initialDelay: Int32 = delayMs == 0
             ? Int32(LatencyPreset.standard.effectiveDelayMs(wifiFrequencyMHz: activeWifiFrequencyMHz))
             : Int32(delayMs)
+
+        // P2-10: Reflect initial unconfirmed high-volume clamp in reactive UI state so sliders match speaker volume.
+        if volumeGuardEnabled && masterVolume > volumeGuardSafeLimit {
+            masterVolume = volumeGuardSafeLimit
+            preferences.saveMasterVolume(volumeGuardSafeLimit)
+        }
         let targetVol = Int32(masterVolume)
-        let refFunc = preferences.refFunction
+        let refFunc = refFunction
         // Parity with Android `Build.MODEL`: advertise clean Mac device name on MiPlay control channel,
         // and pass `premute = targetVol` so normal casts (> 0) reuse a single 8899 connection without
         // extra premute-to-0 / CLOSE churn (`core/src/session.rs: needs_separate_premute_session`).
@@ -878,57 +1235,92 @@ public final class CastCoordinator {
                     sourceName: sourceName,
                     volumeConfirmed: initialVolumeConfirmed
                 )
-                guard let self, !Task.isCancelled, self.l1Engine === engine else { return }
+                guard let self,
+                      !Task.isCancelled,
+                      self.sessionGeneration == capturedGen,
+                      self.l1Engine === engine else {
+                    return
+                }
                 self.engineStats = stats
                 self.clearTransientCastErrorIfNeeded()
                 self.applyReceiverStats(stats.receivers)
                 for ip in speakerIds {
+                    guard self.sessionGeneration == capturedGen,
+                          self.l1Engine === engine else {
+                        return
+                    }
                     if let saved = self.speakerVolumes[ip], saved != Int(targetVol) {
+                        let speakerConfirmed = !self.volumeGuardEnabled || saved <= self.volumeGuardSafeLimit
+                        let appliedVol = speakerConfirmed ? saved : self.volumeGuardSafeLimit
+                        if appliedVol != saved {
+                            self.speakerVolumes[ip] = appliedVol
+                            self.preferences.saveSpeakerVolume(deviceID: ip, volume: appliedVol)
+                        }
                         _ = try? await engine.setVolume(
                             ip: ip,
-                            volume: Int32(saved),
-                            confirmed: !self.volumeGuardEnabled || saved <= self.volumeGuardSafeLimit
+                            volume: Int32(appliedVol),
+                            confirmed: speakerConfirmed
                         )
                     }
                 }
             } catch {
-                guard let self, !Task.isCancelled, self.l1Engine === engine else { return }
+                guard let self,
+                      !Task.isCancelled,
+                      self.sessionGeneration == capturedGen,
+                      self.l1Engine === engine else {
+                    return
+                }
                 let notice = self.makeErrorNotice(for: error, speakerIds: speakerIds)
                 self.logManager.runtimeLogger.error(tag: "Cast", "Connect failed: \(error)")
                 // Always release Process Tap & MuteGuard when initial connect fails so the user's app is never left muted!
-                await self.stopCast(preservingError: notice)
+                await self.stopCastIfCurrent(
+                    generation: capturedGen,
+                    engine: engine,
+                    preservingError: notice
+                )
             }
         }
 
-        startStatsPolling(engine: engine)
+        startStatsPolling(engine: engine, generation: capturedGen)
     }
 
     private func addSpeakerInFlight(id: String) async {
         guard let engine = l1Engine else {
-            await startCastSession(speakerIds: selectedSpeakerIds)
+            await startCastSessionInternal(speakerIds: selectedSpeakerIds)
             return
         }
+        let capturedGen = sessionGeneration
         lastSelectedSpeakerIds = selectedSpeakerIds
         preferences.saveLastSelectedSpeakerIds(selectedSpeakerIds)
         logManager.castOpsLogger.record("CAST add_speaker ip=\(id)")
         do {
             _ = try await engine.addReceiver(ip: id)
+            guard sessionGeneration == capturedGen, l1Engine === engine, isCasting else { return }
             clearTransientCastErrorIfNeeded()
-            let targetVol = speakerVolumes[id] ?? masterVolume
+            let savedVol = speakerVolumes[id] ?? masterVolume
+            let confirmed = !volumeGuardEnabled || savedVol <= volumeGuardSafeLimit
+            let appliedVol = confirmed ? savedVol : volumeGuardSafeLimit
+            if appliedVol != savedVol {
+                speakerVolumes[id] = appliedVol
+                preferences.saveSpeakerVolume(deviceID: id, volume: appliedVol)
+            }
             _ = try? await engine.setVolume(
                 ip: id,
-                volume: Int32(targetVol),
-                confirmed: !volumeGuardEnabled || targetVol <= volumeGuardSafeLimit
+                volume: Int32(appliedVol),
+                confirmed: confirmed
             )
         } catch {
+            guard sessionGeneration == capturedGen, l1Engine === engine else { return }
             errorNotice = makeErrorNotice(for: error, speakerIds: [id])
         }
     }
 
     private func removeSpeakerInFlight(id: String) async {
         guard let engine = l1Engine else { return }
+        let capturedGen = sessionGeneration
         logManager.castOpsLogger.record("CAST remove_speaker ip=\(id)")
         _ = await engine.removeReceiver(ip: id)
+        guard sessionGeneration == capturedGen, l1Engine === engine else { return }
         receiverStatsByIP.removeValue(forKey: id)
         if !selectedSpeakerIds.isEmpty {
             lastSelectedSpeakerIds = selectedSpeakerIds
@@ -936,7 +1328,7 @@ public final class CastCoordinator {
         }
     }
 
-    private func startStatsPolling(engine: CozyTingEngine) {
+    private func startStatsPolling(engine: CozyTingEngine, generation: UInt64) {
         statsPollingTask?.cancel()
         statsPollingTask = Task { [weak self] in
             // Allow `connectTask` to dispatch and register `pending_connecting` before the first poll.
@@ -944,7 +1336,12 @@ public final class CastCoordinator {
             while !Task.isCancelled {
                 do {
                     let envelope = try await engine.stats()
-                    guard let self, !Task.isCancelled, self.l1Engine === engine else { return }
+                    guard let self,
+                          !Task.isCancelled,
+                          self.sessionGeneration == generation,
+                          self.l1Engine === engine else {
+                        return
+                    }
                     self.isStandbyWaitingForAudio = self.audioEngine.status().isStandbyWaitingForAudio
                     switch envelope {
                     case .active(let stats):
@@ -1026,7 +1423,7 @@ public final class CastCoordinator {
         switch notice.action {
         case .none, .openFirewallSettings, .openLocalNetworkSettings, .retryDiscovery:
             errorNotice = nil
-        case .launchAndCast, .openAudioPermission:
+        case .launchAndCast, .openAudioPermission, .openAccessibilitySettings:
             break
         }
     }

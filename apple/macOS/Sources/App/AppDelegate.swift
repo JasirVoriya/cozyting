@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
         CozyTingCoreBridge.setAuthMode(preferences.authMode)
         applyAppAppearance(preferences.themeMode)
+        castCoordinator.attachUpdateService(updateService)
 
         menuBarController = MenuBarStatusController(
             castCoordinator: castCoordinator,
@@ -60,10 +61,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        castCoordinator.stopBackgroundMonitors()
-        castCoordinator.audioEngine.stopCapture()
-        MuteGuard.shared.emergencyTeardownAll()
-        logManager.runtimeLogger.info(tag: "App", "CozyTingMac terminating (MuteGuard teardown complete)")
+        castCoordinator.stopCastSyncForTermination()
+        menuBarController?.invalidate()
+        logManager.runtimeLogger.info(tag: "App", "CozyTingMac terminating (4-step teardown complete)")
         logManager.runtimeLogger.flush()
     }
 

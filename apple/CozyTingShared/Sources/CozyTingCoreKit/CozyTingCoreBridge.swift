@@ -557,6 +557,24 @@ public final class CozyTingEngine: @unchecked Sendable {
         }
     }
 
+    /// Bounded synchronous teardown on `teardownQueue` (never calls `cozyting_engine_stop` directly on `@MainActor`).
+    /// Used during `applicationWillTerminate` to ensure `CLOSE(0x0002)` / RTSP `TEARDOWN` completes without hang.
+    @discardableResult
+    public func stopSync(timeoutSeconds: TimeInterval = 1.5) -> Bool {
+        let handleToStop: Int64 = lock.withLock {
+            let h = _handle
+            _handle = 0
+            return h
+        }
+        guard handleToStop > 0 else { return true }
+        let done = DispatchSemaphore(value: 0)
+        teardownQueue.async {
+            CozyTingCoreBridge.stop(handle: handleToStop)
+            done.signal()
+        }
+        return done.wait(timeout: .now() + max(timeoutSeconds, 0.1)) == .success
+    }
+
     private func runOnQueue<T: Sendable>(
         _ queue: DispatchQueue,
         _ body: @escaping @Sendable () throws -> T

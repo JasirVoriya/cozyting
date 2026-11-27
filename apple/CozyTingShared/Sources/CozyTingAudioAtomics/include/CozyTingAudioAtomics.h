@@ -23,4 +23,6 @@ void ct_atomic_bool_init(CTAtomicBool *atomic, bool initial);
 bool ct_atomic_bool_load_acquire(CTAtomicBool *atomic);
 void ct_atomic_bool_store_release(CTAtomicBool *atomic, bool value);
 
+void ct_atomic_fence_seq_cst(void);
+
 #endif

@@ -80,6 +80,7 @@ public struct CozyAboutView: View {
                             .background(palette.controlSurface, in: Circle())
                     }
                     .buttonStyle(.plain)
+                    .cozyFocusEffectDisabled()
                 }
             }
 
@@ -129,6 +130,7 @@ public struct CozyAboutView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
                 .disabled(isCheckingUpdates)
 
                 Divider().opacity(0.25)
@@ -174,6 +176,7 @@ public struct CozyAboutView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
 
                 if sponsorEntryEnabled {
                     Divider().opacity(0.25)
@@ -197,11 +200,12 @@ public struct CozyAboutView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .cozyFocusEffectDisabled()
                 }
             }
             .background(
                 RoundedRectangle(cornerRadius: DesignTokens.Radii.card, style: .continuous)
-                    .fill(palette.rowIdleBg)
+                    .fill(palette.rowIdleBg.opacity(0.75))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: DesignTokens.Radii.card, style: .continuous)
@@ -214,7 +218,7 @@ public struct CozyAboutView: View {
         }
         .padding(DesignTokens.Spacing.lg)
         .frame(width: 400)
-        .background(palette.panelBg)
+        .background(PlatformFrostedBackground(style: .sheet))
         .sheet(isPresented: $showSponsorSheet) {
             sponsorSheetView
         }
@@ -234,6 +238,7 @@ public struct CozyAboutView: View {
                         .background(palette.controlSurface, in: Circle())
                 }
                 .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
             }
 
             Text(t(.sponsorDialogDesc))
@@ -262,7 +267,7 @@ public struct CozyAboutView: View {
         }
         .padding(DesignTokens.Spacing.lg)
         .frame(width: 400)
-        .background(palette.panelBg)
+        .background(PlatformFrostedBackground(style: .sheet))
     }
 
     @ViewBuilder
@@ -308,11 +313,12 @@ public struct CozyAboutView: View {
                         .background(palette.accentSoftBg, in: Capsule())
                 }
                 .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
             }
         }
         .padding(10)
         .frame(maxWidth: .infinity)
-        .background(palette.rowIdleBg, in: RoundedRectangle(cornerRadius: DesignTokens.Radii.control, style: .continuous))
+        .background(palette.rowIdleBg.opacity(0.75), in: RoundedRectangle(cornerRadius: DesignTokens.Radii.control, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: DesignTokens.Radii.control, style: .continuous)
                 .strokeBorder(palette.rowIdleBorder, lineWidth: 1)

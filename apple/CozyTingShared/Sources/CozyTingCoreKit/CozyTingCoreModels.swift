@@ -176,13 +176,20 @@ public enum RouteEffect: Codable, Sendable, Equatable {
     case startCast(speakerIds: [String])
     case addSpeaker(id: String)
     case removeSpeaker(id: String)
-    case rejectNonCastable(id: String, reason: String)
+    case rejectNonCastable(
+        id: String,
+        reason: String,
+        reasonCode: String? = nil,
+        protocolLabel: String? = nil
+    )
 
     enum CodingKeys: String, CodingKey {
         case type
         case speakerIds = "speaker_ids"
         case id
         case reason
+        case reasonCode = "reason_code"
+        case protocolLabel = "protocol_label"
     }
 
     public init(from decoder: Decoder) throws {
@@ -200,7 +207,9 @@ public enum RouteEffect: Codable, Sendable, Equatable {
         case "reject_non_castable":
             self = .rejectNonCastable(
                 id: try c.decode(String.self, forKey: .id),
-                reason: try c.decode(String.self, forKey: .reason)
+                reason: try c.decode(String.self, forKey: .reason),
+                reasonCode: try c.decodeIfPresent(String.self, forKey: .reasonCode),
+                protocolLabel: try c.decodeIfPresent(String.self, forKey: .protocolLabel)
             )
         default:
             throw DecodingError.dataCorruptedError(
@@ -225,10 +234,12 @@ public enum RouteEffect: Codable, Sendable, Equatable {
         case .removeSpeaker(let id):
             try c.encode("remove_speaker", forKey: .type)
             try c.encode(id, forKey: .id)
-        case .rejectNonCastable(let id, let reason):
+        case .rejectNonCastable(let id, let reason, let reasonCode, let protocolLabel):
             try c.encode("reject_non_castable", forKey: .type)
             try c.encode(id, forKey: .id)
             try c.encode(reason, forKey: .reason)
+            try c.encodeIfPresent(reasonCode, forKey: .reasonCode)
+            try c.encodeIfPresent(protocolLabel, forKey: .protocolLabel)
         }
     }
 }

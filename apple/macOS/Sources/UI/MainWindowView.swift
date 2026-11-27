@@ -76,6 +76,8 @@ public struct MainWindowView: View {
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(.secondary)
                         }
+                        .accessibilityLabel(CozyTingL10n.text(.a11yThemeButtonLabel, language: lang))
+                        .accessibilityValue(themeModeLabel)
                         .help(CozyTingL10n.format(.themeCycleTooltip, language: lang, themeModeLabel))
 
                         GlassCircleIconButton(size: 26, action: onOpenSettings) {
@@ -91,6 +93,7 @@ public struct MainWindowView: View {
                                 }
                             }
                         }
+                        .accessibilityLabel(CozyTingL10n.text(.a11ySettingsButtonLabel, language: lang))
                         .help(CozyTingL10n.text(.settingsTitle, language: lang))
                     }
                     .padding(.trailing, 12)
@@ -111,7 +114,11 @@ public struct MainWindowView: View {
         .frame(minWidth: 400, minHeight: 540)
         .preferredColorScheme(PlatformAdapters.preferredColorScheme(for: coordinator.themeMode))
         .onAppear {
+            coordinator.setMainWindowVisible(true)
             coordinator.sourceCatalog.refreshCatalog()
+        }
+        .onDisappear {
+            coordinator.setMainWindowVisible(false)
         }
     }
 }

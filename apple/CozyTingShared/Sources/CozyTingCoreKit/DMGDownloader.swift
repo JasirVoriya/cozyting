@@ -82,69 +82,37 @@ public enum DMGDownloader {
             throw DMGDownloadError.missingExpectedChecksum
         }
 
-        // 2. Stream download over HTTPS with redirect guard.
+        // 2. Chunked download over HTTPS with redirect guard.
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 20
         cfg.timeoutIntervalForResource = 600
-        let delegate = HTTPSRedirectGuardDelegate(maxRedirects: UpdateConfig.maxRedirects)
+        let safeFileName = assetName.isEmpty ? url.lastPathComponent : assetName
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cozyting-dl-\(UUID().uuidString)-\(safeFileName)")
+        let delegate = DMGDownloadTaskDelegate(
+            maxRedirects: UpdateConfig.maxRedirects,
+            tempURL: tempURL,
+            onProgress: onProgress
+        )
         let session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
         var req = URLRequest(url: url)
         req.setValue(UpdateConfig.userAgent, forHTTPHeaderField: "User-Agent")
 
-        let (bytes, response) = try await session.bytes(for: req)
-        if let guardErr = delegate.rejectedError {
-            throw guardErr
-        }
-        guard let http = response as? HTTPURLResponse else {
-            throw DMGDownloadError.httpStatus(0)
-        }
-        guard (200...299).contains(http.statusCode) else {
-            throw DMGDownloadError.httpStatus(http.statusCode)
-        }
+        let downloadedTempURL = try await delegate.runDownload(session: session, request: req)
 
-        let totalExpected = response.expectedContentLength
-        let safeFileName = assetName.isEmpty ? url.lastPathComponent : assetName
-        let tempURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("cozyting-dl-\(UUID().uuidString)-\(safeFileName)")
-        FileManager.default.createFile(atPath: tempURL.path, contents: nil)
-
-        var hasher = SHA256()
-        var received: Int64 = 0
-        var buffer = Data()
-        buffer.reserveCapacity(64 * 1024)
-
+        // 3. Streaming 64 KB chunked SHA-256 verification.
+        let actual: String
         do {
-            let handle = try FileHandle(forWritingTo: tempURL)
-            defer { try? handle.close() }
-
-            for try await byte in bytes {
-                buffer.append(byte)
-                if buffer.count >= 32 * 1024 {
-                    hasher.update(data: buffer)
-                    try handle.write(contentsOf: buffer)
-                    received += Int64(buffer.count)
-                    buffer.removeAll(keepingCapacity: true)
-                    if totalExpected > 0 {
-                        onProgress?(min(max(Double(received) / Double(totalExpected), 0), 1))
-                    }
-                }
-            }
-            if !buffer.isEmpty {
-                hasher.update(data: buffer)
-                try handle.write(contentsOf: buffer)
-                received += Int64(buffer.count)
-                onProgress?(1.0)
-            }
+            actual = try sha256Hex(ofFile: downloadedTempURL)
         } catch {
-            try? FileManager.default.removeItem(at: tempURL)
+            try? FileManager.default.removeItem(at: downloadedTempURL)
             throw DMGDownloadError.fileWriteFailed(error.localizedDescription)
         }
 
-        let actual = hasher.finalize().map { String(format: "%02x", $0) }.joined()
         guard actual == expected else {
-            try? FileManager.default.removeItem(at: tempURL)
+            try? FileManager.default.removeItem(at: downloadedTempURL)
             throw DMGDownloadError.checksumMismatch(expected: expected, actual: actual)
         }
 
@@ -154,11 +122,165 @@ public enum DMGDownloader {
             if FileManager.default.fileExists(atPath: finalURL.path) {
                 try FileManager.default.removeItem(at: finalURL)
             }
-            try FileManager.default.moveItem(at: tempURL, to: finalURL)
+            try FileManager.default.moveItem(at: downloadedTempURL, to: finalURL)
+            onProgress?(1.0)
             return finalURL
         } catch {
-            try? FileManager.default.removeItem(at: tempURL)
+            try? FileManager.default.removeItem(at: downloadedTempURL)
             throw DMGDownloadError.fileWriteFailed(error.localizedDescription)
         }
+    }
+}
+
+private final class DMGDownloadTaskDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let maxRedirects: Int
+    private let tempURL: URL
+    private let onProgress: (@Sendable (Double) -> Void)?
+    private let lock = NSLock()
+    private var redirectCount = 0
+    private var rejectedError: UpdateTransportError?
+    private var statusError: DMGDownloadError?
+    private var fileError: DMGDownloadError?
+    private var didMoveTempFile = false
+    private var continuation: CheckedContinuation<URL, Error>?
+
+    init(
+        maxRedirects: Int,
+        tempURL: URL,
+        onProgress: (@Sendable (Double) -> Void)?
+    ) {
+        self.maxRedirects = maxRedirects
+        self.tempURL = tempURL
+        self.onProgress = onProgress
+    }
+
+    func runDownload(session: URLSession, request: URLRequest) async throws -> URL {
+        let task = session.downloadTask(with: request)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                lock.withLock {
+                    self.continuation = continuation
+                }
+                task.resume()
+            }
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let targetURL = request.url, UpdateConfig.isAllowedHTTPSURL(targetURL) else {
+            let blocked = request.url?.absoluteString ?? ""
+            lock.withLock {
+                rejectedError = .nonHTTPSURL(blocked)
+            }
+            completionHandler(nil)
+            return
+        }
+
+        let countAfterIncrement: Int = lock.withLock {
+            redirectCount += 1
+            return redirectCount
+        }
+        if countAfterIncrement > maxRedirects {
+            lock.withLock {
+                rejectedError = .tooManyRedirects(countAfterIncrement)
+            }
+            completionHandler(nil)
+            return
+        }
+
+        var sanitized = request
+        sanitized.setValue(UpdateConfig.userAgent, forHTTPHeaderField: "User-Agent")
+        completionHandler(sanitized)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        if totalBytesExpectedToWrite > 0 {
+            let fraction = min(max(Double(totalBytesWritten) / Double(totalBytesExpectedToWrite), 0), 1)
+            onProgress?(fraction)
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {
+        guard let http = downloadTask.response as? HTTPURLResponse else {
+            lock.withLock { statusError = .httpStatus(0) }
+            return
+        }
+        guard (200...299).contains(http.statusCode) else {
+            lock.withLock { statusError = .httpStatus(http.statusCode) }
+            return
+        }
+
+        do {
+            if FileManager.default.fileExists(atPath: tempURL.path) {
+                try FileManager.default.removeItem(at: tempURL)
+            }
+            try FileManager.default.moveItem(at: location, to: tempURL)
+            lock.withLock { didMoveTempFile = true }
+        } catch {
+            lock.withLock { fileError = .fileWriteFailed(error.localizedDescription) }
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didCompleteWithError error: Error?
+    ) {
+        let state: (
+            cont: CheckedContinuation<URL, Error>?,
+            redirectErr: UpdateTransportError?,
+            statusErr: DMGDownloadError?,
+            fileErr: DMGDownloadError?,
+            moved: Bool
+        ) = lock.withLock {
+            let c = continuation
+            continuation = nil
+            return (c, rejectedError, statusError, fileError, didMoveTempFile)
+        }
+        guard let cont = state.cont else { return }
+
+        if let redirectErr = state.redirectErr {
+            try? FileManager.default.removeItem(at: tempURL)
+            cont.resume(throwing: redirectErr)
+            return
+        }
+        if let statusErr = state.statusErr {
+            try? FileManager.default.removeItem(at: tempURL)
+            cont.resume(throwing: statusErr)
+            return
+        }
+        if let fileErr = state.fileErr {
+            try? FileManager.default.removeItem(at: tempURL)
+            cont.resume(throwing: fileErr)
+            return
+        }
+        if let error {
+            try? FileManager.default.removeItem(at: tempURL)
+            cont.resume(throwing: error)
+            return
+        }
+        guard state.moved else {
+            cont.resume(throwing: DMGDownloadError.fileWriteFailed("Download finished without temporary file"))
+            return
+        }
+        cont.resume(returning: tempURL)
     }
 }

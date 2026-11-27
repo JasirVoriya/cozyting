@@ -1,0 +1,6 @@
+/* Localized Info.plist strings (Simplified Chinese) */
+"CFBundleDisplayName" = "窝爱听";
+"CFBundleName" = "窝爱听";
+"NSAudioCaptureUsageDescription" = "窝爱听仅通过 Core Audio Process Tap 捕获所选音乐应用的音频，并将其投送到局域网内的小爱 / MiPlay 音箱。";
+"NSAppleEventsUsageDescription" = "选择 Apple Music 或 Spotify 时，用于读取当前曲目信息与播放控制。";
+"NSLocalNetworkUsageDescription" = "用于在局域网 Wi-Fi 内发现并投送音频至 MiPlay 音箱。";

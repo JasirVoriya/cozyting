@@ -291,6 +291,7 @@ public struct CozyDeviceRowCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .cozyFocusEffectDisabled()
 
             if isSelected, device.kind != .thisDevice, let onVolumeCommit {
                 CozyVolumeTrackSlider(
@@ -378,6 +379,7 @@ public struct CozyHighVolumeConfirmView: View {
                         .background(palette.controlSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
 
                 Button(action: onConfirm) {
                     Text(confirmLabel)
@@ -388,6 +390,7 @@ public struct CozyHighVolumeConfirmView: View {
                         .background(palette.statusWarning, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
             }
         }
         .padding(DesignTokens.Spacing.lg)

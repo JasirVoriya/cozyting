@@ -1,6 +1,7 @@
 import AppKit
 import CozyTingCoreKit
 import CozyTingDesignKit
+import Observation
 import SwiftUI
 
 /// Native `NSStatusItem` + `NSPopover` controller for macOS 14.2+.
@@ -10,7 +11,7 @@ import SwiftUI
 /// - Right-click opens a native context menu (Pause/Resume, Switch to Mac, Open Main Window, Settings, Quit).
 /// - Scroll-wheel over the status bar icon adjusts master volume by ±5% with zero Accessibility permissions.
 @MainActor
-public final class MenuBarStatusController: NSObject {
+public final class MenuBarStatusController: NSObject, NSPopoverDelegate {
     private let castCoordinator: CastCoordinator
     private let onOpenMainWindow: () -> Void
     private let onOpenSettings: () -> Void
@@ -18,7 +19,7 @@ public final class MenuBarStatusController: NSObject {
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
     nonisolated(unsafe) private var scrollMonitor: Any?
-    private var statusIconObservationTask: Task<Void, Never>?
+    private var isInvalidated: Bool = false
 
     public init(
         castCoordinator: CastCoordinator,
@@ -32,19 +33,17 @@ public final class MenuBarStatusController: NSObject {
         setupStatusItem()
         setupPopover()
         installScrollWheelMonitor()
-        startIconRefreshLoop()
+        startObservingStatusIcon()
     }
 
     deinit {
-        statusIconObservationTask?.cancel()
         if let monitor = scrollMonitor {
             NSEvent.removeMonitor(monitor)
         }
     }
 
     public func invalidate() {
-        statusIconObservationTask?.cancel()
-        statusIconObservationTask = nil
+        isInvalidated = true
         if let monitor = scrollMonitor {
             NSEvent.removeMonitor(monitor)
             scrollMonitor = nil
@@ -82,6 +81,7 @@ public final class MenuBarStatusController: NSObject {
     private func setupPopover() {
         popover.behavior = .transient
         popover.animates = true
+        popover.delegate = self
         let rootView = PopoverControlCardView(
             coordinator: castCoordinator,
             isEmbeddedInMainWindow: false,
@@ -122,10 +122,25 @@ public final class MenuBarStatusController: NSObject {
             castCoordinator.sourceCatalog.refreshCatalog()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
+            popover.contentViewController?.view.window?.makeFirstResponder(nil)
             Task { [weak self] in
-                await self?.castCoordinator.discoverDevices(manual: false)
+                await self?.castCoordinator.discoverDevicesIfStale(minInterval: 30)
             }
         }
+    }
+
+    // MARK: - NSPopoverDelegate
+
+    public func popoverWillShow(_ notification: Notification) {
+        castCoordinator.setPopoverVisible(true)
+    }
+
+    public func popoverDidShow(_ notification: Notification) {
+        popover.contentViewController?.view.window?.makeFirstResponder(nil)
+    }
+
+    public func popoverDidClose(_ notification: Notification) {
+        castCoordinator.setPopoverVisible(false)
     }
 
     private func showContextMenu(for button: NSStatusBarButton) {
@@ -200,23 +215,16 @@ public final class MenuBarStatusController: NSObject {
         }
     }
 
-    private func startIconRefreshLoop() {
-        statusIconObservationTask = Task { @MainActor [weak self] in
-            var lastCasting: Bool?
-            var lastCount: Int = -1
-            var lastLang: AppLanguage?
-            while !Task.isCancelled {
-                guard let self else { return }
-                let casting = self.castCoordinator.isCasting
-                let count = self.castCoordinator.selectedSpeakerIds.count
-                let lang = self.castCoordinator.appLanguage
-                if casting != lastCasting || count != lastCount || lang != lastLang {
-                    lastCasting = casting
-                    lastCount = count
-                    lastLang = lang
-                    self.refreshStatusIcon()
-                }
-                try? await Task.sleep(for: .milliseconds(350))
+    private func startObservingStatusIcon() {
+        guard !isInvalidated else { return }
+        withObservationTracking {
+            _ = castCoordinator.isCasting
+            _ = castCoordinator.selectedSpeakerIds.count
+            _ = castCoordinator.appLanguage
+            refreshStatusIcon()
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.startObservingStatusIcon()
             }
         }
     }

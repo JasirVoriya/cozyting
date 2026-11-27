@@ -281,4 +281,27 @@ struct UpdateServiceTests {
         #expect(custom.timeoutIntervalForRequest == 42)
         #expect(custom.requestCachePolicy == .returnCacheDataElseLoad)
     }
+
+    @Test("DMGDownloader computes chunked SHA-256 across >128KB file and rejects non-HTTPS URL")
+    func dmgDownloaderChunkedSHA256AndHTTPSGuard() async throws {
+        let payload = Data((0..<(140 * 1024)).map { UInt8($0 & 0xFF) })
+        let tempFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cozyting-dmg-test-\(UUID().uuidString).bin")
+        try payload.write(to: tempFile)
+        defer { try? FileManager.default.removeItem(at: tempFile) }
+
+        #expect(try DMGDownloader.sha256Hex(ofFile: tempFile) == DMGDownloader.sha256Hex(of: payload))
+
+        do {
+            _ = try await DMGDownloader.downloadAndVerify(
+                downloadURLString: "http://example.com/CozyTing.dmg",
+                assetName: "CozyTing.dmg",
+                expectedSHA256: String(repeating: "a", count: 64),
+                sha256SumsURLString: ""
+            )
+            Issue.record("Expected DMGDownloadError.nonHTTPSURL")
+        } catch let err as DMGDownloadError {
+            #expect(err == .nonHTTPSURL("http://example.com/CozyTing.dmg"))
+        }
+    }
 }

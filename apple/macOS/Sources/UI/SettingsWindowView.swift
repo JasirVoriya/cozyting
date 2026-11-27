@@ -9,7 +9,6 @@ public struct SettingsWindowView: View {
     public let updateService: UpdateService
     public let onAppearanceChanged: (ThemeMode) -> Void
     public let onLanguageChanged: ((AppLanguage) -> Void)?
-    public let onOpenUpdateDetail: (() -> Void)?
 
     @Environment(\.colorScheme) private var systemColorScheme
     @State private var showAdvancedDebug: Bool = false
@@ -28,14 +27,12 @@ public struct SettingsWindowView: View {
         coordinator: CastCoordinator,
         updateService: UpdateService,
         onAppearanceChanged: @escaping (ThemeMode) -> Void,
-        onLanguageChanged: ((AppLanguage) -> Void)? = nil,
-        onOpenUpdateDetail: (() -> Void)? = nil
+        onLanguageChanged: ((AppLanguage) -> Void)? = nil
     ) {
         self.coordinator = coordinator
         self.updateService = updateService
         self.onAppearanceChanged = onAppearanceChanged
         self.onLanguageChanged = onLanguageChanged
-        self.onOpenUpdateDetail = onOpenUpdateDetail
     }
 
     private var lang: AppLanguage { coordinator.appLanguage }
@@ -274,6 +271,7 @@ public struct SettingsWindowView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .focusEffectDisabled()
 
                     DisclosureGroup(isExpanded: $showAdvancedDebug) {
                         VStack(alignment: .leading, spacing: 12) {
@@ -282,7 +280,8 @@ public struct SettingsWindowView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 HStack {
-                                    TextField(t(.settingsManualIPHint), text: $manualIPText)
+                                    TextField("", text: $manualIPText, prompt: Text(t(.settingsManualIPHint)))
+                                        .labelsHidden()
                                         .textFieldStyle(.roundedBorder)
                                     Button(t(.commonAdd)) {
                                         let trimmed = manualIPText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -316,7 +315,8 @@ public struct SettingsWindowView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 HStack {
-                                    TextField("\(coordinator.delayMs)", text: $customDelayText)
+                                    TextField("", text: $customDelayText, prompt: Text("\(coordinator.delayMs)"))
+                                        .labelsHidden()
                                         .textFieldStyle(.roundedBorder)
                                     Button(t(.commonApply)) {
                                         let trimmed = customDelayText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -338,15 +338,15 @@ public struct SettingsWindowView: View {
                             }
 
                             Picker(t(.settingsRefModeLabel), selection: Binding(
-                                get: { coordinator.preferences.refFunction },
-                                set: { coordinator.preferences.refFunction = $0 }
+                                get: { coordinator.refFunction },
+                                set: { coordinator.setRefFunction($0) }
                             )) {
                                 Text(t(.settingsRefAuto)).tag("")
                                 Text(t(.settingsRefSingle)).tag("single")
                                 Text(t(.settingsRefMulti)).tag("multi")
                                 Text(t(.settingsRefStereo)).tag("stereo")
                             }
-                            .pickerStyle(.segmented)
+                            .pickerStyle(.menu)
 
                             Picker(t(.settingsAuthModeLabel), selection: Binding(
                                 get: { coordinator.authMode },
@@ -400,6 +400,7 @@ public struct SettingsWindowView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .focusEffectDisabled()
                 }
             }
             .formStyle(.grouped)
@@ -410,6 +411,13 @@ public struct SettingsWindowView: View {
         .preferredColorScheme(PlatformAdapters.preferredColorScheme(for: coordinator.themeMode))
         .onAppear {
             refreshVolatileStates()
+        }
+        .onChange(of: coordinator.delayMs) { _, newDelay in
+            customDelayText = newDelay == 0 ? "" : "\(newDelay)"
+            customDelayFeedback = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            accessibilityGranted = HardwareVolumeKeyInterceptor.isAccessibilityGranted()
         }
         .sheet(isPresented: $showLogViewer, onDismiss: { refreshLogSize() }) {
             CozyLogViewerView(
@@ -440,7 +448,7 @@ public struct SettingsWindowView: View {
                     Task {
                         if hasNewUpdate, case .ready(let decision, _, _) = updateState {
                             showAboutSheet = false
-                            coordinator.presentedUpdateDecision = decision
+                            coordinator.presentUpdateSheet(decision, host: .settings)
                         } else {
                             let next = await updateService.checkManually()
                             updateState = next
@@ -448,7 +456,7 @@ public struct SettingsWindowView: View {
                             if case .ready(let decision, _, _) = next,
                                decision.status == .updateAvailable {
                                 showAboutSheet = false
-                                coordinator.presentedUpdateDecision = decision
+                                coordinator.presentUpdateSheet(decision, host: .settings)
                             }
                         }
                     }
@@ -470,11 +478,12 @@ public struct SettingsWindowView: View {
         }
         .sheet(
             isPresented: Binding(
-                get: { coordinator.presentedUpdateDecision != nil },
-                set: { if !$0 { coordinator.presentedUpdateDecision = nil } }
+                get: { coordinator.presentedUpdateTarget?.host == .settings },
+                set: { if !$0 { coordinator.dismissUpdateSheet() } }
             )
         ) {
-            if let decision = coordinator.presentedUpdateDecision {
+            if let target = coordinator.presentedUpdateTarget, target.host == .settings {
+                let decision = target.decision
                 CozyUpdateDetailSheetView(
                     decision: decision,
                     language: lang,
@@ -485,11 +494,11 @@ public struct SettingsWindowView: View {
                     },
                     onSkipVersion: {
                         Task {
-                            await coordinator.skipUpdateVersion(decision.latestTag, using: updateService)
+                            await coordinator.skipUpdateVersion(decision.latestTag)
                             updateState = await updateService.state
                         }
                     },
-                    onDismiss: { coordinator.presentedUpdateDecision = nil }
+                    onDismiss: { coordinator.dismissUpdateSheet() }
                 )
             }
         }

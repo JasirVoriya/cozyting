@@ -1,11 +1,75 @@
 import CozyTingCoreKit
 import SwiftUI
 
+public enum FrostedSurfaceStyle: Sendable {
+    case sheet
+    case popover
+}
+
+public extension View {
+    /// Disables system focus rings on macOS 14+ and iOS 17+ while keeping iOS 16 compatibility.
+    @ViewBuilder
+    func cozyFocusEffectDisabled() -> some View {
+        if #available(macOS 14.0, iOS 17.0, *) {
+            self.focusEffectDisabled()
+        } else {
+            self
+        }
+    }
+}
+
 #if os(macOS)
 import AppKit
 
 public typealias PlatformColor = NSColor
 public typealias PlatformImage = NSImage
+
+private struct MacFrostedVisualEffectView: NSViewRepresentable {
+    let material: NSVisualEffectView.Material
+    let blendingMode: NSVisualEffectView.BlendingMode
+    let state: NSVisualEffectView.State
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = state
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = material
+        nsView.blendingMode = blendingMode
+        nsView.state = state
+    }
+}
+
+public struct PlatformFrostedBackground: View {
+    public let style: FrostedSurfaceStyle
+
+    public init(style: FrostedSurfaceStyle = .sheet) {
+        self.style = style
+    }
+
+    public var body: some View {
+        switch style {
+        case .sheet:
+            MacFrostedVisualEffectView(
+                material: .popover,
+                blendingMode: .withinWindow,
+                state: .active
+            )
+            .ignoresSafeArea()
+        case .popover:
+            MacFrostedVisualEffectView(
+                material: .popover,
+                blendingMode: .behindWindow,
+                state: .active
+            )
+            .ignoresSafeArea()
+        }
+    }
+}
 
 public enum PlatformAdapters {
     public static func copyToPasteboard(_ text: String) {
@@ -70,6 +134,27 @@ public enum PlatformAdapters {
         case .system: return nil
         case .light: return .light
         case .dark: return .dark
+        }
+    }
+}
+
+public struct PlatformFrostedBackground: View {
+    public let style: FrostedSurfaceStyle
+
+    public init(style: FrostedSurfaceStyle = .sheet) {
+        self.style = style
+    }
+
+    public var body: some View {
+        switch style {
+        case .sheet:
+            Rectangle()
+                .fill(.regularMaterial)
+                .ignoresSafeArea()
+        case .popover:
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .ignoresSafeArea()
         }
     }
 }

@@ -84,6 +84,7 @@ public struct CozyLogViewerView: View {
                                     .background(palette.statusWarning.opacity(0.16), in: Capsule())
                             }
                             .buttonStyle(.plain)
+                            .cozyFocusEffectDisabled()
                         }
                         if errCount > 0 {
                             Button { selectedFilter = .warnError } label: {
@@ -95,6 +96,7 @@ public struct CozyLogViewerView: View {
                                     .background(palette.statusError.opacity(0.16), in: Capsule())
                             }
                             .buttonStyle(.plain)
+                            .cozyFocusEffectDisabled()
                         }
                     }
                 }
@@ -108,6 +110,7 @@ public struct CozyLogViewerView: View {
                         .background(palette.controlSurface, in: Circle())
                 }
                 .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
 
                 if let onClose {
                     Button(action: onClose) {
@@ -117,6 +120,7 @@ public struct CozyLogViewerView: View {
                             .background(palette.controlSurface, in: Circle())
                     }
                     .buttonStyle(.plain)
+                    .cozyFocusEffectDisabled()
                 }
             }
 
@@ -145,6 +149,7 @@ public struct CozyLogViewerView: View {
                                 .foregroundStyle(palette.textTertiary)
                         }
                         .buttonStyle(.plain)
+                        .cozyFocusEffectDisabled()
                     }
                 }
                 .padding(.horizontal, 9)
@@ -164,7 +169,7 @@ public struct CozyLogViewerView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(
                     RoundedRectangle(cornerRadius: DesignTokens.Radii.card, style: .continuous)
-                        .fill(palette.rowIdleBg.opacity(0.9))
+                        .fill(palette.rowIdleBg.opacity(0.62))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: DesignTokens.Radii.card, style: .continuous)
@@ -188,6 +193,7 @@ public struct CozyLogViewerView: View {
                         .background(palette.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
 
                 Button {
                     let joined = filteredEntries.map(\.raw).joined(separator: "\n")
@@ -202,6 +208,7 @@ public struct CozyLogViewerView: View {
                         .background(palette.controlSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
 
                 Spacer()
 
@@ -214,10 +221,11 @@ public struct CozyLogViewerView: View {
                         .background(palette.statusError.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
             }
         }
         .padding(DesignTokens.Spacing.lg)
-        .background(palette.panelBg)
+        .background(PlatformFrostedBackground(style: .sheet))
         .onAppear { reloadLogs() }
         .alert(t(.logViewerClearTitle), isPresented: $showClearConfirm) {
             Button(t(.commonCancel), role: .cancel) {}
@@ -292,6 +300,7 @@ public struct CozyLogViewerView: View {
                                 .background(palette.accent.opacity(0.92), in: Capsule())
                         }
                         .buttonStyle(.plain)
+                        .cozyFocusEffectDisabled()
                         .padding(10)
                     }
                 }
@@ -349,6 +358,7 @@ public struct CozyLogViewerView: View {
                             .foregroundStyle(palette.textTertiary)
                     }
                     .buttonStyle(.plain)
+                    .cozyFocusEffectDisabled()
                 }
 
                 if !entry.eventTitle.isEmpty {
@@ -399,6 +409,7 @@ public struct CozyLogViewerView: View {
                         .background(palette.accentSoftBg, in: Capsule())
                     }
                     .buttonStyle(.plain)
+                    .cozyFocusEffectDisabled()
 
                     if expanded {
                         Text(LogEntryParser.prettyFormatJSON(rawJSON))
@@ -414,7 +425,7 @@ public struct CozyLogViewerView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
         }
-        .background(palette.panelBg.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(palette.rowIdleBg.opacity(0.72), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -428,9 +439,9 @@ public struct CozyLogViewerView: View {
         rawLines = lines
         entries = LogEntryParser.parseLines(lines, defaultIsOps: selectedFilter == .ops)
 
-        let allLines = logManager.readMergedRuntimeLines()
-        warnCount = allLines.filter { $0.contains(" W/") }.count
-        errCount = allLines.filter { $0.contains(" E/") }.count
+        let counts = logManager.warnErrorCounts()
+        warnCount = counts.warnings
+        errCount = counts.errors
     }
 
     private func exportLogs() {

@@ -154,7 +154,9 @@ public struct CozyLatencyPillMenu: View {
             .background(pillBackground, in: Capsule())
         }
         .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .fixedSize()
+        .cozyFocusEffectDisabled()
     }
 
     @ViewBuilder
@@ -182,6 +184,7 @@ public struct CozyLatencyGuideSheetView: View {
     public let wifiFrequencyMHz: Int32
     public let language: AppLanguage
     public let palette: DesignTokens.ThemePalette
+    public let embeddedInPopover: Bool
     public let onSelectDelayMs: (Int) -> Void
     public let onOpenSettings: () -> Void
     public let onClose: () -> Void
@@ -191,6 +194,7 @@ public struct CozyLatencyGuideSheetView: View {
         wifiFrequencyMHz: Int32,
         language: AppLanguage = .system,
         palette: DesignTokens.ThemePalette,
+        embeddedInPopover: Bool = false,
         onSelectDelayMs: @escaping (Int) -> Void,
         onOpenSettings: @escaping () -> Void,
         onClose: @escaping () -> Void
@@ -199,6 +203,7 @@ public struct CozyLatencyGuideSheetView: View {
         self.wifiFrequencyMHz = wifiFrequencyMHz
         self.language = language
         self.palette = palette
+        self.embeddedInPopover = embeddedInPopover
         self.onSelectDelayMs = onSelectDelayMs
         self.onOpenSettings = onOpenSettings
         self.onClose = onClose
@@ -289,6 +294,7 @@ public struct CozyLatencyGuideSheetView: View {
                         .background(palette.controlSurface, in: Circle())
                 }
                 .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
             }
 
             Text(t(.latencyGuideSubtitle))
@@ -343,6 +349,7 @@ public struct CozyLatencyGuideSheetView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .cozyFocusEffectDisabled()
                 }
             }
 
@@ -352,13 +359,18 @@ public struct CozyLatencyGuideSheetView: View {
                     onOpenSettings()
                 } label: {
                     Text(t(.latencyGoSettingsCustom))
-                        .font(.system(size: DesignTokens.Typography.caption, weight: .medium))
-                        .foregroundStyle(palette.accentBright)
+                        .font(.system(size: DesignTokens.Typography.caption, weight: .semibold))
+                        .foregroundStyle(Color.primary.opacity(0.90))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                         .background(palette.accentSoftBg, in: RoundedRectangle(cornerRadius: DesignTokens.Radii.control, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DesignTokens.Radii.control, style: .continuous)
+                                .strokeBorder(palette.accentBright.opacity(0.35), lineWidth: 0.75)
+                        )
                 }
                 .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
 
                 Spacer()
 
@@ -371,10 +383,15 @@ public struct CozyLatencyGuideSheetView: View {
                         .background(palette.controlSurface, in: RoundedRectangle(cornerRadius: DesignTokens.Radii.control, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
             }
         }
         .padding(DesignTokens.Spacing.lg)
         .frame(minWidth: 320, idealWidth: 352, maxWidth: 380)
-        .background(.regularMaterial)
+        .background {
+            if !embeddedInPopover {
+                PlatformFrostedBackground(style: .sheet)
+            }
+        }
     }
 }

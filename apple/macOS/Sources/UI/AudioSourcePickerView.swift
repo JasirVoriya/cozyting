@@ -8,6 +8,7 @@ public struct AudioSourcePickerView: View {
     @Bindable public var coordinator: CastCoordinator
     public let palette: DesignTokens.ThemePalette
     public let preferredWidth: CGFloat
+    public let embeddedInPopover: Bool
     public let onClose: () -> Void
 
     @State private var searchText: String = ""
@@ -17,11 +18,13 @@ public struct AudioSourcePickerView: View {
         coordinator: CastCoordinator,
         palette: DesignTokens.ThemePalette,
         preferredWidth: CGFloat = 420,
+        embeddedInPopover: Bool = false,
         onClose: @escaping () -> Void
     ) {
         self.coordinator = coordinator
         self.palette = palette
         self.preferredWidth = preferredWidth
+        self.embeddedInPopover = embeddedInPopover
         self.onClose = onClose
     }
 
@@ -56,12 +59,9 @@ public struct AudioSourcePickerView: View {
 
     public var body: some View {
         ZStack {
-            VisualEffectBackground(
-                material: .popover,
-                blendingMode: .behindWindow,
-                state: .active
-            )
-            .ignoresSafeArea()
+            if !embeddedInPopover {
+                PlatformFrostedBackground(style: .sheet)
+            }
 
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -107,6 +107,7 @@ public struct AudioSourcePickerView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .focusEffectDisabled()
                     }
                 }
                 .padding(.horizontal, 10)
@@ -165,15 +166,17 @@ public struct AudioSourcePickerView: View {
                                         : CozyTingL10n.format(.pickerAddMoreApps, language: lang, otherApps.count)
                                 )
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(palette.accentBright)
                                 Spacer()
                                 Image(systemName: (showAllOtherApps || !searchText.isEmpty) ? "chevron.down" : "chevron.right")
                                     .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(Color.accentColor)
+                                    .foregroundStyle(palette.accentBright)
                             }
                             .padding(.top, 4)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .focusEffectDisabled()
 
                         if showAllOtherApps || !searchText.isEmpty {
                             LazyVStack(spacing: 4) {
@@ -203,32 +206,46 @@ public struct AudioSourcePickerView: View {
 
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                appIconView(icon, size: 28)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 5) {
-                        Text(name)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        if isRunning {
-                            Circle()
-                                .fill(.green)
-                                .frame(width: 6, height: 6)
-                        }
-                        if isSelected {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(Color.accentColor)
-                        }
+                Button {
+                    Task {
+                        await coordinator.selectAudioSource(
+                            AudioSourceSelection(bundleIdentifier: fav.bundleIdentifier, displayName: name),
+                            manual: true
+                        )
                     }
-                    Text(fav.bundleIdentifier)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+                } label: {
+                    HStack(spacing: 8) {
+                        appIconView(icon, size: 28)
 
-                Spacer(minLength: 4)
+                        VStack(alignment: .leading, spacing: 1) {
+                            HStack(spacing: 5) {
+                                Text(name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                if isRunning {
+                                    Circle()
+                                        .fill(.green)
+                                        .frame(width: 6, height: 6)
+                                }
+                                if isSelected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(palette.accentBright)
+                                }
+                            }
+                            Text(fav.bundleIdentifier)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+
+                        Spacer(minLength: 4)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
 
                 Button {
                     coordinator.sourceCatalog.launchApplication(bundleIdentifier: fav.bundleIdentifier)
@@ -238,21 +255,13 @@ public struct AudioSourcePickerView: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .help("\(t(.commonOpen)) \(name)")
+                .focusEffectDisabled()
+                .help(CozyTingL10n.format(.menuOpenApp, language: lang, name))
 
                 if filteredFavorites.count >= 2 && searchText.isEmpty {
                     Image(systemName: "line.3.horizontal")
                         .font(.caption)
                         .foregroundStyle(.tertiary)
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                Task {
-                    await coordinator.selectAudioSource(
-                        AudioSourceSelection(bundleIdentifier: fav.bundleIdentifier, displayName: name),
-                        manual: true
-                    )
                 }
             }
 
@@ -276,6 +285,7 @@ public struct AudioSourcePickerView: View {
                     coordinator.removeFavoriteSource(bundleIdentifier: fav.bundleIdentifier)
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
                 .font(.caption2)
                 .foregroundStyle(.red)
             }
@@ -283,11 +293,11 @@ public struct AudioSourcePickerView: View {
         .padding(10)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.05))
+                .fill(isSelected ? palette.accentSoftBg : Color.primary.opacity(0.05))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(isSelected ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.08), lineWidth: isSelected ? 1 : 0.5)
+                .strokeBorder(isSelected ? palette.accentBright.opacity(0.50) : Color.primary.opacity(0.08), lineWidth: isSelected ? 1 : 0.5)
         )
     }
 
@@ -297,27 +307,41 @@ public struct AudioSourcePickerView: View {
         let isSelected = coordinator.activeSource?.bundleIdentifier.caseInsensitiveCompare(app.bundleIdentifier) == .orderedSame
 
         HStack(spacing: 8) {
-            appIconView(icon, size: 24)
-
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) {
-                    Text(app.displayName)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    if app.isRunning {
-                        Circle()
-                            .fill(.green)
-                            .frame(width: 5, height: 5)
-                    }
+            Button {
+                Task {
+                    await coordinator.selectAudioSource(
+                        AudioSourceSelection(bundleIdentifier: app.bundleIdentifier, displayName: app.displayName),
+                        manual: true
+                    )
                 }
-                Text(app.bundleIdentifier)
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-            }
+            } label: {
+                HStack(spacing: 8) {
+                    appIconView(icon, size: 24)
 
-            Spacer(minLength: 4)
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 4) {
+                            Text(app.displayName)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if app.isRunning {
+                                Circle()
+                                    .fill(.green)
+                                    .frame(width: 5, height: 5)
+                            }
+                        }
+                        Text(app.bundleIdentifier)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
 
             GlassPillButton {
                 coordinator.addFavoriteSource(bundleIdentifier: app.bundleIdentifier)
@@ -331,17 +355,8 @@ public struct AudioSourcePickerView: View {
         .padding(.vertical, 6)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.04))
+                .fill(isSelected ? palette.accentSoftBg : Color.primary.opacity(0.04))
         )
-        .contentShape(Rectangle())
-        .onTapGesture {
-            Task {
-                await coordinator.selectAudioSource(
-                    AudioSourceSelection(bundleIdentifier: app.bundleIdentifier, displayName: app.displayName),
-                    manual: true
-                )
-            }
-        }
     }
 
     @ViewBuilder

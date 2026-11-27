@@ -36,3 +36,7 @@ bool ct_atomic_bool_load_acquire(CTAtomicBool *atomic) {
 void ct_atomic_bool_store_release(CTAtomicBool *atomic, bool value) {
     atomic_store_explicit(&atomic->raw, value ? 1 : 0, memory_order_release);
 }
+
+void ct_atomic_fence_seq_cst(void) {
+    atomic_thread_fence(memory_order_seq_cst);
+}

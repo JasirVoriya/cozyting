@@ -327,6 +327,25 @@ public final class CozyTingLogManager: @unchecked Sendable {
         }
     }
 
+    /// Returns uncapped total warning and error counts across `runtime.log` and `core.log` (plus `.1` backups).
+    public func warnErrorCounts() -> (warnings: Int, errors: Int) {
+        runtimeLogger.flush()
+        let allLines = readLines(runtimeLogger.backupFileURL)
+            + readLines(runtimeLogger.logFileURL)
+            + readLines(coreBackupURL)
+            + readLines(coreLogURL)
+        var warnings = 0
+        var errors = 0
+        for line in allLines {
+            if line.contains(" W/") {
+                warnings += 1
+            } else if line.contains(" E/") || line.contains(" A/") {
+                errors += 1
+            }
+        }
+        return (warnings, errors)
+    }
+
     public func clearAll() {
         runtimeLogger.clear()
         castOpsLogger.clear()
