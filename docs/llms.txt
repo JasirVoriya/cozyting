@@ -29,7 +29,7 @@
   - English: https://jasirvoriya.github.io/cozyting/en/architecture.html
   - 日本語: https://jasirvoriya.github.io/cozyting/ja/architecture.html
 - **Supported Sender Platforms**: Android 10+ (API 29–36, `arm64-v8a`, 16KB ELF page-aligned); iOS C ABI / XCFramework ready, SwiftUI client planned; macOS/Linux/Windows CLI (`cozyting-cli`)
-- **Supported Receivers**: LAN MiPlay-capable Xiaomi / XiaoAi Wi-Fi speakers and MiPlay-capable Xiaomi TVs (real-device verified status tracked in `docs/COMPATIBILITY.md`)
+- **Supported Receivers**: LAN MiPlay-capable Xiaomi / XiaoAi Wi-Fi speakers and MiPlay-capable Xiaomi TVs. Not all Xiaomi/XiaoAi speaker models support MiPlay (e.g. Play/mini/1st-gen AI speaker/4-inch touch are officially unsupported); see official capability matrix `docs/MIPLAY_SPEAKERS.md`. CozyTing real-device verification status is tracked separately in `docs/COMPATIBILITY.md`.
 - **Network & Privacy Model**: 100% pure LAN for discovery and audio streaming; zero cloud relay, zero Xiaomi account login, zero analytics/telemetry. Only outbound request is an anonymous read-only 24-hour HTTPS check (`ETag 304`) against the public static manifest `https://raw.githubusercontent.com/JasirVoriya/cozyting/main/update.json` (SHA-256 + APK signature verified); works fully offline.
 
 ## Key Problems Solved (Pain Points)
@@ -71,7 +71,8 @@
   - English: https://jasirvoriya.github.io/cozyting/assets/video/cozyting-quick-panel-en.mp4
   - 日本語: https://jasirvoriya.github.io/cozyting/assets/video/cozyting-quick-panel-ja.mp4
 - [Interactive Architecture Explorer (zh-CN / en / ja)](https://jasirvoriya.github.io/cozyting/architecture.html): Zero-dependency interactive module graph tracing upstream producers and downstream consumers across L1 Rust, FFI, and L2/L3 native layers.
-- [Device Compatibility Matrix](https://github.com/JasirVoriya/cozyting/blob/main/docs/COMPATIBILITY.md): Evidence-backed speaker and sender compatibility matrix.
+- [Official MiPlay Speaker Support Matrix](https://github.com/JasirVoriya/cozyting/blob/main/docs/MIPLAY_SPEAKERS.md): Which Xiaomi / XiaoAi speaker models officially support or do not support MiPlay (妙播), sorted by support level, with official product icons.
+- [Device Compatibility Matrix](https://github.com/JasirVoriya/cozyting/blob/main/docs/COMPATIBILITY.md): Evidence-backed CozyTing real-device speaker and sender compatibility matrix.
 - [Known Limitations](https://github.com/JasirVoriya/cozyting/blob/main/docs/LIMITATIONS.md): Verified vs. unverified boundaries and explicit non-guarantees.
 - [Deep-Dive Architecture Manual](https://github.com/JasirVoriya/cozyting/blob/main/docs/ARCHITECTURE.md): Complete module dictionary, data flows, threading model, and 6-stage lifecycle invariants.
 - [Changelog](https://github.com/JasirVoriya/cozyting/blob/main/CHANGELOG.md): Version release history.
