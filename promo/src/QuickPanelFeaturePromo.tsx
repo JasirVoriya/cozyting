@@ -14,25 +14,11 @@ import {
   lerp,
   type PromoLocale,
 } from "./theme";
-import { Eyebrow, Finish, GitHubIcon, LogoMark, MouseCursor, Reveal, Ripple, StagePhone, TapRipple } from "./components";
+import { Eyebrow, Finish, GitHubIcon, LogoMark, MouseCursor, Reveal, Ripple, StagePhone } from "./components";
+import { PhoneShadeMockup } from "./PhoneShadeMockup";
 import { getCopy } from "./i18n";
 
 export const QUICK_PANEL_TOTAL_FRAMES = 24 * 60; // 1440 frames = 24s (12 bars @ 120 BPM)
-
-const HouseGlyph: React.FC<{ size?: number; color?: string }> = ({ size = 28, color = "#FFFFFF" }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-    <path d="M4.2 11.2L12 5.2L19.8 11.2" stroke={color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
-    <path
-      d="M6.4 10.6V17.8C6.4 19 7.3 19.8 8.5 19.8H15.5C16.7 19.8 17.6 19 17.6 17.8V10.6"
-      stroke={color}
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-    <circle cx={12} cy={14.5} r={2.2} fill={color} />
-    <path d="M16.2 4.8V7.4" stroke={color} strokeWidth={2} strokeLinecap="round" />
-  </svg>
-);
 
 /** Act 1 (0-3s / 180f): Relatable everyday pain-point hook — zero feature spoilers */
 const HookAct: React.FC<{ dur: number; locale: PromoLocale }> = ({ dur, locale }) => {
@@ -152,268 +138,234 @@ const HookAct: React.FC<{ dur: number; locale: PromoLocale }> = ({ dur, locale }
   );
 };
 
-/** Act 2 (3-8s / 300f): Dual system entry — Quick Settings Tile + Notification tap */
+const camPulse = (f: number, inStart: number, inEnd: number, outStart: number, outEnd: number) =>
+  prog(f, inStart, inEnd, easeInOut) * (1 - prog(f, outStart, outEnd, easeInOut));
+
+/** Act 2 (3-10s / 420f): ONE single large phone with cinematic camera zooms ("运镜") performing both entries sequentially */
 const EntryAct: React.FC<{ dur: number; locale: PromoLocale }> = ({ dur, locale }) => {
   const f = useCurrentFrame();
   const copy = getCopy(locale).quickPanelVideo;
   const qp = getCopy(locale).quickPanel;
+  const s = copy.shade;
   const fontMain = fontForLocale(locale);
 
-  const card1In = prog(f, 8, 44, easeOut);
-  const card2In = prog(f, 68, 108, easeOut);
-  const phoneIn = prog(f, 18, 66, easeOut);
-  const popProgress = prog(f, 198, 252, easeOut);
+  const phoneIn = prog(f, 0, 22, easeOut);
+  const inNotifPhase = f >= 225;
+
+  // Phase 1 (0..225f / 3.75s):
+  // Push-in to top status bar pulling down Control Center -> pull back to full phone ->
+  // Push-in onto 1x1 CozyTing tile & tap -> pull back to full phone as floating card pops up -> dismiss
+  const p1Swipe = prog(f, 18, 56, easeInOut);
+  const p1Shade = prog(f, 20, 60, easeOut);
+  const p1Tap = prog(f, 112, 144, easeOut);
+  const p1Panel = prog(f, 140, 174, easeOut) * (1 - prog(f, 204, 220, easeInOut));
+
+  // Phase 2 (225..420f / 3.25s):
+  // Push-in to top-left status bar pulling down Notification Shade -> pull back to full phone ->
+  // Push-in onto casting notification & tap -> pull back to full phone as floating card pops up
+  const p2Swipe = prog(f, 228, 264, easeInOut);
+  const p2Shade = prog(f, 230, 268, easeOut);
+  const p2Tap = prog(f, 308, 338, easeOut);
+  const p2Panel = prog(f, 336, 368, easeOut);
+
+  const mode = inNotifPhase ? "notification" : "control-center";
+  const shadeOpen = inNotifPhase ? p2Shade : p1Shade;
+  const swipeFinger = inNotifPhase ? p2Swipe : p1Swipe;
+  const tapProgress = inNotifPhase ? p2Tap : p1Tap;
+  const panelPop = inNotifPhase ? p2Panel : p1Panel;
+
+  const phoneLeft = 1190;
+  const zooms = [
+    // 1. Push into top-right status bar during Control Center pull-down -> return to full phone
+    { w: camPulse(f, 14, 32, 54, 72), z: 1.74, fx: phoneLeft + 240, fy: 170, tx: 1050, ty: 300 },
+    // 2. Push straight onto 1x1 CozyTing circular tile during tap -> return to full phone as floating card pops
+    { w: camPulse(f, 94, 114, 140, 166), z: 1.9, fx: phoneLeft + 164, fy: 470, tx: 990, ty: 510 },
+    // 3. Push into top-left status bar during Notification Shade pull-down -> return to full phone
+    { w: camPulse(f, 224, 240, 258, 276), z: 1.66, fx: phoneLeft + 165, fy: 170, tx: 1010, ty: 300 },
+    // 4. Push into CozyTing casting notification during tap -> return to full phone as floating card pops
+    { w: camPulse(f, 294, 310, 336, 360), z: 1.7, fx: phoneLeft + 210, fy: 415, tx: 1000, ty: 490 },
+  ];
+  const camScale = zooms.reduce((acc, q) => acc + (q.z - 1) * q.w, 1);
+  const camTx = zooms.reduce((acc, q) => acc + (q.tx - q.fx * q.z) * q.w, 0);
+  const camTy = zooms.reduce((acc, q) => acc + (q.ty - q.fy * q.z) * q.w, 0);
+  const leftColOpacity = Math.max(0, Math.min(1, 1 - (camScale - 1.05) / 0.35));
+
+  const stepText = !inNotifPhase
+    ? f < 94
+      ? s.stepPullCenter
+      : f < 140
+        ? s.stepTapTile
+        : s.stepPanelPop
+    : f < 294
+      ? s.stepPullNotif
+      : f < 336
+        ? s.stepTapNotif
+        : s.stepPanelPop;
+
+  const methods = [
+    {
+      badge: qp.tileBadge,
+      title: qp.tileHint,
+      hint: copy.tileAddBadge,
+      extra: s.stepPullCenter + " → " + s.stepTapTile,
+      accent: C.coral,
+      active: !inNotifPhase,
+    },
+    {
+      badge: qp.notifBadge,
+      title: qp.notifHint,
+      hint: qp.phoneTag,
+      extra: s.stepPullNotif + " → " + s.stepTapNotif,
+      accent: C.blue,
+      active: inNotifPhase,
+    },
+  ] as const;
 
   return (
     <AbsoluteFill style={{ background: C.bg, opacity: sceneFade(f, dur, 10, 12), overflow: "hidden" }}>
       <AbsoluteFill
         style={{
-          background:
-            "radial-gradient(circle at 26% 52%, rgba(229,109,72,0.18) 0%, rgba(229,109,72,0) 45%), radial-gradient(circle at 75% 56%, rgba(76,141,255,0.20) 0%, rgba(76,141,255,0) 44%)",
+          background: !inNotifPhase
+            ? "radial-gradient(circle at 72% 54%, rgba(229,109,72,0.20) 0%, rgba(229,109,72,0) 46%), radial-gradient(circle at 24% 52%, rgba(76,141,255,0.12) 0%, rgba(76,141,255,0) 44%)"
+            : "radial-gradient(circle at 72% 54%, rgba(76,141,255,0.22) 0%, rgba(76,141,255,0) 46%), radial-gradient(circle at 24% 52%, rgba(229,109,72,0.12) 0%, rgba(229,109,72,0) 44%)",
         }}
       />
 
-      <div style={{ position: "absolute", left: 100, top: 58, zIndex: 20 }}>
+      {/* Camera Rig: smoothly pushes into status bar / 1x1 tile / notification, then pulls back to global view */}
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          transformOrigin: "0 0",
+          transform: `translate3d(${camTx.toFixed(2)}px, ${camTy.toFixed(2)}px, 0) scale(${camScale.toFixed(4)})`,
+          zIndex: 20,
+        }}
+      >
+        {/* Left Column: Header + 2 Clear Method Cards synced to the ONE phone */}
+        <div style={{ position: "absolute", left: 100, top: 68, width: 880, zIndex: 20, opacity: leftColOpacity }}>
         <Eyebrow text={copy.entryEyebrow} start={4} />
         <div style={{ marginTop: 12 }}>
           <Reveal
             text={copy.entryHeadline}
             start={10}
-            size={copy.entryHeadlineSize}
+            size={locale === "zh" ? 54 : 46}
             weight={700}
             font={fontMain}
-            stagger={locale === "en" ? 0.8 : 1.4}
+            stagger={locale === "en" ? 0.75 : 1.3}
           />
         </div>
         <div
           style={{
-            marginTop: 12,
+            marginTop: 14,
             fontFamily: fontMain,
-            fontSize: 25,
+            fontSize: 24,
             fontWeight: 450,
             color: "#CBD5E1",
-            opacity: prog(f, 28, 60, easeOut),
-            maxWidth: 960,
+            opacity: prog(f, 24, 54, easeOut),
           }}
         >
           {copy.entrySub}
         </div>
+
+        <div style={{ marginTop: 52, display: "flex", flexDirection: "column", gap: 28 }}>
+          {methods.map((m, idx) => (
+            <div
+              key={idx}
+              style={{
+                padding: "30px 34px",
+                borderRadius: 30,
+                background: m.active ? "rgba(21,28,44,0.96)" : "rgba(17,22,34,0.68)",
+                border: `2px solid ${m.active ? m.accent : "rgba(255,255,255,0.10)"}`,
+                boxShadow: m.active ? `0 28px 70px rgba(0,0,0,0.55), 0 0 38px ${m.accent}33` : "none",
+                opacity: m.active ? 1 : 0.45,
+                transform: `translateX(${m.active ? 12 : 0}px) scale(${m.active ? 1.02 : 0.98})`,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 14 }}>
+                <span
+                  style={{
+                    padding: "6px 16px",
+                    borderRadius: 999,
+                    background: `${m.accent}2b`,
+                    color: m.accent,
+                    fontFamily: fontMain,
+                    fontSize: 20,
+                    fontWeight: 700,
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {m.badge}
+                </span>
+                <span style={{ fontFamily: fontMain, fontSize: locale === "zh" ? 18 : 15, fontWeight: 600, color: "#CBD5E1", whiteSpace: "nowrap" }}>
+                  {m.hint}
+                </span>
+              </div>
+              <div style={{ marginTop: 16, fontFamily: fontMain, fontSize: locale === "zh" ? 28 : 23, fontWeight: 700, color: "#FFFFFF" }}>
+                {m.title}
+              </div>
+              <div style={{ marginTop: 10, fontFamily: fontMain, fontSize: locale === "zh" ? 19 : 17, fontWeight: 500, color: "#94A3B8" }}>
+                {m.extra}
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
 
-      {/* Left: Two big interactive entry cards */}
+        {/* Right Stage: ONE Single Large Flagship Phone Performing Both Gestures Sequentially */}
+        <div
+          style={{
+            position: "absolute",
+            left: phoneLeft,
+            top: 56,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            opacity: phoneIn,
+            transform: `translateY(${(1 - phoneIn) * 44}px)`,
+            zIndex: 20,
+          }}
+        >
+          <PhoneShadeMockup
+            locale={locale}
+            mode={mode}
+            width={420}
+            shadeOpen={shadeOpen}
+            swipeFinger={swipeFinger}
+            tapProgress={tapProgress}
+            panelPop={panelPop}
+          />
+        </div>
+      </div>
+
+      {/* Steady HUD Step Pill outside camera zoom so current step stays readable during close-ups */}
       <div
         style={{
           position: "absolute",
-          left: 100,
-          top: 280,
-          width: 830,
+          left: 0,
+          right: 0,
+          bottom: 26,
           display: "flex",
-          flexDirection: "column",
-          gap: 34,
-          zIndex: 20,
+          justifyContent: "center",
+          pointerEvents: "none",
+          zIndex: 40,
         }}
       >
-        {/* Entry 1: Control Center Quick Settings Tile */}
         <div
           style={{
-            opacity: card1In,
-            transform: `translateX(${(1 - card1In) * -40}px) scale(${0.96 + card1In * 0.04})`,
-            padding: "26px 28px",
-            borderRadius: 30,
-            background: "rgba(17,22,34,0.94)",
-            border: "2px solid rgba(229,109,72,0.85)",
-            boxShadow: "0 28px 68px rgba(0,0,0,0.55), 0 0 38px rgba(229,109,72,0.18)",
+            padding: "10px 28px",
+            borderRadius: 999,
+            background: "rgba(13,18,30,0.92)",
+            border: `1.8px solid ${inNotifPhase ? C.blue : C.coral}`,
+            fontFamily: fontMain,
+            fontSize: 22,
+            fontWeight: 700,
+            color: "#FFFFFF",
+            whiteSpace: "nowrap",
+            boxShadow: "0 16px 38px rgba(0,0,0,0.62)",
+            backdropFilter: "blur(10px)",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 18, gap: 12 }}>
-            <div
-              style={{
-                padding: "6px 16px",
-                borderRadius: 999,
-                background: "rgba(229,109,72,0.22)",
-                fontFamily: fontMain,
-                fontSize: 20,
-                fontWeight: 700,
-                color: "#FCA588",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {qp.tileBadge}
-            </div>
-            <div style={{ fontFamily: fontMain, fontSize: 20, fontWeight: 600, color: "#E2E8F0", whiteSpace: "nowrap" }}>
-              {qp.tileHint}
-            </div>
-          </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 18 }}>
-            <div
-              style={{
-                position: "relative",
-                flex: "0 0 360px",
-                height: 92,
-                borderRadius: 26,
-                background: "linear-gradient(135deg, #E56D48 0%, #D95938 100%)",
-                boxShadow: "0 14px 32px rgba(229,109,72,0.42)",
-                padding: "0 24px",
-                display: "flex",
-                alignItems: "center",
-                gap: 18,
-              }}
-            >
-              <div
-                style={{
-                  width: 52,
-                  height: 52,
-                  borderRadius: 999,
-                  background: "rgba(255,255,255,0.20)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                }}
-              >
-                <HouseGlyph size={30} color="#FFFFFF" />
-              </div>
-              <div>
-                <div style={{ fontFamily: fontMain, fontSize: 24, fontWeight: 700, color: "#FFFFFF" }}>{qp.tileTitle}</div>
-                <div style={{ fontFamily: fontMain, fontSize: 17, fontWeight: 600, color: "rgba(255,255,255,0.9)", marginTop: 3 }}>
-                  {qp.tileSub}
-                </div>
-              </div>
-              {/* Tap ripple synced to 4.3s (f=78 inside Act 2) */}
-              <TapRipple x={180} y={46} start={78} color="#FFFFFF" />
-            </div>
-
-            <div
-              style={{
-                flex: 1,
-                height: 92,
-                borderRadius: 26,
-                background: "rgba(255,255,255,0.05)",
-                border: "1px solid rgba(255,255,255,0.09)",
-                padding: "0 20px",
-                display: "flex",
-                alignItems: "center",
-                gap: 14,
-              }}
-            >
-              <div
-                style={{
-                  width: 12,
-                  height: 12,
-                  borderRadius: 999,
-                  background: C.emerald,
-                  boxShadow: "0 0 12px rgba(52,211,153,0.9)",
-                  flexShrink: 0,
-                }}
-              />
-              <div style={{ fontFamily: fontMain, fontSize: 19, fontWeight: 600, color: "#CBD5E1", lineHeight: 1.35 }}>
-                {copy.tileAddBadge}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Entry 2: Ongoing Notification Bar */}
-        <div
-          style={{
-            opacity: card2In,
-            transform: `translateX(${(1 - card2In) * -40}px) scale(${0.96 + card2In * 0.04})`,
-            padding: "26px 28px",
-            borderRadius: 30,
-            background: "rgba(17,22,34,0.94)",
-            border: "2px solid rgba(76,141,255,0.85)",
-            boxShadow: "0 28px 68px rgba(0,0,0,0.55), 0 0 38px rgba(76,141,255,0.18)",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 18, gap: 12 }}>
-            <div
-              style={{
-                padding: "6px 16px",
-                borderRadius: 999,
-                background: "rgba(76,141,255,0.22)",
-                fontFamily: fontMain,
-                fontSize: 20,
-                fontWeight: 700,
-                color: "#93C5FD",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {qp.notifBadge}
-            </div>
-            <div style={{ fontFamily: fontMain, fontSize: 20, fontWeight: 600, color: "#E2E8F0", whiteSpace: "nowrap" }}>
-              {qp.notifHint}
-            </div>
-          </div>
-
-          <div
-            style={{
-              position: "relative",
-              borderRadius: 22,
-              background: "rgba(255,255,255,0.06)",
-              border: "1px solid rgba(255,255,255,0.13)",
-              padding: "20px 22px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 16,
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-              <div
-                style={{
-                  width: 48,
-                  height: 48,
-                  borderRadius: 15,
-                  background: "rgba(76,141,255,0.24)",
-                  border: "1px solid rgba(76,141,255,0.55)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                }}
-              >
-                <HouseGlyph size={26} color="#93C5FD" />
-              </div>
-              <div>
-                <div style={{ fontFamily: fontMain, fontSize: 22, fontWeight: 700, color: "#FFFFFF" }}>{qp.notifTitle}</div>
-                <div style={{ fontFamily: fontMain, fontSize: 17, fontWeight: 500, color: "#CBD5E1", marginTop: 4 }}>{qp.notifSub}</div>
-              </div>
-            </div>
-            <div
-              style={{
-                padding: "10px 20px",
-                borderRadius: 999,
-                background: "rgba(76,141,255,0.28)",
-                border: "1.5px solid rgba(147,197,253,0.7)",
-                fontFamily: fontMain,
-                fontSize: 18,
-                fontWeight: 700,
-                color: "#FFFFFF",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {qp.notifAction}
-            </div>
-            {/* Tap ripple synced to 6.2s (f=192 inside Act 2) */}
-            <TapRipple x={380} y={46} start={192} color="#60A5FA" />
-          </div>
-        </div>
-      </div>
-
-      {/* Right: Phone smoothly revealing floating QuickCastPanel */}
-      <div
-        style={{
-          position: "absolute",
-          left: 1185,
-          top: 112,
-          opacity: phoneIn,
-          transform: `translateY(${(1 - phoneIn) * 60}px) scale(${0.94 + popProgress * 0.06})`,
-          perspective: 1800,
-        }}
-      >
-        <div style={{ transform: `rotateY(${lerp(-14, -7, popProgress)}deg)`, transformStyle: "preserve-3d" }}>
-          <StagePhone src={uiImg(locale, "09-dark.png")} w={406} dim={lerp(0.35, 0, popProgress)} />
+          {stepText}
         </div>
       </div>
     </AbsoluteFill>
@@ -427,14 +379,11 @@ const FocusAct: React.FC<{ dur: number; locale: PromoLocale }> = ({ dur, locale 
   const fontMain = fontForLocale(locale);
 
   const phoneIn = prog(f, 0, 38, easeOut);
-  // 3 sequential spotlight windows inside 360f:
-  // 0..120: Now Playing + top-right CozyTing home icon
-  // 120..240: Master volume slider
-  // 240..360: Multi-room speakers + independent volume sliders
-  const s1 = prog(f, 14, 42, easeOut) * (1 - prog(f, 114, 136, easeInOut));
-  const s2 = prog(f, 122, 150, easeOut) * (1 - prog(f, 226, 248, easeInOut));
-  const s3 = prog(f, 234, 262, easeOut);
-  const activeIdx = f < 122 ? 0 : f < 234 ? 1 : 2;
+  // 3 sequential spotlight windows inside 300f (Act 3):
+  const s1 = prog(f, 12, 36, easeOut) * (1 - prog(f, 94, 114, easeInOut));
+  const s2 = prog(f, 102, 126, easeOut) * (1 - prog(f, 188, 208, easeInOut));
+  const s3 = prog(f, 196, 220, easeOut);
+  const activeIdx = f < 102 ? 0 : f < 196 ? 1 : 2;
   const accents = [C.coral, C.blue, C.emerald] as const;
 
   return (
@@ -984,17 +933,17 @@ export const QuickPanelFeaturePromo: React.FC<{ locale?: PromoLocale }> = ({ loc
     <Sequence from={0} durationInFrames={180}>
       <HookAct dur={180} locale={locale} />
     </Sequence>
-    <Sequence from={180} durationInFrames={300}>
-      <EntryAct dur={300} locale={locale} />
+    <Sequence from={180} durationInFrames={420}>
+      <EntryAct dur={420} locale={locale} />
     </Sequence>
-    <Sequence from={480} durationInFrames={360}>
-      <FocusAct dur={360} locale={locale} />
+    <Sequence from={600} durationInFrames={300}>
+      <FocusAct dur={300} locale={locale} />
     </Sequence>
-    <Sequence from={840} durationInFrames={300}>
-      <VolumeThemeAct dur={300} locale={locale} />
+    <Sequence from={900} durationInFrames={270}>
+      <VolumeThemeAct dur={270} locale={locale} />
     </Sequence>
-    <Sequence from={1140} durationInFrames={300}>
-      <EndLockupAct dur={300} locale={locale} />
+    <Sequence from={1170} durationInFrames={270}>
+      <EndLockupAct dur={270} locale={locale} />
     </Sequence>
     <Finish />
   </AbsoluteFill>
