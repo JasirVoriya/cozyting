@@ -1,0 +1,23 @@
+docs/COMPATIBILITY.md
+  s_a16c5557157aff::t_a8779e4552b58f 24-26
+docs/MIPLAY_SPEAKERS.md
+  s_a16c5557157aff::t_cde31de1b34b18 1-82
+docs/llms.txt
+  s_a16c5557157aff::t_197a76221652e1 32,74-75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "53c8486a79e0109923443e75e819d15b91990cbb",
+  "prompts": {},
+  "sessions": {
+    "s_a16c5557157aff": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "7e35cd6f-7a9b-46d9-8225-eac3ced455f3",
+        "model": "unknown"
+      },
+      "human_author": "JasirVoriya <jasirvoriya@gmail.com>"
+    }
+  }
+}
