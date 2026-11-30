@@ -11,6 +11,7 @@ android/app/acceptance.keystore
 *.jks
 android/testtones/build/
 android/hiddenapi-stubs/build/
+android/hiddenapi-stubs/bin/
 ._*
 .DS_Store
 .local/
