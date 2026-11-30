@@ -1,0 +1,6 @@
+/* Localized Info.plist strings (Japanese) */
+"CFBundleDisplayName" = "CozyTing";
+"CFBundleName" = "CozyTing";
+"NSAudioCaptureUsageDescription" = "CozyTing は選択した音楽アプリの音声のみを Core Audio Process Tap で取得し、ローカルネットワーク上の MiPlay スピーカーにキャストします。";
+"NSAppleEventsUsageDescription" = "Apple Music または Spotify が選択されている場合、再生中の曲情報と再生操作に利用します。";
+"NSLocalNetworkUsageDescription" = "ローカル Wi-Fi ネットワーク上の MiPlay スピーカーを検出して音声を送信します。";

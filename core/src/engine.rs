@@ -616,8 +616,10 @@ pub fn queue_set_volume_checked(
                 }
             }
             Some(ip) => {
-                c.pending_speaker_volumes.insert(ip, applied);
-                c.last_speaker_volumes.insert(ip, applied);
+                if c.desired.contains(&ip) {
+                    c.pending_speaker_volumes.insert(ip, applied);
+                    c.last_speaker_volumes.insert(ip, applied);
+                }
             }
         }
         (applied, clamped, c.connect_finished)
@@ -660,7 +662,7 @@ fn next_reconcile_action(c: &mut CoordState) -> Option<ReconcileAction> {
         .pending_speaker_volumes
         .keys()
         .copied()
-        .find(|ip| !c.pending_connecting.contains(ip));
+        .find(|ip| c.desired.contains(ip) && !c.pending_connecting.contains(ip));
     if let Some(ip) = ready_vol {
         if let Some(v) = c.pending_speaker_volumes.remove(&ip) {
             return Some(ReconcileAction::SpeakerVolume(ip, v));
@@ -918,6 +920,9 @@ pub fn stats_json(handle: i64) -> String {
         return format!("{{\"receivers\":[{}]}}", receivers.join(","));
     }
     let last = e.last_error.lock().unwrap().clone();
+    if !e.stopped.load(Ordering::SeqCst) && last.is_empty() {
+        return "{\"receivers\":[]}".into();
+    }
     err_json(last)
 }
 
@@ -983,6 +988,15 @@ mod tests {
         assert!(queue_remove_receiver(h, "192.0.2.40"));
         let st2 = stats_json(h);
         assert!(!st2.contains("192.0.2.40"), "stats after remove={st2}");
+        assert_eq!(st2, "{\"receivers\":[]}", "pre-connect stats must not emit empty error");
+        stop(h);
+    }
+
+    #[test]
+    fn stats_json_before_connect_returns_empty_receivers_not_blank_error() {
+        let h = create(true);
+        let st = stats_json(h);
+        assert_eq!(st, "{\"receivers\":[]}", "stats before connect={st}");
         stop(h);
     }
 
@@ -1029,5 +1043,21 @@ mod tests {
 
         stop(h);
         set_volume_guard_policy(true, volume_guard::DEFAULT_SAFE_VOLUME_LIMIT as i32);
+    }
+
+    #[test]
+    fn queue_set_volume_skips_removed_or_undesired_speaker() {
+        let h = create(true);
+        let _ = queue_add_receiver(h, "192.0.2.60");
+        assert!(queue_remove_receiver(h, "192.0.2.60"));
+        let _ = queue_set_volume_checked(h, "192.0.2.60", 45, true);
+
+        let e = engine(h).unwrap();
+        let c = e.coord.lock().unwrap();
+        let removed_ip: Ipv4Addr = "192.0.2.60".parse().unwrap();
+        assert!(!c.pending_speaker_volumes.contains_key(&removed_ip));
+        assert!(!c.last_speaker_volumes.contains_key(&removed_ip));
+        drop(c);
+        stop(h);
     }
 }

@@ -499,22 +499,46 @@ impl RouteState {
                 effects: vec![RouteEffect::RejectNonCastable {
                     id: speaker_id.to_string(),
                     reason: "不是可投送接收端".into(),
+                    reason_code: Some("not_cast_sink".into()),
+                    protocol_label: None,
                 }],
             };
         }
         if !target.castable {
-            let reason = if !target.detail.trim().is_empty() {
-                target.detail.clone()
-            } else if let Some(proto) = target.protocol.filter(|p| !p.cast_implemented()) {
-                format!("{} 协议尚未在本 App 实现，不能假装投送成功", proto.label_zh())
+            let unsupported_proto = target.protocol.filter(|p| !p.cast_implemented());
+            let (reason, reason_code, protocol_label) = if !target.detail.trim().is_empty() {
+                (
+                    target.detail.clone(),
+                    Some(
+                        if unsupported_proto.is_some() {
+                            "protocol_unsupported"
+                        } else {
+                            "not_castable"
+                        }
+                        .to_string(),
+                    ),
+                    unsupported_proto.map(|p| p.label_zh().to_string()),
+                )
+            } else if let Some(proto) = unsupported_proto {
+                (
+                    format!("{} 协议尚未在本 App 实现，不能假装投送成功", proto.label_zh()),
+                    Some("protocol_unsupported".into()),
+                    Some(proto.label_zh().into()),
+                )
             } else {
-                "设备不可投送".into()
+                (
+                    "设备不可投送".into(),
+                    Some("not_castable".into()),
+                    None,
+                )
             };
             return RouteTransition {
                 state: self.clone(),
                 effects: vec![RouteEffect::RejectNonCastable {
                     id: speaker_id.to_string(),
                     reason,
+                    reason_code,
+                    protocol_label,
                 }],
             };
         }
@@ -524,6 +548,8 @@ impl RouteState {
                 effects: vec![RouteEffect::RejectNonCastable {
                     id: speaker_id.to_string(),
                     reason: format!("{} 协议尚未实现，不能假装投送成功", proto.label_zh()),
+                    reason_code: Some("protocol_unsupported".into()),
+                    protocol_label: Some(proto.label_zh().into()),
                 }],
             };
         }
@@ -614,7 +640,12 @@ pub enum RouteEffect {
     StartCast { speaker_ids: Vec<String> },
     AddSpeaker { id: String },
     RemoveSpeaker { id: String },
-    RejectNonCastable { id: String, reason: String },
+    RejectNonCastable {
+        id: String,
+        reason: String,
+        reason_code: Option<String>,
+        protocol_label: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -729,11 +760,26 @@ pub fn route_transition_to_json(t: &RouteTransition) -> String {
             RouteEffect::RemoveSpeaker { id } => {
                 format!("{{\"type\":\"remove_speaker\",\"id\":{}}}", json_escape(id))
             }
-            RouteEffect::RejectNonCastable { id, reason } => format!(
-                "{{\"type\":\"reject_non_castable\",\"id\":{},\"reason\":{}}}",
-                json_escape(id),
-                json_escape(reason),
-            ),
+            RouteEffect::RejectNonCastable {
+                id,
+                reason,
+                reason_code,
+                protocol_label,
+            } => {
+                let mut json = format!(
+                    "{{\"type\":\"reject_non_castable\",\"id\":{},\"reason\":{}",
+                    json_escape(id),
+                    json_escape(reason),
+                );
+                if let Some(code) = reason_code {
+                    json.push_str(&format!(",\"reason_code\":{}", json_escape(code)));
+                }
+                if let Some(label) = protocol_label {
+                    json.push_str(&format!(",\"protocol_label\":{}", json_escape(label)));
+                }
+                json.push('}');
+                json
+            }
         })
         .collect();
     format!(
@@ -1319,5 +1365,49 @@ mod tests {
         assert_eq!(ids, vec!["192.0.2.34", "192.0.2.88"]);
         assert_eq!(manual_merged[0].name, "客厅小米音箱");
         assert_eq!(manual_merged[0].room_name, "客厅");
+    }
+
+    #[test]
+    fn reject_non_castable_emits_structured_reason_code_and_protocol_label() {
+        let state = RouteState::initial(vec![
+            Device::this_device(true),
+            Device {
+                id: "192.0.2.70".into(),
+                name: "DLNA Speaker".into(),
+                kind: DeviceKind::Speaker,
+                castable: false,
+                selected: false,
+                detail: String::new(),
+                protocol: Some(CastProtocol::Dlna),
+                name_from_device_info: false,
+                room_name: String::new(),
+                room_info_queried: false,
+            },
+            Device {
+                id: "192.0.2.71".into(),
+                name: "Unknown Speaker".into(),
+                kind: DeviceKind::Speaker,
+                castable: false,
+                selected: false,
+                detail: String::new(),
+                protocol: None,
+                name_from_device_info: false,
+                room_name: String::new(),
+                room_info_queried: false,
+            },
+        ]);
+
+        let non_sink = state.set_speaker_checked("this", true);
+        let non_sink_json = route_transition_to_json(&non_sink);
+        assert!(non_sink_json.contains("\"reason_code\":\"not_cast_sink\""));
+
+        let proto = state.set_speaker_checked("192.0.2.70", true);
+        let proto_json = route_transition_to_json(&proto);
+        assert!(proto_json.contains("\"reason_code\":\"protocol_unsupported\""));
+        assert!(proto_json.contains("\"protocol_label\":\"DLNA\""));
+
+        let generic = state.set_speaker_checked("192.0.2.71", true);
+        let generic_json = route_transition_to_json(&generic);
+        assert!(generic_json.contains("\"reason_code\":\"not_castable\""));
     }
 }

@@ -31,7 +31,7 @@ apple/
 ├── macOS/                           # 纯 macOS 壳（最低 macOS 14.2，默认非沙箱直装 DMG）
 │   ├── Audio/                       # Core Audio Process Tap、进程树聚合、mutedWhenTapped、静音安全守卫
 │   ├── System/                      # NSWorkspace 音源枚举、Core Audio 发声检测、CoreWLAN、AppleScript、媒体键
-│   └── UI/                          # MenuBarExtra / NSPopover 悬浮卡、可选主窗口、设置/关于/日志窗口
+│   └── UI/                          # MenuBarExtra / NSPopover 悬浮卡、设置/关于/日志/更新独立窗口
 └── iOS/                             # （未来推进时创建）纯 iOS 壳（最低 iOS 16）
     ├── App/                         # 主 App（NWBrowser、RPSystemBroadcastPickerView、NavigationStack、ControlWidget）
     └── BroadcastExtension/          # ReplayKit 扩展（只依赖 CozyTingCoreKit + CozyTingAudioKit，死守 50MB 红线）
