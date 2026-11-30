@@ -208,5 +208,37 @@ export interface PromoCopy {
     coverHeadline3x4: readonly [string, string];
     coverSubtitle: string;
     coverPills: readonly [string, string, string];
+    shade: {
+      dateLabel: string;
+      wifiTitle: string;
+      wifiSub: string;
+      mobileTitle: string;
+      mobileSub: string;
+      tileBluetooth: string;
+      tileFlashlight: string;
+      tileMute: string;
+      tileRotate: string;
+      tileScreenshot: string;
+      tileLocation: string;
+      tileEyeCare: string;
+      tileBattery: string;
+      otherNotifApp: string;
+      otherNotifTime: string;
+      otherNotifTitle: string;
+      otherNotifBody: string;
+      castNotifNow: string;
+      castNotifPause: string;
+      castNotifStop: string;
+      stepPullCenter: string;
+      stepTapTile: string;
+      stepPanelPop: string;
+      stepPullNotif: string;
+      stepTapNotif: string;
+      stepVolKey: string;
+      phoneLabelCenter: string;
+      phoneLabelNotif: string;
+      appFeedTag: string;
+      appFeedTitle: string;
+    };
   };
 }
