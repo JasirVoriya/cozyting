@@ -197,7 +197,7 @@ jobs:
           cat release-notes.md
 
       - name: Attest Build Provenance (SLSA)
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: "release-assets/cozyting-*"
 
