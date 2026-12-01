@@ -24,7 +24,7 @@ public enum FeedbackClient {
         case err(message: String)
     }
 
-    public static let feedbackAPIURL = URL(string: "https://api.cozyting.workers.dev/v1/feedback")!
+    public static let feedbackAPIURL = URL(string: "https://cozyting.pages.dev/v1/feedback")!
     /// 与 Android `UpdateConfig.MAX_FEEDBACK_LOG_CHARS` / Worker `MAX_FEEDBACK_LOGS` 对齐；本机轮转全量兜底。
     public static let maxLogChars = 1_500_000
     /// 与 Worker `MAX_FEEDBACK_MEDIA_ITEMS` 对齐。

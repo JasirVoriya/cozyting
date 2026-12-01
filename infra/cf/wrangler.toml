@@ -1,9 +1,9 @@
-# CozyTing Cloudflare Edge（更新清单 / APK 下载 / 后续反馈网关）
-# 账号侧 bucket：cozyting-releases
-name = "api"
-main = "src/worker.js"
+# CozyTing Cloudflare Edge — Pages Advanced Mode（官网 + API 同源）
+# 项目：cozyting → https://cozyting.pages.dev
+# 构建产物目录由 CI 组装；此处 pages_build_output_dir 供本地 `wrangler pages deploy` 使用。
+name = "cozyting"
 compatibility_date = "2025-11-01"
-workers_dev = true
+pages_build_output_dir = ".pages-site"
 
 [vars]
 # 公开真相源（只读）

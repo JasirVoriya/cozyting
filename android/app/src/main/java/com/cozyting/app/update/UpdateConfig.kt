@@ -11,9 +11,9 @@ import java.net.URI
 object UpdateConfig {
     const val PUBLIC_RELEASE_REPO = "JasirVoriya/cozyting"
 
-    /** 主源：Cloudflare Worker 改写后的 update.json（下载链指向边缘 R2）。 */
+    /** 主源：Cloudflare Pages 边缘改写后的 update.json（下载链指向同源 /v1/download）。 */
     const val MANIFEST_PRIMARY_URL =
-        "https://api.cozyting.workers.dev/v1/update.json"
+        "https://cozyting.pages.dev/v1/update.json"
 
     /** 次源：公开仓库 main 根目录静态 JSON（GitHub raw / Fastly）。 */
     const val MANIFEST_SECONDARY_URL =
@@ -29,7 +29,7 @@ object UpdateConfig {
 
     /** 一键反馈网关（用户主动提交；服务端代开 GitHub Issue）。 */
     const val FEEDBACK_API_URL =
-        "https://api.cozyting.workers.dev/v1/feedback"
+        "https://cozyting.pages.dev/v1/feedback"
 
     /** 自动静默检查最小间隔：24 小时。 */
     const val AUTO_CHECK_COOLDOWN_MS = 24L * 60L * 60L * 1000L

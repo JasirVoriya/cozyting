@@ -19,6 +19,7 @@ android/hiddenapi-stubs/bin/
 .wrangler/
 infra/cf/node_modules/
 infra/cf/.wrangler/
+infra/cf/.pages-site/
 
 # Apple / Swift / Xcode
 apple/Frameworks/

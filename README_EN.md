@@ -17,7 +17,7 @@
   <a href="https://cozyting.pages.dev/en/">Website (CF)</a> ·
   <a href="https://jasirvoriya.github.io/cozyting/en/">Website (GitHub)</a> ·
   <a href="https://jasirvoriya.github.io/cozyting/en/#video">Video Demo</a> ·
-  <a href="https://api.cozyting.workers.dev/v1/download/latest">Download Latest APK</a> ·
+  <a href="https://cozyting.pages.dev/v1/download/latest">Download Latest APK</a> ·
   <a href="https://github.com/JasirVoriya/cozyting/releases">GitHub Releases</a> ·
   <a href="https://github.com/JasirVoriya/cozyting/issues">Issues</a> ·
   <a href="https://jasirvoriya.github.io/cozyting/en/architecture.html">Interactive Architecture</a> ·
@@ -48,7 +48,7 @@
 >
 > 🏠 **Why "CozyTing" (窝爱听)?** After a long day, you step into your warm home, switch on a soft lamp, and just want your favorite music filling the room—free from phone-brand lock-in and uninterrupted by work voice notes or alerts. That quiet evening ritual inspired both our name and warm-lit house icon.
 >
-> 📦 **Download**: Prefer the **[CDN direct APK link](https://api.cozyting.workers.dev/v1/download/latest)**; you can also grab the Android APK and cross-platform `cozyting-cli` binaries from **[GitHub Releases](https://github.com/JasirVoriya/cozyting/releases)**.
+> 📦 **Download**: Prefer the **[CDN direct APK link](https://cozyting.pages.dev/v1/download/latest)**; you can also grab the Android APK and cross-platform `cozyting-cli` binaries from **[GitHub Releases](https://github.com/JasirVoriya/cozyting/releases)**.
 > 📑 **Jump to**: [CozyTing in 1 Minute](#-cozyting-in-1-minute) · [Problems Solved](#1-what-problems-does-cozyting-solve) · [Key Features](#2-key-features) · [App UI Showcase](#3-app-ui-showcase-dark--light-dual-theme) · [3-Step Quick Start](#4-quick-start-for-users-3-steps) · [FAQ](#5-frequently-asked-questions-faq) · [Technical Architecture & Developer Guide](#6-technical-architecture--core-design)
 
 ---
@@ -149,7 +149,7 @@ When you get home and just want to unwind with music playing through your Xiaomi
 
 1. **Install the Android APK**
    - Requires **Android 10 (API 29) or higher** (`arm64-v8a`).
-   - Prefer the **[CDN direct APK link](https://api.cozyting.workers.dev/v1/download/latest)**, or download `cozyting-*-arm64-v8a.apk` from **[GitHub Releases (cozyting)](https://github.com/JasirVoriya/cozyting/releases)**.
+   - Prefer the **[CDN direct APK link](https://cozyting.pages.dev/v1/download/latest)**, or download `cozyting-*-arm64-v8a.apk` from **[GitHub Releases (cozyting)](https://github.com/JasirVoriya/cozyting/releases)**.
 2. **Connect to the Same Home Wi-Fi**
    - Make sure your phone and Xiaomi / XiaoAi speakers are on the same local Wi-Fi network. CozyTing discovers compatible speakers automatically.
 3. **Pick Your Music App & Speakers**

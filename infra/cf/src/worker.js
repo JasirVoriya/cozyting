@@ -1,8 +1,10 @@
 /**
- * CozyTing edge worker — P0/P1
+ * CozyTing edge — Cloudflare Pages Advanced Mode (`_worker.js`)
+ *
+ * 部署在 cozyting.pages.dev：官网静态资源走 env.ASSETS，API 同源提供。
  *
  * GET  /health
- * GET  /v1/update.json                    代理并改写 download_url → 本 Worker 下载入口
+ * GET  /v1/update.json                    代理并改写 download_url → 本域下载入口
  * GET  /v1/download/latest                按 stable 渠道最新 arm64 APK 从 R2 下发（缺则回源 GitHub 302）
  * GET  /v1/download/:tag/:name            按 R2 键 android/:tag/:name 下发（缺则回源 GitHub 302）
  * POST /v1/feedback                       用户主动反馈 → 建反馈包 + 代开 GitHub Issue（需 GITHUB_TOKEN）
@@ -11,7 +13,8 @@
  * GET  /v1/feedback/:id/media/:name       读取反馈包截图等媒体
  * GET  /v1/feedback/by-issue/:number      按 Issue 号反查反馈包
  *
- * 投送业务仍纯局域网；本 Worker 仅服务「用户主动的更新检查 / 安装包下载 / 反馈」。
+ * 其余路径 → env.ASSETS.fetch（产品官网）。
+ * 投送业务仍纯局域网；此处仅服务「用户主动的更新检查 / 安装包下载 / 反馈」与静态站。
  */
 
 const GITHUB_DOWNLOAD_RE =
@@ -45,11 +48,12 @@ export default {
     }
 
     try {
-      if (url.pathname === "/health" || url.pathname === "/") {
+      if (url.pathname === "/health") {
         return cors(
           json({
             ok: true,
-            service: "cozyting-api",
+            service: "cozyting-edge",
+            host: "pages",
             routes: [
               "GET /v1/update.json",
               "GET /v1/download/latest",
@@ -140,7 +144,23 @@ export default {
         return cors(await handleDownloadTagged(request, env, tag, name));
       }
 
-      return cors(json({ error: "not_found" }, 404));
+      // 未知 /v1/* 仍返回 JSON 404；其余路径交给 Pages 静态资源。
+      if (url.pathname === "/v1" || url.pathname.startsWith("/v1/")) {
+        return cors(json({ error: "not_found" }, 404));
+      }
+
+      if (!env.ASSETS || typeof env.ASSETS.fetch !== "function") {
+        return cors(
+          json(
+            {
+              error: "assets_binding_missing",
+              message: "Pages ASSETS binding is required",
+            },
+            500,
+          ),
+        );
+      }
+      return env.ASSETS.fetch(request);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       return cors(json({ error: "internal_error", message }, 500));
