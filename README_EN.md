@@ -14,7 +14,8 @@
 
 <p>
   <a href="README.md">简体中文</a> · <strong>English</strong> · <a href="README_JA.md">日本語</a> ·
-  <a href="https://jasirvoriya.github.io/cozyting/en/">Website</a> ·
+  <a href="https://cozyting.pages.dev/en/">Website (CF)</a> ·
+  <a href="https://jasirvoriya.github.io/cozyting/en/">Website (GitHub)</a> ·
   <a href="https://jasirvoriya.github.io/cozyting/en/#video">Video Demo</a> ·
   <a href="https://api.cozyting.workers.dev/v1/download/latest">Download Latest APK</a> ·
   <a href="https://github.com/JasirVoriya/cozyting/releases">GitHub Releases</a> ·
@@ -244,7 +245,7 @@ cd android && ./gradlew --no-daemon test lintStandardDebug
 ## 8. Honest Scope, Links & License
 
 - **Known Boundaries**: See [docs/LIMITATIONS.md](docs/LIMITATIONS.md) and [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md). Third-party apps opting out via `allowAudioPlaybackCapture="false"` cannot be bypassed; under standard unprivileged Android permissions, muting a single app without affecting `STREAM_MUSIC` is not supported by public APIs (Seamless Mode on Android 13+ requires real-device ROM verification); OEM background freezing and speaker firmware quirks (e.g., [`docs/LX06_V8_POSTMORTEM.md`](docs/LX06_V8_POSTMORTEM.md)) vary by device.
-- **Resources**: [Product Website](https://jasirvoriya.github.io/cozyting/en/) · [Interactive Architecture Explorer](https://jasirvoriya.github.io/cozyting/en/architecture.html) · [LLM Summary (`llms.txt`)](docs/llms.txt) · [Security Policy](SECURITY.md) · [Contributing Guide](CONTRIBUTING.md)
+- **Resources**: [Product Website (CF)](https://cozyting.pages.dev/en/) · [Product Website (GitHub Pages)](https://jasirvoriya.github.io/cozyting/en/) · [Interactive Architecture Explorer](https://jasirvoriya.github.io/cozyting/en/architecture.html) · [LLM Summary (`llms.txt`)](docs/llms.txt) · [Security Policy](SECURITY.md) · [Contributing Guide](CONTRIBUTING.md)
 - **License**: Released under **[GNU Affero General Public License v3.0 (AGPL-3.0-only)](LICENSE)**.
 - **Non-Affiliation Disclaimer**: Independent third-party open-source implementation for LAN interoperability research. Not affiliated with, authorized by, or endorsed by Xiaomi Corporation.
 

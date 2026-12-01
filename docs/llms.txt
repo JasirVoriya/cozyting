@@ -18,7 +18,11 @@
 - **License**: GNU Affero General Public License v3.0 (`AGPL-3.0-only`)
 - **Supported App & Website Languages**: Simplified Chinese (`zh-CN`), English (`en`), Japanese (`ja`) — follow system language or switch in-app / via top-bar switcher
 - **Official GitHub Repository (Source, Issues, Releases & Docs)**: https://github.com/JasirVoriya/cozyting
-- **Official Website (GitHub Pages)**:
+- **Official Website (Cloudflare Pages mirror, often faster)**:
+  - 简体中文: https://cozyting.pages.dev/
+  - English: https://cozyting.pages.dev/en/
+  - 日本語: https://cozyting.pages.dev/ja/
+- **Official Website (GitHub Pages, SEO canonical)**:
   - 简体中文: https://jasirvoriya.github.io/cozyting/
   - English: https://jasirvoriya.github.io/cozyting/en/
   - 日本語: https://jasirvoriya.github.io/cozyting/ja/
@@ -62,7 +66,7 @@
 - [README (简体中文)](https://github.com/JasirVoriya/cozyting/blob/main/README.md): User-facing overview, pain points, comparison table, features, screenshots, 3-step quick start, FAQ, and technical architecture.
 - [README (English)](https://github.com/JasirVoriya/cozyting/blob/main/README_EN.md): Complete English product & developer documentation.
 - [README (日本語)](https://github.com/JasirVoriya/cozyting/blob/main/README_JA.md): Complete Japanese product & developer documentation.
-- [Product Website (zh-CN / en / ja)](https://jasirvoriya.github.io/cozyting/): Multilingual landing pages with comparison table, localized screenshots, localized promo videos, download CTA, and structured FAQ.
+- [Product Website (zh-CN / en / ja)](https://cozyting.pages.dev/): Multilingual landing pages with comparison table, localized screenshots, localized promo videos, download CTA, and structured FAQ. Mirror/canonical twin: https://jasirvoriya.github.io/cozyting/
 - [CozyTing in 1 Minute Videos (MP4, 1280x720, 66s)](https://jasirvoriya.github.io/cozyting/#video):
   - 简体中文: https://jasirvoriya.github.io/cozyting/assets/video/cozyting-promo.mp4
   - English: https://jasirvoriya.github.io/cozyting/assets/video/cozyting-promo-en.mp4

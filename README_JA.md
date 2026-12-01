@@ -14,7 +14,8 @@
 
 <p>
   <a href="README.md">简体中文</a> · <a href="README_EN.md">English</a> · <strong>日本語</strong> ·
-  <a href="https://jasirvoriya.github.io/cozyting/ja/">製品サイト</a> ·
+  <a href="https://cozyting.pages.dev/ja/">製品サイト（CF）</a> ·
+  <a href="https://jasirvoriya.github.io/cozyting/ja/">製品サイト（GitHub）</a> ·
   <a href="https://jasirvoriya.github.io/cozyting/ja/#video">デモ動画</a> ·
   <a href="https://api.cozyting.workers.dev/v1/download/latest">最新 APK をダウンロード</a> ·
   <a href="https://github.com/JasirVoriya/cozyting/releases">GitHub Releases</a> ·
@@ -229,7 +230,7 @@ cd android && ./gradlew --no-daemon test lintStandardDebug
 ## 8. 検証境界・リンク・ライセンス
 
 - **既知の制約**：[docs/LIMITATIONS.md](docs/LIMITATIONS.md) と [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) を参照してください。`allowAudioPlaybackCapture="false"` を明示したサードパーティアプリはバイパスできません。標準モードの公開 Android API では `STREAM_MUSIC` 全体に影響せず単一アプリのみ消音することは不可（Android 13+ サイレントモードは端末 ROM 依存）。OEM 省電力凍結や機種固有のファームウェア挙動（[`docs/LX06_V8_POSTMORTEM.md`](docs/LX06_V8_POSTMORTEM.md) 等）は機種ごとに異なります。
-- **関連リンク**：[製品サイト（日本語）](https://jasirvoriya.github.io/cozyting/ja/) · [アーキテクチャブラウザ（日本語）](https://jasirvoriya.github.io/cozyting/ja/architecture.html) · [LLM 要約 (`llms.txt`)](docs/llms.txt) · [セキュリティポリシー](SECURITY.md) · [コントリビューションガイド](CONTRIBUTING.md)
+- **関連リンク**：[製品サイト（CF）](https://cozyting.pages.dev/ja/) · [製品サイト（GitHub Pages）](https://jasirvoriya.github.io/cozyting/ja/) · [アーキテクチャブラウザ（日本語）](https://jasirvoriya.github.io/cozyting/ja/architecture.html) · [LLM 要約 (`llms.txt`)](docs/llms.txt) · [セキュリティポリシー](SECURITY.md) · [コントリビューションガイド](CONTRIBUTING.md)
 - **ライセンス**：**[GNU Affero General Public License v3.0 (AGPL-3.0-only)](LICENSE)** で公開されています。
 - **非公式プロジェクト表記**：LAN 相互運用性研究のための独立したサードパーティ製オープンソース実装であり、Xiaomi Corporation および関連会社とは一切関係・提携・承認関係にありません。
 

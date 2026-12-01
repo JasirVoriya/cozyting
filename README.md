@@ -14,7 +14,8 @@
 
 <p>
   <strong>简体中文</strong> · <a href="README_EN.md">English</a> · <a href="README_JA.md">日本語</a> ·
-  <a href="https://jasirvoriya.github.io/cozyting/">产品官网</a> ·
+  <a href="https://cozyting.pages.dev/">产品官网（CF）</a> ·
+  <a href="https://jasirvoriya.github.io/cozyting/">产品官网（GitHub）</a> ·
   <a href="https://jasirvoriya.github.io/cozyting/#video">演示视频</a> ·
   <a href="https://api.cozyting.workers.dev/v1/download/latest">下载最新 APK</a> ·
   <a href="https://github.com/JasirVoriya/cozyting/releases">GitHub Releases</a> ·
@@ -293,7 +294,7 @@ cd android && ./gradlew --no-daemon test lintStandardDebug
 - **不把编译通过等同于全机型兼容**：各厂商后台冻结策略（如 HyperOS Greeze）及部分音箱固件协议差异（如 LX06 晚加入扩组，见 [`docs/LX06_V8_POSTMORTEM.md`](docs/LX06_V8_POSTMORTEM.md)）需按机型实测核验。
 
 📚 **延伸文档索引**：
-- [产品官网（GitHub Pages）](https://jasirvoriya.github.io/cozyting/) · [在线交互式架构浏览器](https://jasirvoriya.github.io/cozyting/architecture.html)（[本地 HTML](docs/architecture.html)） · [AI / LLM 索引（llms.txt）](docs/llms.txt)
+- [产品官网（CF）](https://cozyting.pages.dev/) · [产品官网（GitHub Pages）](https://jasirvoriya.github.io/cozyting/) · [在线交互式架构浏览器](https://jasirvoriya.github.io/cozyting/architecture.html)（[本地 HTML](docs/architecture.html)） · [AI / LLM 索引（llms.txt）](docs/llms.txt)
 - [架构与全仓源码深度手册](docs/ARCHITECTURE.md) · [音箱与发送端设备兼容矩阵](docs/COMPATIBILITY.md) · [未测限制与已知缺口](docs/LIMITATIONS.md)
 - [Android 内置无线调试无感采集方案](docs/ANDROID_WIRELESS_DEBUG_CAPTURE_DESIGN.md) · [iOS 客户端设计方案（规划）](docs/IOS_CLIENT_DESIGN.md) · [局域网 AirPlay 2 网关设计方案（保留）](docs/AIRPLAY_BRIDGE_DESIGN.md)
 - [更新日志 (CHANGELOG)](CHANGELOG.md) · [参与贡献 (CONTRIBUTING)](CONTRIBUTING.md) · [安全策略 (SECURITY)](SECURITY.md) · [本机静音边界](docs/LOCAL_MUTE.md) · [延迟预算模型](docs/LATENCY_BUDGET.md)
