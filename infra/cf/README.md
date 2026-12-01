@@ -29,7 +29,7 @@
 - `GET /v1/update.json` — 代理 GitHub 根目录 `update.json`，把 `download_url` 改写到本域
 - `GET /v1/download/latest` — stable 渠道最新 arm64 APK
 - `GET /v1/download/:tag/:filename` — 指定版本；R2 未命中则 **302** 回 GitHub Releases
-- `POST /v1/feedback` — App 内一键反馈（需 Secret `GITHUB_TOKEN`，Issues 写权限）。以 `feedback_id` 建一包：`feedback/<id>/meta.json` + 可选 `logs.txt` + 可选 `media/01.jpg|png|webp`（最多 3 张）；再代开 GitHub Issue。请求体硬顶约 3MB；日志约 1.5MB 字符；Issue 正文只放附件包链接，截图用 Markdown 内嵌，日志只放链接
+- `POST /v1/feedback` — App 内一键反馈（优先 GitHub App Bot 鉴权，兼容旧 `GITHUB_TOKEN`，需目标仓 Issues 写权限）。以 `feedback_id` 建一包：`feedback/<id>/meta.json` + 可选 `logs.txt` + 可选 `media/01.jpg|png|webp`（最多 3 张）；再代开 GitHub Issue。请求体硬顶约 3MB；日志约 1.5MB 字符；Issue 正文只放附件包链接，截图用 Markdown 内嵌，日志只放链接
 - `GET /v1/feedback/:id` — 读取反馈包 `meta.json`（含 `issue_number` / `issue_html_url`，资源→Issue）
 - `GET /v1/feedback/:id/logs` — 读取该包日志
 - `GET /v1/feedback/:id/media/:name` — 读取该包媒体（`01.jpg` 等）
@@ -48,10 +48,28 @@ feedback/by-issue/<issue_number>.json
 
 ### 反馈 Secret（Pages）
 
+推荐配置 **GitHub App**（以 `<app-name>[bot]` 身份提交 Issue，免主号绑定与 PAT 过期）：
+
+1. 在 GitHub `Settings → Developer settings → GitHub Apps → New GitHub App` 创建 App：
+   - 取消勾选 `Webhook → Active`
+   - `Repository permissions → Issues` 设为 `Read and write`
+   - `Where can this GitHub App be installed?` 选 `Only on this account`
+2. 创建后记录 **App ID**，点击 **Generate a private key** 下载 `.pem` 私钥（Worker 原生兼容 GitHub 默认的 PKCS#1 与 PKCS#8，无需 `openssl` 转换）。
+3. 在左侧 **Install App** 安装到目标单仓，从安装后页面 URL 末尾获取 **Installation ID**（`.../installations/<数字>`）。
+4. 写入 Cloudflare Pages 项目 `cozyting` 的 Secrets：
+
 ```bash
 cd infra/cf
-# fine-grained PAT：仅目标仓 Issues: Read and write
-# 从旧 Worker 迁过来时必须重新 put 到 Pages 项目（不会自动继承）
+echo -n "<APP_ID>" | npm run secret:app-id
+echo -n "<INSTALLATION_ID>" | npm run secret:app-installation-id
+cat /path/to/your-app.private-key.pem | npm run secret:app-private-key
+```
+
+> 兼容兜底：若上述三个 Secret 未配置齐全，Worker 会自动回退到旧 `GITHUB_TOKEN`（Fine-grained PAT，仅目标仓 `Issues: Read and write`）。确认 Bot 正常提交后，可在 Cloudflare Dashboard 删除旧 `GITHUB_TOKEN`。
+
+```bash
+cd infra/cf
+# 仅在需要旧 PAT 兜底时配置
 echo -n "$GITHUB_FEEDBACK_PAT" | npm run secret:feedback
 ```
 

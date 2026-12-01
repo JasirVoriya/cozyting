@@ -6,7 +6,11 @@
   "scripts": {
     "dev": "wrangler pages dev .pages-site --compatibility-date=2025-11-01",
     "deploy": "wrangler pages deploy .pages-site --project-name=cozyting",
-    "secret:feedback": "wrangler pages secret put GITHUB_TOKEN --project-name=cozyting"
+    "test": "node --test test/*.test.mjs",
+    "secret:feedback": "wrangler pages secret put GITHUB_TOKEN --project-name=cozyting",
+    "secret:app-id": "wrangler pages secret put GITHUB_APP_ID --project-name=cozyting",
+    "secret:app-installation-id": "wrangler pages secret put GITHUB_APP_INSTALLATION_ID --project-name=cozyting",
+    "secret:app-private-key": "wrangler pages secret put GITHUB_APP_PRIVATE_KEY --project-name=cozyting"
   },
   "devDependencies": {
     "wrangler": "^4.169.1"
