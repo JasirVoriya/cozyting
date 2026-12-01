@@ -17,6 +17,7 @@ public struct CozyAboutView: View {
     public let alipayQRImage: Image?
     public let onCheckUpdates: () -> Void
     public let onToggleBetaChannel: (Bool) -> Void
+    public let onOpenFeedback: () -> Void
     public let onOpenReleases: () -> Void
     public let onSaveWeChatQR: (() -> Void)?
     public let onSaveAlipayQR: (() -> Void)?
@@ -38,6 +39,7 @@ public struct CozyAboutView: View {
         alipayQRImage: Image? = nil,
         onCheckUpdates: @escaping () -> Void,
         onToggleBetaChannel: @escaping (Bool) -> Void,
+        onOpenFeedback: @escaping () -> Void = {},
         onOpenReleases: @escaping () -> Void,
         onSaveWeChatQR: (() -> Void)? = nil,
         onSaveAlipayQR: (() -> Void)? = nil,
@@ -55,6 +57,7 @@ public struct CozyAboutView: View {
         self.alipayQRImage = alipayQRImage
         self.onCheckUpdates = onCheckUpdates
         self.onToggleBetaChannel = onToggleBetaChannel
+        self.onOpenFeedback = onOpenFeedback
         self.onOpenReleases = onOpenReleases
         self.onSaveWeChatQR = onSaveWeChatQR
         self.onSaveAlipayQR = onSaveAlipayQR
@@ -157,7 +160,30 @@ public struct CozyAboutView: View {
 
                 Divider().opacity(0.25)
 
-                // Row 3: Releases & Changelog
+                // Row 3: In-app feedback (shell supplies sheet / network)
+                Button(action: onOpenFeedback) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t(.aboutFeedbackTitle))
+                                .font(.system(size: DesignTokens.Typography.body, weight: .medium))
+                                .foregroundStyle(palette.textPrimary)
+                            Text(t(.aboutFeedbackSub))
+                                .font(.system(size: DesignTokens.Typography.micro))
+                                .foregroundStyle(palette.textSecondary)
+                        }
+                        Spacer()
+                        CozyTingIconView(.chevronRight, size: 11, weight: .semibold)
+                            .foregroundStyle(palette.textTertiary)
+                    }
+                    .padding(DesignTokens.Spacing.md)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
+
+                Divider().opacity(0.25)
+
+                // Row 4: Releases & Changelog
                 Button(action: onOpenReleases) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -181,7 +207,7 @@ public struct CozyAboutView: View {
                 if sponsorEntryEnabled {
                     Divider().opacity(0.25)
 
-                    // Row 4: Voluntary Sponsor Support
+                    // Row 5: Voluntary Sponsor Support
                     Button { showSponsorSheet = true } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {

@@ -5,14 +5,18 @@ import java.net.URI
 /**
  * 窝爱听（CozyTing）公开仓库与更新检测只读只走 HTTPS 的配置常量。
  *
- * - 所有公开更新清单、Release 说明与已签名 APK 均托管于公开仓库
- *   `JasirVoriya/cozyting`，客户端零 Token、零遥测、匿名只读。
+ * - 更新清单优先走 Cloudflare 边缘（国内更易达），失败再回退 GitHub raw / Releases API；
+ * - 客户端零 Token、零遥测；仅用户主动检查更新或下载 APK / 提交反馈时出网。
  */
 object UpdateConfig {
     const val PUBLIC_RELEASE_REPO = "JasirVoriya/cozyting"
 
-    /** 主源：公开仓库 main 根目录静态 JSON（Fastly CDN 分发，无 60 次/小时 REST API 限流，支持 ETag 304）。 */
+    /** 主源：Cloudflare Worker 改写后的 update.json（下载链指向边缘 R2）。 */
     const val MANIFEST_PRIMARY_URL =
+        "https://api.cozyting.workers.dev/v1/update.json"
+
+    /** 次源：公开仓库 main 根目录静态 JSON（GitHub raw / Fastly）。 */
+    const val MANIFEST_SECONDARY_URL =
         "https://raw.githubusercontent.com/JasirVoriya/cozyting/main/update.json"
 
     /** 兜底源：公开仓库 GitHub Releases 列表 API（返回最近 30 版，支持跨版本区间日志聚合）。 */
@@ -23,6 +27,10 @@ object UpdateConfig {
     const val PUBLIC_RELEASES_WEB_URL =
         "https://github.com/JasirVoriya/cozyting/releases"
 
+    /** 一键反馈网关（用户主动提交；服务端代开 GitHub Issue）。 */
+    const val FEEDBACK_API_URL =
+        "https://api.cozyting.workers.dev/v1/feedback"
+
     /** 自动静默检查最小间隔：24 小时。 */
     const val AUTO_CHECK_COOLDOWN_MS = 24L * 60L * 60L * 1000L
 
@@ -32,9 +40,11 @@ object UpdateConfig {
     const val CONNECT_TIMEOUT_MS = 8_000
     const val READ_TIMEOUT_MS = 12_000
     const val DOWNLOAD_READ_TIMEOUT_MS = 25_000
+    const val FEEDBACK_READ_TIMEOUT_MS = 20_000
     const val MAX_REDIRECTS = 5
     const val MAX_MANIFEST_BYTES = 512 * 1024 // 512 KB 上限，防异常响应 OOM
     const val MAX_APK_BYTES = 128L * 1024L * 1024L // 128 MB 安全上限
+    const val MAX_FEEDBACK_LOG_CHARS = 48_000
 
     /**
      * 强制 HTTPS 校验：尽管 Manifest 为局域网音箱保留 `usesCleartextTraffic="true"`，

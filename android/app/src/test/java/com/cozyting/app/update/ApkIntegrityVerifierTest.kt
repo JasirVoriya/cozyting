@@ -16,6 +16,8 @@ class ApkIntegrityVerifierTest {
     @Test
     fun httpsPolicyRejectsPlainHttpAndInvalidUrls() {
         assertTrue(UpdateConfig.isAllowedHttpsUrl(UpdateConfig.MANIFEST_PRIMARY_URL))
+        assertTrue(UpdateConfig.isAllowedHttpsUrl(UpdateConfig.MANIFEST_SECONDARY_URL))
+        assertTrue(UpdateConfig.isAllowedHttpsUrl(UpdateConfig.FEEDBACK_API_URL))
         assertTrue(UpdateConfig.isAllowedHttpsUrl(UpdateConfig.RELEASES_FALLBACK_API_URL))
         assertFalse(UpdateConfig.isAllowedHttpsUrl("http://raw.githubusercontent.com/JasirVoriya/cozyting/main/update.json"))
         assertFalse(UpdateConfig.isAllowedHttpsUrl("ftp://example.com/app.apk"))

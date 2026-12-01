@@ -1,16 +1,22 @@
 /**
- * CozyTing edge worker — P0
+ * CozyTing edge worker — P0/P1
  *
  * GET  /health
  * GET  /v1/update.json          代理并改写 download_url → 本 Worker 下载入口
  * GET  /v1/download/latest      按 stable 渠道最新 arm64 APK 从 R2 下发（缺则回源 GitHub 302）
  * GET  /v1/download/:tag/:name  按 R2 键 android/:tag/:name 下发（缺则回源 GitHub 302）
+ * POST /v1/feedback             用户主动反馈 → 代开 GitHub Issue（需 GITHUB_TOKEN）
  *
- * 投送业务仍纯局域网；本 Worker 仅服务「用户主动的更新检查 / 安装包下载」。
+ * 投送业务仍纯局域网；本 Worker 仅服务「用户主动的更新检查 / 安装包下载 / 反馈」。
  */
 
 const GITHUB_DOWNLOAD_RE =
   /https:\/\/github\.com\/JasirVoriya\/cozyting\/releases\/download\/([^/"\s]+)\/([^/"\s]+)/g;
+
+const MAX_FEEDBACK_BODY_BYTES = 180 * 1024;
+const MAX_FEEDBACK_DESC = 4000;
+const MAX_FEEDBACK_LOGS = 48_000;
+const FEEDBACK_CATEGORIES = new Set(["bug", "compatibility", "feature", "other"]);
 
 export default {
   async fetch(request, env, ctx) {
@@ -30,9 +36,17 @@ export default {
               "GET /v1/update.json",
               "GET /v1/download/latest",
               "GET /v1/download/:tag/:filename",
+              "POST /v1/feedback",
             ],
           }),
         );
+      }
+
+      if (url.pathname === "/v1/feedback") {
+        if (request.method !== "POST") {
+          return cors(methodNotAllowed("POST, OPTIONS"));
+        }
+        return cors(await handleFeedback(request, env));
       }
 
       if (url.pathname === "/v1/update.json") {
@@ -216,6 +230,147 @@ function isSafePathSegment(value) {
   );
 }
 
+async function handleFeedback(request, env) {
+  if (!env.GITHUB_TOKEN) {
+    return json({ error: "feedback_not_configured" }, 503);
+  }
+
+  const len = Number(request.headers.get("content-length") || "0");
+  if (len > MAX_FEEDBACK_BODY_BYTES) {
+    return json({ error: "payload_too_large" }, 413);
+  }
+
+  const ip =
+    request.headers.get("cf-connecting-ip") ||
+    request.headers.get("x-forwarded-for") ||
+    "unknown";
+  const rateKey = `feedback-rate:${ip}`;
+  const rateHit = await caches.default.match(new Request("https://rate.local/" + rateKey));
+  if (rateHit) {
+    return json({ error: "rate_limited" }, 429);
+  }
+
+  let raw;
+  try {
+    raw = await request.arrayBuffer();
+  } catch {
+    return json({ error: "invalid_body" }, 400);
+  }
+  if (raw.byteLength > MAX_FEEDBACK_BODY_BYTES) {
+    return json({ error: "payload_too_large" }, 413);
+  }
+
+  let data;
+  try {
+    data = JSON.parse(new TextDecoder().decode(raw));
+  } catch {
+    return json({ error: "invalid_json" }, 400);
+  }
+
+  const category = String(data.category || "").trim();
+  const description = String(data.description || "").trim();
+  if (!FEEDBACK_CATEGORIES.has(category)) {
+    return json({ error: "invalid_category" }, 400);
+  }
+  if (description.length < 8 || description.length > MAX_FEEDBACK_DESC) {
+    return json({ error: "invalid_description" }, 400);
+  }
+
+  const appVersion = sanitizeLine(data.app_version, 80);
+  const deviceModel = sanitizeLine(data.device_model, 120);
+  const androidRelease = sanitizeLine(data.android_release, 40);
+  const androidSdk = Number(data.android_sdk);
+  const logs = typeof data.logs === "string" ? data.logs.slice(0, MAX_FEEDBACK_LOGS) : "";
+
+  const title = `[反馈/${category}] ${deviceModel || "unknown"} · ${description.slice(0, 48)}`;
+  const body = [
+    "## 用户反馈（App 内一键上报）",
+    "",
+    `- **类型**: \`${category}\``,
+    `- **App 版本**: ${appVersion || "n/a"}`,
+    `- **机型**: ${deviceModel || "n/a"}`,
+    `- **Android**: ${androidRelease || "n/a"} (SDK ${Number.isFinite(androidSdk) ? androidSdk : "n/a"})`,
+    "",
+    "### 问题描述",
+    "",
+    description,
+    "",
+    logs
+      ? ["### 附带日志（已截断）", "", "```text", logs, "```", ""].join("\n")
+      : "_未附带日志_",
+    "",
+    "> 本 Issue 由 Cloudflare Worker 代开；用户无 GitHub 账号亦可提交。",
+  ].join("\n");
+
+  const repo = env.GITHUB_REPO || "JasirVoriya/cozyting";
+  const ghRes = await fetch(`https://api.github.com/repos/${repo}/issues`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+      Accept: "application/vnd.github+json",
+      "User-Agent": "CozyTing-Edge-Feedback",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      title,
+      body,
+      labels: buildFeedbackLabels(category),
+    }),
+  });
+
+  const ghText = await ghRes.text();
+  if (!ghRes.ok) {
+    return json(
+      {
+        error: "github_create_failed",
+        status: ghRes.status,
+        detail: ghText.slice(0, 300),
+      },
+      502,
+    );
+  }
+
+  // 每 IP 约 60s 一条，防刷
+  await caches.default.put(
+    new Request("https://rate.local/" + rateKey),
+    new Response("1", {
+      headers: { "Cache-Control": "max-age=60" },
+    }),
+  );
+
+  let issue;
+  try {
+    issue = JSON.parse(ghText);
+  } catch {
+    return json({ error: "github_bad_response" }, 502);
+  }
+
+  return json(
+    {
+      ok: true,
+      number: issue.number,
+      html_url: issue.html_url,
+    },
+    201,
+  );
+}
+
+function sanitizeLine(value, max) {
+  return String(value || "")
+    .replace(/[\r\n\t]+/g, " ")
+    .trim()
+    .slice(0, max);
+}
+
+function buildFeedbackLabels(category) {
+  const labels = ["user-feedback"];
+  if (category === "bug") labels.push("bug");
+  else if (category === "feature") labels.push("enhancement");
+  else if (category === "compatibility") labels.push("compatibility");
+  return labels;
+}
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data, null, 2), {
     status,
@@ -239,9 +394,15 @@ function methodNotAllowed(allow) {
 function cors(response) {
   const headers = new Headers(response.headers);
   headers.set("Access-Control-Allow-Origin", "*");
-  headers.set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
-  headers.set("Access-Control-Allow-Headers", "Content-Type, If-None-Match, If-Modified-Since");
-  headers.set("Access-Control-Expose-Headers", "ETag, X-CozyTing-Cache, X-CozyTing-Source");
+  headers.set("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS");
+  headers.set(
+    "Access-Control-Allow-Headers",
+    "Content-Type, If-None-Match, If-Modified-Since",
+  );
+  headers.set(
+    "Access-Control-Expose-Headers",
+    "ETag, X-CozyTing-Cache, X-CozyTing-Source",
+  );
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,

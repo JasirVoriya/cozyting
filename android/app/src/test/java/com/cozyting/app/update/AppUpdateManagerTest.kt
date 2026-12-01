@@ -100,18 +100,20 @@ class AppUpdateManagerTest {
         assertTrue(second is UpdateCheckState.Ready && second.fromCache)
         assertEquals("\"etag-1\"", calls[1].second)
 
-        // 3) 主源失败时自动回退公开仓 Releases API
+        // 3) 边缘与 GitHub raw 均失败时回退公开仓 Releases API
         AppUpdateManager.transport = AppUpdateManager.Transport { url, etag ->
             calls += url to etag
-            if (url == UpdateConfig.MANIFEST_PRIMARY_URL) {
-                UpdateHttpClient.FetchResult.HttpError(503, "HTTP 503")
-            } else {
-                UpdateHttpClient.FetchResult.Ok("[{\"tag_name\":\"v0.9.6\"}]", null)
+            when (url) {
+                UpdateConfig.MANIFEST_PRIMARY_URL,
+                UpdateConfig.MANIFEST_SECONDARY_URL,
+                -> UpdateHttpClient.FetchResult.HttpError(503, "HTTP 503")
+                else -> UpdateHttpClient.FetchResult.Ok("[{\"tag_name\":\"v0.9.6\"}]", null)
             }
         }
         val third = AppUpdateManager.checkBlocking(ctx, manual = true)
         assertTrue(third is UpdateCheckState.Ready)
         assertEquals(UpdateConfig.RELEASES_FALLBACK_API_URL, calls.last().first)
+        assertTrue(calls.any { it.first == UpdateConfig.MANIFEST_SECONDARY_URL })
     }
 
     @Test

@@ -144,7 +144,7 @@
 
 ## 3. 工程红线
 
-- **纯局域网 · 零云端**：不引入任何云端 API、账号登录或统计上报。
+- **纯局域网 · 零云端**：投送链路不引入云端 API、账号登录或统计上报。允许的出网仅限：匿名只读更新清单（优先 Cloudflare 边缘）、用户确认后的 APK 下载、关于页用户主动反馈（边缘网关代开 GitHub Issue）。
 - **严格单 App 捕获（Fail-Closed）**：Android 不得破坏单 UID 音频捕获校验，macOS（14.2+）不得破坏 Process Tap 进程树单 App 隔离校验，绝不静默退化为全系统录屏或麦克风采集。
 - **API 29 真实兼容**：`minSdk = 29`，Android Lint `NewApi` 为 `fatal`，高版本 API 必须隔离在 `compat/` 封装层内。
 - **16KB ELF 页对齐**：`arm64-v8a` `.so` 保持 `-C link-arg=-Wl,-z,max-page-size=16384`。
