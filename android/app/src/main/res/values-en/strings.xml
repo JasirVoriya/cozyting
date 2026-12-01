@@ -250,7 +250,7 @@
     <string name="about_sponsor_title">Support CozyTing</string>
     <string name="about_sponsor_sub" formatted="false">Buy the author a warm drink · 100% free &amp; optional</string>
     <string name="feedback_dialog_title">Send Feedback</string>
-    <string name="feedback_dialog_desc">Fill everything in the app. Network is used only when you tap Submit; an edge gateway opens a public GitHub Issue for you. Logs are optional.</string>
+    <string name="feedback_dialog_desc">Fill everything in the app. Network is used only when you tap Submit; an edge gateway opens a public GitHub Issue for you. Screenshots and logs are optional.</string>
     <string name="feedback_env_preview">Will include: version %1$s · device %2$s · %3$s</string>
     <string name="feedback_env_card_title">Device details to include</string>
     <string name="feedback_env_label_rom">OEM ROM</string>
@@ -264,6 +264,11 @@
     <string name="feedback_desc_label">Description</string>
     <string name="feedback_desc_hint">What happened, steps to reproduce, and what you expected…</string>
     <string name="feedback_include_logs">Attach local runtime logs (optional)</string>
+    <string name="feedback_screenshots_label">Screenshots (optional, up to %1$d)</string>
+    <string name="feedback_screenshots_hint">Permission screens, error dialogs, or speaker status help us reproduce faster</string>
+    <string name="feedback_screenshots_add">Add screenshots</string>
+    <string name="feedback_screenshots_encode_all_failed">Couldn’t attach screenshots (compression failed). Try a smaller image or a system screenshot</string>
+    <string name="feedback_screenshots_encode_partial">%1$d screenshot(s) could not be attached</string>
     <string name="feedback_submit">Submit</string>
     <string name="feedback_submitting">Submitting…</string>
     <string name="feedback_success">Submitted — thank you</string>

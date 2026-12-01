@@ -8,7 +8,7 @@
 | 资源 | 名称 | 作用 |
 | --- | --- | --- |
 | Worker | `api` | `/v1/update.json` 改写下载链；`/v1/download/*` 从 R2 下发 |
-| R2 | `cozyting-releases` | 存放 `android/<tag>/<apk>`；反馈日志为 `feedback-logs/<uuid>.txt`（前缀生命周期 **90 天**自动过期，不影响 `android/` APK） |
+| R2 | `cozyting-releases` | 存放 `android/<tag>/<apk>`；反馈包为 `feedback/<feedback_id>/…` 与 `feedback/by-issue/<n>.json`（建议对 `feedback/` 前缀设 **90 天**生命周期，不影响 `android/` APK） |
 | Pages | `cozyting` | 镜像仓库 `docs/` 官网（由 `.github/workflows/pages.yml` 双发） |
 
 ## 已部署地址（本账号）
@@ -29,8 +29,21 @@
 - `GET /v1/update.json` — 代理 GitHub 根目录 `update.json`，把 `download_url` 改写到本 Worker
 - `GET /v1/download/latest` — stable 渠道最新 arm64 APK
 - `GET /v1/download/:tag/:filename` — 指定版本；R2 未命中则 **302** 回 GitHub Releases
-- `POST /v1/feedback` — App 内一键反馈（需配置 Secret `GITHUB_TOKEN`，Issues 写权限）；附带日志写入 R2（允许接近本机轮转全量，请求体硬顶 2MB / 日志字段约 1.5MB 字符），Issue 正文只放链接
-- `GET /v1/feedback-logs/:uuid` — 读取反馈日志纯文本（随机 UUID，无目录列举；`feedback-logs/` 前缀 90 天过期）
+- `POST /v1/feedback` — App 内一键反馈（需 Secret `GITHUB_TOKEN`，Issues 写权限）。以 `feedback_id` 建一包：`feedback/<id>/meta.json` + 可选 `logs.txt` + 可选 `media/01.jpg|png|webp`（最多 3 张）；再代开 GitHub Issue。请求体硬顶约 3MB；日志约 1.5MB 字符；Issue 正文只放附件包链接，截图用 Markdown 内嵌，日志只放链接
+- `GET /v1/feedback/:id` — 读取反馈包 `meta.json`（含 `issue_number` / `issue_html_url`，资源→Issue）
+- `GET /v1/feedback/:id/logs` — 读取该包日志
+- `GET /v1/feedback/:id/media/:name` — 读取该包媒体（`01.jpg` 等）
+- `GET /v1/feedback/by-issue/:number` — 按 Issue 号反查反馈包 meta（Issue→资源）
+
+### 反馈包布局（R2）
+
+```text
+feedback/<feedback_id>/
+  meta.json
+  logs.txt            # 可选
+  media/01.jpg        # 可选，最多 3 张
+feedback/by-issue/<issue_number>.json
+```
 
 ### 反馈 Secret
 

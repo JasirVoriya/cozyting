@@ -69,6 +69,7 @@ class SettingsActivity : Activity() {
         const val EXTRA_TRIGGER_DISCOVER = "trigger_discover"
         const val EXTRA_DEVICES_CHANGED = "devices_changed"
         private const val REQ_LOCAL_PROBE = 44
+        private const val REQ_FEEDBACK_IMAGES = 45
     }
 
     private lateinit var settingsStore: PrefsCastSettingsStore
@@ -930,6 +931,12 @@ class SettingsActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_FEEDBACK_IMAGES) {
+            if (resultCode == RESULT_OK && data != null) {
+                FeedbackDialogController.deliverPickedImages(collectImageUris(data))
+            }
+            return
+        }
         if (requestCode != REQ_LOCAL_PROBE) return
         val p = pendingLocalProbe ?: return
         pendingLocalProbe = null
@@ -943,6 +950,18 @@ class SettingsActivity : Activity() {
         )
         localProbeBtn?.text = getString(R.string.settings_local_probe_stop)
         localProbeStatus?.text = getString(R.string.settings_local_probe_started)
+    }
+
+    private fun collectImageUris(data: Intent): List<Uri> {
+        val clip = data.clipData
+        if (clip != null && clip.itemCount > 0) {
+            return buildList {
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i)?.uri?.let { add(it) }
+                }
+            }
+        }
+        return listOfNotNull(data.data)
     }
 
     private fun buildVolumeGuardSection(card: LinearLayout) {
@@ -1213,7 +1232,22 @@ class SettingsActivity : Activity() {
 
     private fun showFeedbackDialog() {
         runCatching { feedbackDialog?.dismiss() }
-        feedbackDialog = FeedbackDialogController.show(this, palette) {
+        feedbackDialog = FeedbackDialogController.show(
+            activity = this,
+            palette = palette,
+            onRequestPickImages = { maxRemaining ->
+                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    type = "image/*"
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, maxRemaining > 1)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivityForResult(
+                    Intent.createChooser(intent, getString(R.string.feedback_screenshots_add)),
+                    REQ_FEEDBACK_IMAGES,
+                )
+            },
+        ) {
             feedbackDialog = null
         }
     }

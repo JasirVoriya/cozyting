@@ -1,6 +1,7 @@
 package com.cozyting.app.update
 
 import com.cozyting.app.diag.DeviceEnvInfo
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -11,18 +12,31 @@ import java.nio.charset.StandardCharsets
 /**
  * 用户主动反馈上报客户端：仅 POST 到 Cloudflare 边缘网关，不落本地账号体系。
  * 设备字段与 [DeviceEnvInfo] 对齐，供 Issue 正文展示商品名与 OEM ROM。
+ * 网关以 `feedback_id` 建一包资源（meta / logs / media），并与 GitHub Issue 双向可追溯。
  */
 object FeedbackClient {
+
+    data class MediaItem(
+        val contentType: String,
+        val dataBase64: String,
+    )
 
     data class Payload(
         val category: String,
         val description: String,
         val env: DeviceEnvInfo,
         val logs: String?,
+        val media: List<MediaItem> = emptyList(),
     )
 
     sealed class Result {
-        data class Ok(val issueNumber: Int?, val htmlUrl: String?) : Result()
+        data class Ok(
+            val issueNumber: Int?,
+            val htmlUrl: String?,
+            val feedbackId: String?,
+            val packUrl: String?,
+            val logsUrl: String?,
+        ) : Result()
         data class Err(val message: String) : Result()
     }
 
@@ -31,7 +45,7 @@ object FeedbackClient {
             return Result.Err("invalid feedback url")
         }
         val env = payload.env
-        val body = JSONObject()
+        val bodyJson = JSONObject()
             .put("category", payload.category)
             .put("description", payload.description.trim())
             .put("platform", "android")
@@ -48,8 +62,20 @@ object FeedbackClient {
             .put("android_release", env.androidRelease)
             .put("android_sdk", env.androidSdk)
             .put("logs", payload.logs?.take(UpdateConfig.MAX_FEEDBACK_LOG_CHARS) ?: JSONObject.NULL)
-            .toString()
-            .toByteArray(StandardCharsets.UTF_8)
+
+        if (payload.media.isNotEmpty()) {
+            val arr = JSONArray()
+            payload.media.take(UpdateConfig.MAX_FEEDBACK_MEDIA_ITEMS).forEach { item ->
+                arr.put(
+                    JSONObject()
+                        .put("content_type", item.contentType)
+                        .put("data_base64", item.dataBase64),
+                )
+            }
+            bodyJson.put("media", arr)
+        }
+
+        val body = bodyJson.toString().toByteArray(StandardCharsets.UTF_8)
 
         var conn: HttpURLConnection? = null
         return try {
@@ -79,6 +105,9 @@ object FeedbackClient {
             Result.Ok(
                 issueNumber = json.optInt("number").takeIf { it > 0 },
                 htmlUrl = json.optString("html_url").takeIf { it.isNotBlank() },
+                feedbackId = json.optString("feedback_id").takeIf { it.isNotBlank() },
+                packUrl = json.optString("pack_url").takeIf { it.isNotBlank() },
+                logsUrl = json.optString("logs_url").takeIf { it.isNotBlank() },
             )
         } catch (e: Exception) {
             Result.Err(e.message ?: "network error")

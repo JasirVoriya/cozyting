@@ -178,6 +178,10 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case feedbackCatOther
     case feedbackDescLabel
     case feedbackIncludeLogs
+    case feedbackScreenshotsLabel
+    case feedbackScreenshotsHint
+    case feedbackScreenshotsAdd
+    case feedbackScreenshotsRemove
     case feedbackSubmit
     case feedbackSubmitting
     case feedbackSuccess
@@ -459,7 +463,7 @@ public enum CozyTingL10n {
         .sponsorSavedToast: "已保存至下载目录",
         .aboutFooterNote: "纯局域网 · 零云端 · AGPL-3.0",
         .feedbackDialogTitle: "提交反馈",
-        .feedbackDialogDesc: "全程在应用内填写。仅在你点「提交」时出网，经边缘网关代开公开 GitHub Issue；可取消附带日志。",
+        .feedbackDialogDesc: "全程在应用内填写。仅在你点「提交」时出网，经边缘网关代开公开 GitHub Issue；可附带截图与日志。",
         .feedbackEnvCardTitle: "将附带的设备信息",
         .feedbackEnvLabelRom: "系统",
         .feedbackEnvLabelOs: "版本",
@@ -471,6 +475,10 @@ public enum CozyTingL10n {
         .feedbackCatOther: "其他",
         .feedbackDescLabel: "问题描述",
         .feedbackIncludeLogs: "附带本地运行日志（可取消）",
+        .feedbackScreenshotsLabel: "截图（可选，最多 %d 张）",
+        .feedbackScreenshotsHint: "权限页、报错弹窗或音箱状态等截图有助于更快定位问题",
+        .feedbackScreenshotsAdd: "添加截图",
+        .feedbackScreenshotsRemove: "移除",
         .feedbackSubmit: "提交反馈",
         .feedbackSubmitting: "正在提交…",
         .feedbackSuccess: "已提交，感谢反馈",
@@ -691,7 +699,7 @@ public enum CozyTingL10n {
         .aboutFeedbackTitle: "Send Feedback",
         .aboutFeedbackSub: "Bugs / compatibility / ideas · one-tap GitHub Issues",
         .feedbackDialogTitle: "Send Feedback",
-        .feedbackDialogDesc: "Fill everything in the app. Network is used only when you tap Submit; an edge gateway opens a public GitHub Issue. Logs are optional.",
+        .feedbackDialogDesc: "Fill everything in the app. Network is used only when you tap Submit; an edge gateway opens a public GitHub Issue. Screenshots and logs are optional.",
         .feedbackEnvCardTitle: "Device details to include",
         .feedbackEnvLabelRom: "System",
         .feedbackEnvLabelOs: "Version",
@@ -703,6 +711,10 @@ public enum CozyTingL10n {
         .feedbackCatOther: "Other",
         .feedbackDescLabel: "Description",
         .feedbackIncludeLogs: "Attach local runtime logs (optional)",
+        .feedbackScreenshotsLabel: "Screenshots (optional, up to %d)",
+        .feedbackScreenshotsHint: "Permission screens, error dialogs, or speaker status help us reproduce faster",
+        .feedbackScreenshotsAdd: "Add screenshots",
+        .feedbackScreenshotsRemove: "Remove",
         .feedbackSubmit: "Submit",
         .feedbackSubmitting: "Submitting…",
         .feedbackSuccess: "Submitted — thank you",
@@ -945,7 +957,7 @@ public enum CozyTingL10n {
         .sponsorSavedToast: "ダウンロードフォルダに保存しました",
         .aboutFooterNote: "LAN 専用 · クラウド不使用 · AGPL-3.0",
         .feedbackDialogTitle: "フィードバックを送る",
-        .feedbackDialogDesc: "アプリ内で入力します。「送信」を押したときだけ通信し、エッジ経由で公開 GitHub Issue を作成します。ログ添付は任意です。",
+        .feedbackDialogDesc: "アプリ内で入力します。「送信」を押したときだけ通信し、エッジ経由で公開 GitHub Issue を作成します。スクリーンショットとログは任意です。",
         .feedbackEnvCardTitle: "添付される端末情報",
         .feedbackEnvLabelRom: "システム",
         .feedbackEnvLabelOs: "バージョン",
@@ -957,6 +969,10 @@ public enum CozyTingL10n {
         .feedbackCatOther: "その他",
         .feedbackDescLabel: "内容",
         .feedbackIncludeLogs: "ローカル実行ログを添付（任意）",
+        .feedbackScreenshotsLabel: "スクリーンショット（任意・最大 %d 枚）",
+        .feedbackScreenshotsHint: "権限画面・エラーダイアログ・スピーカー状態などの画像があると再現が早くなります",
+        .feedbackScreenshotsAdd: "画像を追加",
+        .feedbackScreenshotsRemove: "削除",
         .feedbackSubmit: "送信",
         .feedbackSubmitting: "送信中…",
         .feedbackSuccess: "送信しました。ありがとうございます",
