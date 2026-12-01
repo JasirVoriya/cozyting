@@ -52,6 +52,14 @@ jobs:
           done
           cp -r docs/assets/* _site/assets/
           touch _site/.nojekyll
+          # 旧 /download/ 落地页已废弃（主 CTA 直链 Worker）。CF Pages CDN 可能对已删除
+          # 路径继续命中旧 HTML（s-maxage 可达 7 天），因此每次构建显式写入 301 跳转。
+          printf '%s\n' '/download / 301' '/download/ / 301' '/download/* / 301' > _site/_redirects
+          printf '%s\n' \
+            '/download' '  Cache-Control: max-age=0, must-revalidate' \
+            '/download/' '  Cache-Control: max-age=0, must-revalidate' \
+            '/download/*' '  Cache-Control: max-age=0, must-revalidate' \
+            > _site/_headers
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
