@@ -1,0 +1,35 @@
+.github/workflows/release.yml
+  s_ef2be42dc9eb24::t_7ba83331fce742 235-255
+.github/workflows/pages.yml
+  s_ef2be42dc9eb24::t_0658d06234e6f7 8,35-36,59-69,75-80,92-111
+.gitignore
+  s_ef2be42dc9eb24::t_d4856537aef98a 19-21
+infra/cf/README.md
+  s_ef2be42dc9eb24::t_37054656c0b511 1-74
+infra/cf/package-lock.json
+  s_ef2be42dc9eb24::t_3b1962c2672c28 1-2124
+infra/cf/package.json
+  s_ef2be42dc9eb24::t_fa688fe8288b6f 1-14
+infra/cf/site-overlay/download/index.html
+  s_ef2be42dc9eb24::t_a2befeb93c50d8 1-79
+infra/cf/src/worker.js
+  s_ef2be42dc9eb24::t_c597b87f9497e1 1-250
+infra/cf/wrangler.toml
+  s_ef2be42dc9eb24::t_1d7732f022fc03 1-17
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "acd170837a6b1f27835df4d1828464a0ea53eb57",
+  "prompts": {},
+  "sessions": {
+    "s_ef2be42dc9eb24": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "6bec9684-2df0-4b3a-a2fa-5d96b6692d27",
+        "model": "default"
+      },
+      "human_author": "JasirVoriya <jasirvoriya@gmail.com>"
+    }
+  }
+}
