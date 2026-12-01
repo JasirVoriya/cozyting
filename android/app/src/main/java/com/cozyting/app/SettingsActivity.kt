@@ -177,13 +177,20 @@ class SettingsActivity : Activity() {
         )
         root.addView(topBar)
 
-        // —— 顶部：问题反馈（优先可达，Style B 单行入口） ——
+        // —— 顶部：关于与更新 ——
+        root.addView(UiComponents.sectionTitle(this, palette, getString(R.string.settings_section_about)))
+        val updateCard = UiComponents.panelCard(this, palette, padDp = 14)
+        buildAboutAndUpdateCard(updateCard)
+        root.addView(updateCard)
+        root.addView(spacer(12))
+
+        // —— 问题反馈（紧随关于，Style B 单行入口） ——
         val feedbackCard = UiComponents.panelCard(this, palette, padDp = 4)
         feedbackCard.addView(buildFeedbackEntryRow())
         root.addView(feedbackCard)
         root.addView(spacer(12))
 
-        // —— 卡片 1：外观与发现 ——
+        // —— 卡片：外观与发现 ——
         root.addView(UiComponents.sectionTitle(this, palette, getString(R.string.settings_section_appearance)))
         val appearanceCard = UiComponents.panelCard(this, palette, padDp = 14)
         appearanceCard.addView(
@@ -451,12 +458,6 @@ class SettingsActivity : Activity() {
         buildDebugBody(debugBody)
         debugCard.addView(debugBody)
         root.addView(debugCard)
-
-        // —— 卡片 4：关于与更新 ——
-        root.addView(UiComponents.sectionTitle(this, palette, getString(R.string.settings_section_about)))
-        val updateCard = UiComponents.panelCard(this, palette, padDp = 14)
-        buildAboutAndUpdateCard(updateCard)
-        root.addView(updateCard)
 
         scrollHost.setContent(root, palette.bgCanvas)
     }
@@ -1055,7 +1056,8 @@ class SettingsActivity : Activity() {
                 setPadding(dp(2), 0, 0, dp(8))
             },
         )
-        val engines = listOf(CaptureEngineMode.STANDARD, CaptureEngineMode.WIRELESS_DEBUG)
+        // 推荐的无感模式放左侧，兼容旧机投屏放右侧，引导优先使用无感
+        val engines = listOf(CaptureEngineMode.WIRELESS_DEBUG, CaptureEngineMode.STANDARD)
         val engineIdx = engines.indexOf(settingsStore.captureEngineMode).coerceAtLeast(0)
         card.addView(
             UiComponents.segmentedControl(
@@ -1070,10 +1072,18 @@ class SettingsActivity : Activity() {
         )
         card.addView(
             TextView(this).apply {
-                text = caps.tierSummary(this@SettingsActivity)
+                text = getString(R.string.settings_capture_engine_sub)
                 textSize = 11.5f
                 setTextColor(palette.textSecondary)
-                setPadding(dp(4), dp(6), dp(4), dp(4))
+                setPadding(dp(4), dp(6), dp(4), 0)
+            },
+        )
+        card.addView(
+            TextView(this).apply {
+                text = caps.tierSummary(this@SettingsActivity)
+                textSize = 11.5f
+                setTextColor(palette.textTertiary)
+                setPadding(dp(4), dp(4), dp(4), dp(4))
             },
         )
 

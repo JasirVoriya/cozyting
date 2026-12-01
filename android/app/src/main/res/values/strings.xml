@@ -147,16 +147,16 @@
     <!-- Protocol & Capture Engine -->
     <string name="protocol_desc_supported">协议 %1$s</string>
     <string name="protocol_desc_unsupported">协议 %1$s（本 App 尚未实现投送）</string>
-    <string name="engine_standard">标准投屏模式</string>
-    <string name="engine_wireless_debug">无感模式（无线调试）</string>
+    <string name="engine_standard">兼容模式（旧机投屏）</string>
+    <string name="engine_wireless_debug">无感模式（推荐）</string>
     <string name="scope_single_app">单 App 隔离</string>
     <string name="scope_global_media">全局媒体（显式）</string>
-    <string name="engine_tier_api33">Android 13+：免投屏弹窗 · 支持单 App 隔离与独立静音</string>
-    <string name="engine_tier_api30">Android 11–12：免投屏弹窗 · 仅支持显式全局媒体（不支持单 App 隔离）</string>
-    <string name="engine_tier_api29">Android 10：不支持无线调试采集，请使用标准投屏模式</string>
-    <string name="engine_reject_api29">当前系统为 Android 10（API %1$d），不支持内置无线调试无感采集，请在设置中切回「标准投屏模式」</string>
+    <string name="engine_tier_api33">Android 13+：推荐无感模式 · 免投屏弹窗 · 支持单 App 隔离与独立静音</string>
+    <string name="engine_tier_api30">Android 11–12：可用无感模式 · 免投屏弹窗 · 仅支持显式全局媒体（不支持单 App 隔离）</string>
+    <string name="engine_tier_api29">Android 10：不支持无感模式，请使用兼容模式（旧机投屏）</string>
+    <string name="engine_reject_api29">当前系统为 Android 10（API %1$d），不支持无感采集，请在设置中使用「兼容模式（旧机投屏）」</string>
     <string name="engine_reject_unpaired">内置无线调试尚未完成首次配对，请按 5 步向导开启无障碍自动配对并打开无线调试（也支持通知栏长按输入兜底）</string>
-    <string name="engine_reject_single_app_api30">Android 11–12（API %1$d）不支持 shell 单 App 隔离（Fail-Closed 已拒绝静默退化）；请在设置中显式切换为「全局媒体」或改用「标准投屏模式」</string>
+    <string name="engine_reject_single_app_api30">Android 11–12（API %1$d）不支持 shell 单 App 隔离（Fail-Closed 已拒绝静默退化）；请在设置中显式切换为「全局媒体」或改用「兼容模式（旧机投屏）」</string>
     <string name="capture_layers_hint">选定 App 决定 UID 过滤。系统录屏/捕获授权框只负责授权；其中的测试音源或其它选项不会自动改写本 App 的 UID。</string>
 
     <!-- Settings Activity -->
@@ -168,9 +168,10 @@
 
     <string name="settings_section_cast">投送与系统权限</string>
     <string name="settings_capture_engine_title">采集引擎</string>
-    <string name="settings_wireless_unsupported_hint">当前系统不支持内置无线调试免投屏采集，请切换回「标准投屏模式」。</string>
+    <string name="settings_capture_engine_sub">优先使用无感模式；仅当手机过旧或不支持时，再改用兼容模式（旧机投屏）。</string>
+    <string name="settings_wireless_unsupported_hint">当前系统不支持无感采集，请切换到「兼容模式（旧机投屏）」。</string>
     <string name="settings_capture_scope_title">捕获范围</string>
-    <string name="settings_scope_api30_hint">提示：Android 11–12 不支持 shell 单 App 隔离（Fail-Closed 会拒绝启动），请选择「全局媒体（显式）」或切回「标准投屏模式」。</string>
+    <string name="settings_scope_api30_hint">提示：Android 11–12 不支持 shell 单 App 隔离（Fail-Closed 会拒绝启动），请选择「全局媒体（显式）」或改用「兼容模式（旧机投屏）」。</string>
     <string name="settings_wireless_pair_title">无线调试配对</string>
     <string name="settings_wireless_pair_sub_done">点此查看向导、测试连接或清除配对</string>
     <string name="settings_wireless_pair_sub_todo">首次需 5 步配对，无需连接电脑</string>
@@ -179,7 +180,7 @@
 
     <string name="settings_local_mute_title">投送时手机静音</string>
     <string name="settings_local_mute_sub_single">仅静音当前投送的音乐 App，其他 App 照常发声（实际效果以 ROM 为准）</string>
-    <string name="settings_local_mute_sub_standard">静音手机媒体音量，关闭后保留本机出声（标准模式无法单 App 静音）</string>
+    <string name="settings_local_mute_sub_standard">静音手机媒体音量，关闭后保留本机出声（兼容模式无法单 App 静音）</string>
     <string name="settings_current_status">当前状态：%1$s</string>
 
     <string name="settings_volume_guard_title">高音量保护</string>

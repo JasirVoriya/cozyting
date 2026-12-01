@@ -7,11 +7,11 @@ import com.cozyting.app.R
  * Android 音频采集引擎模式（仅 Android 端生效；iOS 端由 ReplayKit 承载）。
  */
 enum class CaptureEngineMode(val id: String, val labelZh: String, val labelRes: Int) {
-    /** 默认标准模式：MediaProjection + AudioPlaybackCapture（API 29–36，零前置配置）。 */
-    STANDARD("standard", "标准投屏模式", R.string.engine_standard),
+    /** 兼容旧机：MediaProjection + AudioPlaybackCapture（API 29+，零前置配置；面向不支持无感的旧系统）。 */
+    STANDARD("standard", "兼容模式（旧机投屏）", R.string.engine_standard),
 
-    /** 内置无线调试无感模式：App 内置无线 ADB 点火 uid=2000 采集进程（API 30+，零外部 App 依赖）。 */
-    WIRELESS_DEBUG("wireless_debug", "无感模式（无线调试）", R.string.engine_wireless_debug),
+    /** 主流推荐：内置无线调试无感采集（App 内置无线 ADB 点火 uid=2000，API 30+，零外部 App 依赖）。 */
+    WIRELESS_DEBUG("wireless_debug", "无感模式（推荐）", R.string.engine_wireless_debug),
     ;
 
     fun label(context: Context): String = context.getString(labelRes)
@@ -77,7 +77,7 @@ data class CaptureEngineCapabilities(
             supportsShellGlobalSubmix ->
                 "Android 11–12：免投屏弹窗 · 仅支持显式全局媒体（不支持单 App 隔离）"
             else ->
-                "Android 10：不支持无线调试采集，请使用标准投屏模式"
+                "Android 10：不支持无感采集，请使用兼容模式（旧机投屏）"
         }
 
     fun tierSummary(context: Context): String = when {
@@ -125,7 +125,7 @@ data class CaptureEngineCapabilities(
         }
         if (!supportsWirelessDebugEngine) {
             return ValidationResult.Rejected(
-                messageZh = "当前系统为 Android 10（API $sdkInt），不支持内置无线调试无感采集，请在设置中切回「标准投屏模式」",
+                messageZh = "当前系统为 Android 10（API $sdkInt），不支持无感采集，请在设置中使用「兼容模式（旧机投屏）」",
                 code = RejectionCode.API29_UNSUPPORTED,
                 sdkInt = sdkInt,
             )
@@ -139,7 +139,7 @@ data class CaptureEngineCapabilities(
         }
         if (requestedScope == CaptureScopeMode.SINGLE_APP && !supportsShellSingleAppPolicy) {
             return ValidationResult.Rejected(
-                messageZh = "Android 11–12（API $sdkInt）不支持 shell 单 App 隔离（Fail-Closed 已拒绝静默退化）；请在设置中显式切换为「全局媒体」或改用「标准投屏模式」",
+                messageZh = "Android 11–12（API $sdkInt）不支持 shell 单 App 隔离（Fail-Closed 已拒绝静默退化）；请在设置中显式切换为「全局媒体」或改用「兼容模式（旧机投屏）」",
                 code = RejectionCode.SINGLE_APP_API30_UNSUPPORTED,
                 sdkInt = sdkInt,
             )
