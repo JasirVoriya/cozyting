@@ -1,0 +1,25 @@
+README.md
+  s_70e6b36d0fecde::t_a04d85f17741f4 17-18,297
+README_EN.md
+  s_70e6b36d0fecde::t_1b7546c9ac7b40 17-18,248
+README_JA.md
+  s_70e6b36d0fecde::t_7a52dc78090057 17-18,233
+docs/llms.txt
+  s_70e6b36d0fecde::t_c5b33ce668aab8 21-25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8cdfcc940cc130eed40dc68500c3bc4a07777f4e",
+  "prompts": {},
+  "sessions": {
+    "s_70e6b36d0fecde": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "50e3ada6-e4f2-4692-8849-23a940bb6916",
+        "model": "unknown"
+      },
+      "human_author": "JasirVoriya <jasirvoriya@gmail.com>"
+    }
+  }
+}
