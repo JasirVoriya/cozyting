@@ -4,7 +4,12 @@ import Foundation
 
 public enum UpdateConfig {
     public static let publicReleaseRepo = "JasirVoriya/cozyting"
+    /// 主源：Cloudflare Pages 边缘改写后的 update.json（下载链指向同源 /v1/download）。
     public static let manifestPrimaryURL = URL(
+        string: "https://cozyting.pages.dev/v1/update.json"
+    )!
+    /// 次源：公开仓库 main 根目录静态 JSON（GitHub raw）。
+    public static let manifestSecondaryURL = URL(
         string: "https://raw.githubusercontent.com/JasirVoriya/cozyting/main/update.json"
     )!
     public static let releasesFallbackAPIURL = URL(
@@ -353,51 +358,57 @@ public actor UpdateService {
         let now = clockMs()
         var primaryError: String?
 
-        // 1. Primary: Static update.json with ETag 304 support
+        // 1–2. Primary Pages edge, then GitHub raw — both support ETag 304
         let cachedJSON = preferences.cachedUpdateManifestJSON
         let savedEtag = preferences.updateEtag.trimmingCharacters(in: .whitespacesAndNewlines)
         let sendEtag = (!cachedJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !savedEtag.isEmpty)
             ? savedEtag
             : nil
 
-        do {
-            let response = try await transport.getText(
-                url: UpdateConfig.manifestPrimaryURL,
-                etag: sendEtag,
-                accept: UpdateConfig.acceptHeader,
-                maxBytes: UpdateConfig.maxManifestBytes
-            )
-            switch response {
-            case .notModified:
-                if !cachedJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    let decision = try evaluateRaw(cachedJSON, respectIgnored: !manual)
+        let manifestURLs = [
+            UpdateConfig.manifestPrimaryURL,
+            UpdateConfig.manifestSecondaryURL,
+        ]
+        for manifestURL in manifestURLs {
+            do {
+                let response = try await transport.getText(
+                    url: manifestURL,
+                    etag: sendEtag,
+                    accept: UpdateConfig.acceptHeader,
+                    maxBytes: UpdateConfig.maxManifestBytes
+                )
+                switch response {
+                case .notModified:
+                    if !cachedJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        let decision = try evaluateRaw(cachedJSON, respectIgnored: !manual)
+                        if decision.status != .error {
+                            preferences.lastUpdateCheckMs = now
+                            let next = UpdateCheckState.ready(decision: decision, checkedAtMs: now, fromCache: true)
+                            state = next
+                            return next
+                        }
+                    }
+                case .ok(let body, let etag):
+                    let decision = try evaluateRaw(body, respectIgnored: !manual)
                     if decision.status != .error {
+                        preferences.cachedUpdateManifestJSON = body
+                        preferences.updateEtag = etag ?? ""
                         preferences.lastUpdateCheckMs = now
-                        let next = UpdateCheckState.ready(decision: decision, checkedAtMs: now, fromCache: true)
+                        let next = UpdateCheckState.ready(decision: decision, checkedAtMs: now, fromCache: false)
                         state = next
                         return next
+                    } else {
+                        primaryError = decision.error
                     }
+                case .httpError(_, let message):
+                    primaryError = message
                 }
-            case .ok(let body, let etag):
-                let decision = try evaluateRaw(body, respectIgnored: !manual)
-                if decision.status != .error {
-                    preferences.cachedUpdateManifestJSON = body
-                    preferences.updateEtag = etag ?? ""
-                    preferences.lastUpdateCheckMs = now
-                    let next = UpdateCheckState.ready(decision: decision, checkedAtMs: now, fromCache: false)
-                    state = next
-                    return next
-                } else {
-                    primaryError = decision.error
-                }
-            case .httpError(_, let message):
-                primaryError = message
+            } catch {
+                primaryError = String(describing: error)
             }
-        } catch {
-            primaryError = String(describing: error)
         }
 
-        // 2. Fallback: GitHub Releases API (up to 30 releases)
+        // 3. Fallback: GitHub Releases API (up to 30 releases)
         do {
             let response = try await transport.getText(
                 url: UpdateConfig.releasesFallbackAPIURL,

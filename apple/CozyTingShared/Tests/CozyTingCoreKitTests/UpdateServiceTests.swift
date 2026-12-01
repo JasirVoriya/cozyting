@@ -62,6 +62,8 @@ struct UpdateServiceTests {
 
     @Test("UpdateConfig enforces HTTPS-only URLs")
     func httpsOnlyURLCheck() {
+        #expect(UpdateConfig.isAllowedHTTPSURL(UpdateConfig.manifestPrimaryURL))
+        #expect(UpdateConfig.isAllowedHTTPSURL(UpdateConfig.manifestSecondaryURL))
         #expect(UpdateConfig.isAllowedHTTPSURL("https://raw.githubusercontent.com/JasirVoriya/cozyting/main/update.json"))
         #expect(!UpdateConfig.isAllowedHTTPSURL("http://raw.githubusercontent.com/JasirVoriya/cozyting/main/update.json"))
         #expect(!UpdateConfig.isAllowedHTTPSURL("file:///tmp/update.json"))
@@ -146,7 +148,7 @@ struct UpdateServiceTests {
         #expect(transport.requests.isEmpty)
     }
 
-    @Test("Primary failure falls back to GitHub Releases API and clears ETag")
+    @Test("Pages + GitHub raw failure falls back to Releases API and clears ETag")
     func fallbackToGitHubReleases() async {
         let (store, defaults, suite) = makeStore()
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -169,7 +171,8 @@ struct UpdateServiceTests {
         """
 
         let transport = MockUpdateTransport { url, _ in
-            if url == UpdateConfig.manifestPrimaryURL {
+            if url == UpdateConfig.manifestPrimaryURL
+                || url == UpdateConfig.manifestSecondaryURL {
                 return .httpError(code: 503, message: "Service Unavailable")
             }
             #expect(url == UpdateConfig.releasesFallbackAPIURL)
@@ -193,7 +196,12 @@ struct UpdateServiceTests {
         }
         #expect(decision.latestTag == "v0.9.14")
         #expect(store.updateEtag == "")
-        #expect(transport.requests.count == 2)
+        #expect(transport.requests.count == 3)
+        #expect(transport.requests.map(\.url) == [
+            UpdateConfig.manifestPrimaryURL,
+            UpdateConfig.manifestSecondaryURL,
+            UpdateConfig.releasesFallbackAPIURL,
+        ])
     }
 
     @Test("Banner dismissal and ignore version update UI visibility flags")

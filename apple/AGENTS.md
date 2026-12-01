@@ -116,7 +116,7 @@ apple/
 
 ## 7. 隐私、纯局域网与安全分发红线
 
-1. **纯局域网 · 零云端 · 零遥测**：投送链路禁止云端与遥测。允许的出网仅限：① 每 24 小时一次匿名只读 HTTPS + `ETag 304` 拉取公开更新清单（优先 Cloudflare 边缘 `api.cozyting.workers.dev/v1/update.json`，回退 GitHub）；② 用户确认后的 APK 下载；③ 用户在设置页顶部主动提交的问题反馈（`POST /v1/feedback`）。运行日志仅存本地私有沙箱且严禁包含音频内容，反馈附带日志须用户显式勾选。
+1. **纯局域网 · 零云端 · 零遥测**：投送链路禁止云端与遥测。允许的出网仅限：① 每 24 小时一次匿名只读 HTTPS + `ETag 304` 拉取公开更新清单（优先 Cloudflare Pages 边缘 `cozyting.pages.dev/v1/update.json`，回退 GitHub）；② 用户确认后的 APK 下载；③ 用户在设置页顶部主动提交的问题反馈（`POST /v1/feedback`）。运行日志仅存本地私有沙箱且严禁包含音频内容，反馈附带日志须用户显式勾选。
 2. **分发模式与编译宏隔离**：
    - macOS 首发定位为 **GitHub Releases 直装 DMG**；
    - 对 App Store 沙箱敏感的能力（非沙箱自更新下载、纯静态赞赏码入口、AppleScript 跨应用查询）必须统一通过编译宏隔离（如 `COZYTING_APP_STORE`、`ENABLE_SPONSOR_ENTRY`），禁止在业务代码里硬编码渠道逻辑。

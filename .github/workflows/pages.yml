@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "infra/cf/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -52,7 +53,7 @@ jobs:
           done
           cp -r docs/assets/* _site/assets/
           touch _site/.nojekyll
-          # 旧 /download/ 落地页已废弃（主 CTA 直链 Worker）。CF Pages CDN 可能对已删除
+          # 旧 /download/ 落地页已废弃（主 CTA 直链 /v1/download/latest）。CF Pages CDN 可能对已删除
           # 路径继续命中旧 HTML（s-maxage 可达 7 天），因此每次构建显式写入 301 跳转。
           printf '%s\n' '/download / 301' '/download/ / 301' '/download/* / 301' > _site/_redirects
           printf '%s\n' \
@@ -60,6 +61,8 @@ jobs:
             '/download/' '  Cache-Control: max-age=0, must-revalidate' \
             '/download/*' '  Cache-Control: max-age=0, must-revalidate' \
             > _site/_headers
+          # Pages Advanced Mode：同源边缘 API（更新清单 / 下载 / 反馈）
+          cp infra/cf/src/worker.js _site/_worker.js
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
@@ -91,15 +94,23 @@ jobs:
     # 未配置 Token 时跳过，避免 fork / 未就绪仓库红灯
     if: ${{ vars.CLOUDFLARE_ACCOUNT_ID != '' }}
     steps:
-      - name: Download static site
+      - name: Checkout (wrangler.toml bindings)
+        uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Download static site into Pages output dir
         uses: actions/download-artifact@v8
         with:
           name: site-static
-          path: _site
+          # Pages 不支持自定义 --config 路径；必须在含 wrangler.toml 的目录部署
+          path: infra/cf/.pages-site
 
       - name: Publish to Cloudflare Pages project cozyting
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy _site --project-name=cozyting --commit-dirty=true
+          workingDirectory: infra/cf
+          # wrangler.toml 提供 R2 / vars；.pages-site/_worker.js 为 Advanced Mode 入口
+          command: pages deploy .pages-site --project-name=cozyting --commit-dirty=true --branch main

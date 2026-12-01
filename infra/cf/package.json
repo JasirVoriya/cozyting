@@ -1,12 +1,12 @@
 {
   "name": "cozyting-cf-edge",
   "private": true,
-  "description": "CozyTing Cloudflare edge gateway (update manifest rewrite + R2 APK delivery)",
+  "description": "CozyTing Cloudflare Pages edge (site + update/download/feedback API on cozyting.pages.dev)",
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
-    "tail": "wrangler tail"
+    "dev": "wrangler pages dev .pages-site --compatibility-date=2025-11-01",
+    "deploy": "wrangler pages deploy .pages-site --project-name=cozyting",
+    "secret:feedback": "wrangler pages secret put GITHUB_TOKEN --project-name=cozyting"
   },
   "devDependencies": {
     "wrangler": "^4.169.1"
