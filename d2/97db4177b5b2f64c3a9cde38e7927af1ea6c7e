@@ -1,0 +1,31 @@
+android/app/src/main/java/com/cozyting/app/update/FeedbackClient.kt
+  s_0e78cfe16b9eef::t_c83304357174e7 4,15,19-23,29,33-39,48,65-78,108-110
+android/app/src/main/java/com/cozyting/app/update/UpdateConfig.kt
+  s_0e78cfe16b9eef::t_2d45670014c64b 53-55
+apple/CozyTingShared/Sources/CozyTingCoreKit/FeedbackClient.swift
+  s_0e78cfe16b9eef::t_5effaf441fc852 4,6-15,17-23,30-31,42-43,64-71,79,99-108
+apple/CozyTingShared/Sources/CozyTingDesignKit/FeedbackSheetView.swift
+  s_0e78cfe16b9eef::t_67bd91149f260f 241
+design/UI_SPEC.md
+  s_0e78cfe16b9eef::t_00ce5f413928f4 61
+infra/cf/README.md
+  s_0e78cfe16b9eef::t_412f3c48a7a3e3 11,32-46
+infra/cf/src/worker.js
+  s_0e78cfe16b9eef::t_4d986459f85420 5-12,20-21,24-26,28-37,58-61,74-77,81-116,304-306,318-320,353,363-382,385,387-396,398-401,404-435,440-453,457-458,461-465,468-470,472-474,481,485-486,491-492,521-536,542-645,657-662,668-721,723-730,736-739,744-793,796,799-801,803,806-862,864-867,870-871
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d297db4177b5b2f64c3a9cde38e7927af1ea6c7e",
+  "prompts": {},
+  "sessions": {
+    "s_0e78cfe16b9eef": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "3be31ac4-b7c0-4ff9-94b4-e37ba00e5f8c",
+        "model": "unknown"
+      },
+      "human_author": "JasirVoriya <jasirvoriya@gmail.com>"
+    }
+  }
+}
