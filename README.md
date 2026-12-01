@@ -16,7 +16,8 @@
   <strong>简体中文</strong> · <a href="README_EN.md">English</a> · <a href="README_JA.md">日本語</a> ·
   <a href="https://jasirvoriya.github.io/cozyting/">产品官网</a> ·
   <a href="https://jasirvoriya.github.io/cozyting/#video">演示视频</a> ·
-  <a href="https://github.com/JasirVoriya/cozyting/releases">下载安装包</a> ·
+  <a href="https://api.cozyting.workers.dev/v1/download/latest">下载最新 APK</a> ·
+  <a href="https://github.com/JasirVoriya/cozyting/releases">GitHub Releases</a> ·
   <a href="https://github.com/JasirVoriya/cozyting/issues">问题反馈</a> ·
   <a href="https://jasirvoriya.github.io/cozyting/architecture.html">交互式架构图</a> ·
   <a href="docs/COMPATIBILITY.md">设备兼容矩阵</a> ·
@@ -46,7 +47,7 @@
 >
 > 🏠 **为什么叫「窝爱听」？** 忙碌一天深夜回到自己温暖的小窝，点亮一盏暖灯，打开喜欢的歌单让音乐自然流满房间、卸下疲惫——不被手机品牌生态拦在门外，也不被微信工作语音与系统通知打断。这正是「窝爱听 / CozyTing」与暖灯小屋图标的由来。
 >
-> 📦 **立即获取**：前往 **[GitHub Releases](https://github.com/JasirVoriya/cozyting/releases)** 直接下载 Android 安装包（APK）或桌面端诊断工具 `cozyting-cli`。
+> 📦 **立即获取**：优先 **[CDN 直链下载最新 APK](https://api.cozyting.workers.dev/v1/download/latest)**；亦可前往 **[GitHub Releases](https://github.com/JasirVoriya/cozyting/releases)** 获取 Android 安装包或桌面端诊断工具 `cozyting-cli`。
 > 📑 **快速导航**：[一分钟看懂窝爱听](#-一分钟看懂窝爱听) · [解决哪些痛点](#一解决哪些痛点) · [核心功能一览](#二核心功能一览) · [界面实机一览](#三界面实机一览深色--浅色双主题) · [3 步快速上手](#四3-步快速上手普通用户) · [常见问题 FAQ](#五常见问题faq) · [技术架构与开发者指南](#六技术架构与核心实现)
 
 ---
@@ -148,7 +149,7 @@
 
 1. **下载并安装 Android 应用**
    - 要求：**Android 10（API 29）及以上**（`arm64-v8a` 设备）。
-   - 前往 **[GitHub Releases（cozyting）](https://github.com/JasirVoriya/cozyting/releases)** 下载最新的 `cozyting-*-arm64-v8a.apk` 安装到手机。
+   - 优先 **[CDN 直链下载最新 APK](https://api.cozyting.workers.dev/v1/download/latest)**；亦可前往 **[GitHub Releases（cozyting）](https://github.com/JasirVoriya/cozyting/releases)** 获取 `cozyting-*-arm64-v8a.apk` 安装到手机。
 2. **连接同一家庭 Wi-Fi，自动发现音箱**
    - 确保手机与小米 / 小爱音箱处于同一局域网（同路由器 Wi-Fi）。
    - 打开窝爱听，几秒内即可在「输出设备」列表看到局域网内支持 MiPlay 的音箱。
