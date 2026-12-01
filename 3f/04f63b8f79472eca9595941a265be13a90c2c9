@@ -1,0 +1,49 @@
+android/app/src/main/java/com/cozyting/app/AboutActivity.kt
+  s_ef2be42dc9eb24::t_d9cf97b876d12b 22,109,148-149,237-238,416-456,550-556
+android/app/src/main/java/com/cozyting/app/ui/FeedbackDialogController.kt
+  s_ef2be42dc9eb24::t_aa5a92a67da977 1-317
+android/app/src/main/java/com/cozyting/app/update/AppUpdateManager.kt
+  s_ef2be42dc9eb24::t_8d44411e8b3985 19,212,215-233,235-236,238-240,243-244,247-249,253
+android/app/src/main/java/com/cozyting/app/update/FeedbackClient.kt
+  s_ef2be42dc9eb24::t_4737b49ee3baab 1-80
+android/app/src/main/java/com/cozyting/app/update/UpdateConfig.kt
+  s_ef2be42dc9eb24::t_f6984dc315c638 8-9,14,16-19,30-33,43,47
+android/app/src/main/res/values-en/strings.xml
+  s_ef2be42dc9eb24::t_58eb6b8ae5b8ec 245-246,251-267
+android/app/src/main/res/values-ja/strings.xml
+  s_ef2be42dc9eb24::t_89ccd69613639f 245-246,251-267
+android/app/src/main/res/values/strings.xml
+  s_ef2be42dc9eb24::t_c5194f460355ac 245-246,251-267
+android/app/src/test/java/com/cozyting/app/update/ApkIntegrityVerifierTest.kt
+  s_ef2be42dc9eb24::t_863ed7daeadc17 19-20
+android/app/src/test/java/com/cozyting/app/update/AppUpdateManagerTest.kt
+  s_ef2be42dc9eb24::t_e64b79a39c017c 103,106-110,116
+apple/AGENTS.md
+  s_ef2be42dc9eb24::t_c92e6e5939849e 119
+apple/CozyTingShared/Sources/CozyTingDesignKit/AboutAndSponsorView.swift
+  s_ef2be42dc9eb24::t_834c109fc22519 20,42,60,163-186,210
+apple/CozyTingShared/Sources/CozyTingDesignKit/CozyTingL10n.swift
+  s_ef2be42dc9eb24::t_9c2ea7084058f6 155-156,429-430,653-654,877-878
+design/UI_SPEC.md
+  s_ef2be42dc9eb24::t_3c69256f80788f 76-77,79-82
+infra/cf/README.md
+  s_ef2be42dc9eb24::t_c578bff438892f 32-40
+infra/cf/src/worker.js
+  s_ef2be42dc9eb24::t_274f754068bbd7 2,8,10,16-20,39,45-51,233-373,397-405
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3f04f63b8f79472eca9595941a265be13a90c2c9",
+  "prompts": {},
+  "sessions": {
+    "s_ef2be42dc9eb24": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "6bec9684-2df0-4b3a-a2fa-5d96b6692d27",
+        "model": "unknown"
+      },
+      "human_author": "JasirVoriya <jasirvoriya@gmail.com>"
+    }
+  }
+}
