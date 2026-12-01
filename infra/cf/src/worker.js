@@ -454,8 +454,7 @@ async function handleFeedback(request, env, origin) {
   const body = [
     "## 用户反馈（App 内一键上报）",
     "",
-    `- **Feedback ID**: \`${feedbackId}\``,
-    `- **反馈包**: ${packUrl}`,
+    `- **附件包**: ${packUrl}`,
     `- **类型**: \`${category}\``,
     `- **平台**: ${platform}`,
     `- **App 版本**: ${appVersion || "n/a"}${
@@ -541,30 +540,6 @@ async function handleFeedback(request, env, origin) {
 
   const issueNumber = Number(issue.number);
   const issueHtmlUrl = String(issue.html_url || "");
-  const byIssueUrl =
-    Number.isFinite(issueNumber) && issueNumber > 0
-      ? `${origin}/v1/feedback/by-issue/${issueNumber}`
-      : null;
-
-  if (byIssueUrl && issueHtmlUrl) {
-    // 回写 Issue 正文，补上 Issue→包 的反查链接（创建前尚无 number）
-    const patchedBody = body.replace(
-      `- **反馈包**: ${packUrl}`,
-      `- **反馈包**: ${packUrl}\n- **按 Issue 反查**: ${byIssueUrl}`,
-    );
-    await fetch(`https://api.github.com/repos/${repo}/issues/${issueNumber}`, {
-      method: "PATCH",
-      headers: {
-        Authorization: `Bearer ${env.GITHUB_TOKEN}`,
-        Accept: "application/vnd.github+json",
-        "User-Agent": "CozyTing-Edge-Feedback",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ body: patchedBody }),
-    }).catch(() => null);
-  }
-
   const meta = {
     feedback_id: feedbackId,
     created_at: commonMeta.stored_at,
