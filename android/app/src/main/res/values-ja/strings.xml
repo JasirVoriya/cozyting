@@ -147,16 +147,16 @@
     <!-- Protocol & Capture Engine -->
     <string name="protocol_desc_supported">%1$s プロトコル</string>
     <string name="protocol_desc_unsupported">%1$s プロトコル（キャスト未実装）</string>
-    <string name="engine_standard">標準キャスト</string>
-    <string name="engine_wireless_debug">サイレント (無線)</string>
+    <string name="engine_standard">互換モード（旧機）</string>
+    <string name="engine_wireless_debug">サイレント（推奨）</string>
     <string name="scope_single_app">単一アプリ</string>
     <string name="scope_global_media">全体メディア</string>
-    <string name="engine_tier_api33">Android 13+：確認ダイアログなし · 単一アプリ分離と個別ミュート対応</string>
-    <string name="engine_tier_api30">Android 11–12：確認ダイアログなし · 明示的な全体メディアのみ対応（単一アプリ分離は非対応）</string>
-    <string name="engine_tier_api29">Android 10：ワイヤレスキャプチャ非対応のため標準キャストをご利用ください</string>
-    <string name="engine_reject_api29">Android 10（API %1$d）は内蔵ワイヤレスデバッグ収集に非対応です。設定で「標準キャスト」に切り替えてください。</string>
+    <string name="engine_tier_api33">Android 13+：サイレント推奨 · 確認ダイアログなし · 単一アプリ分離と個別ミュート対応</string>
+    <string name="engine_tier_api30">Android 11–12：サイレント利用可 · 確認ダイアログなし · 明示的な全体メディアのみ対応（単一アプリ分離は非対応）</string>
+    <string name="engine_tier_api29">Android 10：サイレント非対応のため互換モード（旧機）をご利用ください</string>
+    <string name="engine_reject_api29">Android 10（API %1$d）はサイレント収集に非対応です。設定で「互換モード（旧機）」を選んでください。</string>
     <string name="engine_reject_unpaired">内蔵ワイヤレスデバッグの初回ペアリングが未完了です。5 ステップガイドで自動ペアリングまたは通知欄入力を行ってください。</string>
-    <string name="engine_reject_single_app_api30">Android 11–12（API %1$d）は shell 単一アプリ分離に非対応です（Fail-Closed）。設定で「全体メディア」または「標準キャスト」を選択してください。</string>
+    <string name="engine_reject_single_app_api30">Android 11–12（API %1$d）は shell 単一アプリ分離に非対応です（Fail-Closed）。設定で「全体メディア」または「互換モード（旧機）」を選択してください。</string>
     <string name="capture_layers_hint">選択したアプリが UID フィルタを決定します。システムの録画・共有許可ダイアログは認可専用であり、UID フィルタを上書きしません。</string>
 
     <!-- Settings Activity -->
@@ -168,9 +168,10 @@
 
     <string name="settings_section_cast">キャストとシステム権限</string>
     <string name="settings_capture_engine_title">キャプチャエンジン</string>
-    <string name="settings_wireless_unsupported_hint">この Android バージョンはワイヤレスデバッグ収集に非対応です。「標準キャスト」に切り替えてください。</string>
+    <string name="settings_capture_engine_sub">まずはサイレントを推奨。古い端末や非対応機のみ互換モード（旧機）を使ってください。</string>
+    <string name="settings_wireless_unsupported_hint">この Android バージョンはサイレント収集に非対応です。「互換モード（旧機）」に切り替えてください。</string>
     <string name="settings_capture_scope_title">キャプチャ範囲</string>
-    <string name="settings_scope_api30_hint">注意：Android 11–12 は shell 単一アプリ分離に非対応です（Fail-Closed）。「全体メディア」または「標準キャスト」を選択してください。</string>
+    <string name="settings_scope_api30_hint">注意：Android 11–12 は shell 単一アプリ分離に非対応です（Fail-Closed）。「全体メディア」または「互換モード（旧機）」を選択してください。</string>
     <string name="settings_wireless_pair_title">ワイヤレスペアリング</string>
     <string name="settings_wireless_pair_sub_done">ガイド表示・接続テスト・証明書リセット</string>
     <string name="settings_wireless_pair_sub_todo">初回 5 ステップ設定（PC 不要）</string>
@@ -179,7 +180,7 @@
 
     <string name="settings_local_mute_title">キャスト中はスマホをミュート</string>
     <string name="settings_local_mute_sub_single">キャスト中の音楽アプリのみ消音し、他アプリは通常どおり再生（ROM 依存）</string>
-    <string name="settings_local_mute_sub_standard">スマホのメディア音量を消音します（標準モードは単一アプリ消音に非対応）</string>
+    <string name="settings_local_mute_sub_standard">スマホのメディア音量を消音します（互換モードは単一アプリ消音に非対応）</string>
     <string name="settings_current_status">現在の状態：%1$s</string>
 
     <string name="settings_volume_guard_title">大音量ガード</string>

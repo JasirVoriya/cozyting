@@ -147,16 +147,16 @@
     <!-- Protocol & Capture Engine -->
     <string name="protocol_desc_supported">%1$s protocol</string>
     <string name="protocol_desc_unsupported">%1$s protocol (casting not yet implemented)</string>
-    <string name="engine_standard">Standard Cast</string>
-    <string name="engine_wireless_debug">Silent (Wireless)</string>
+    <string name="engine_standard">Compatibility (Older phones)</string>
+    <string name="engine_wireless_debug">Seamless (Recommended)</string>
     <string name="scope_single_app">Single App</string>
     <string name="scope_global_media">Global Media</string>
-    <string name="engine_tier_api33">Android 13+: Zero cast prompt · Single-app isolation &amp; per-app mute</string>
-    <string name="engine_tier_api30">Android 11–12: Zero cast prompt · Explicit global media only (no single-app isolation)</string>
-    <string name="engine_tier_api29">Android 10: Wireless capture unsupported; use Standard Cast</string>
-    <string name="engine_reject_api29">Android 10 (API %1$d) does not support built-in Wireless Debugging capture. Switch to Standard Cast in Settings.</string>
+    <string name="engine_tier_api33">Android 13+: Prefer Seamless · zero cast prompt · single-app isolation &amp; per-app mute</string>
+    <string name="engine_tier_api30">Android 11–12: Seamless available · zero cast prompt · explicit global media only (no single-app isolation)</string>
+    <string name="engine_tier_api29">Android 10: Seamless unsupported; use Compatibility (Older phones)</string>
+    <string name="engine_reject_api29">Android 10 (API %1$d) does not support Seamless capture. Use Compatibility (Older phones) in Settings.</string>
     <string name="engine_reject_unpaired">Built-in Wireless Debugging is not paired yet. Follow the 5-step guide to enable auto-pairing and pair once (notification reply fallback included).</string>
-    <string name="engine_reject_single_app_api30">Android 11–12 (API %1$d) does not support shell single-app isolation (Fail-Closed). Switch to Global Media or Standard Cast in Settings.</string>
+    <string name="engine_reject_single_app_api30">Android 11–12 (API %1$d) does not support shell single-app isolation (Fail-Closed). Switch to Global Media or Compatibility (Older phones) in Settings.</string>
     <string name="capture_layers_hint">The selected app controls UID filtering. The system cast dialog only grants permission and cannot override the app UID filter.</string>
 
     <!-- Settings Activity -->
@@ -168,9 +168,10 @@
 
     <string name="settings_section_cast">Casting &amp; Permissions</string>
     <string name="settings_capture_engine_title">Capture Engine</string>
-    <string name="settings_wireless_unsupported_hint">Wireless Debugging capture is not supported on this Android version. Please switch to Standard Cast.</string>
+    <string name="settings_capture_engine_sub">Prefer Seamless. Use Compatibility only on older phones that cannot run Seamless.</string>
+    <string name="settings_wireless_unsupported_hint">Seamless capture is not supported on this Android version. Switch to Compatibility (Older phones).</string>
     <string name="settings_capture_scope_title">Capture Scope</string>
-    <string name="settings_scope_api30_hint">Note: Android 11–12 does not support shell single-app isolation (Fail-Closed). Choose Global Media or switch back to Standard Cast.</string>
+    <string name="settings_scope_api30_hint">Note: Android 11–12 does not support shell single-app isolation (Fail-Closed). Choose Global Media or Compatibility (Older phones).</string>
     <string name="settings_wireless_pair_title">Wireless Debugging Pairing</string>
     <string name="settings_wireless_pair_sub_done">Open setup guide, test connection, or clear certificate</string>
     <string name="settings_wireless_pair_sub_todo">One-time 5-step setup on device, no PC needed</string>
@@ -179,7 +180,7 @@
 
     <string name="settings_local_mute_title">Mute Phone While Casting</string>
     <string name="settings_local_mute_sub_single">Mutes only the cast music app while other apps play normally (ROM dependent)</string>
-    <string name="settings_local_mute_sub_standard">Mutes phone media volume; turn off to keep local playback (Standard mode cannot mute a single app)</string>
+    <string name="settings_local_mute_sub_standard">Mutes phone media volume; turn off to keep local playback (Compatibility mode cannot mute a single app)</string>
     <string name="settings_current_status">Status: %1$s</string>
 
     <string name="settings_volume_guard_title">High-Volume Guard</string>
