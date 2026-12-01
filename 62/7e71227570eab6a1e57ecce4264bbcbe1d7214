@@ -1,0 +1,27 @@
+CHANGELOG.md
+  s_0e78cfe16b9eef::t_b96c51107d69a2 11-21
+android/app/build.gradle.kts
+  s_0e78cfe16b9eef::t_04902f20e0d188 31-32
+apple/CozyTingShared/Sources/CozyTingCoreKit/UpdateService.swift
+  s_0e78cfe16b9eef::t_9b811c2d47c7ba 244
+apple/macOS/Sources/UI/SettingsWindowView.swift
+  s_0e78cfe16b9eef::t_5191710b802025 57
+apple/macOS/project.yml
+  s_0e78cfe16b9eef::t_6305ef87956935 28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "627e71227570eab6a1e57ecce4264bbcbe1d7214",
+  "prompts": {},
+  "sessions": {
+    "s_0e78cfe16b9eef": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "3be31ac4-b7c0-4ff9-94b4-e37ba00e5f8c",
+        "model": "unknown"
+      },
+      "human_author": "JasirVoriya <jasirvoriya@gmail.com>"
+    }
+  }
+}
