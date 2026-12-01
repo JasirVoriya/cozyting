@@ -6,11 +6,11 @@ import AppKit
 import UIKit
 #endif
 
-/// 反馈截图压缩：缩边 + JPEG 质量回退，对齐边缘网关单张约 450KB 上限。
+/// 反馈截图压缩：多档缩边 + JPEG 质量回退，对齐边缘网关单张约 450KB 上限。
 enum FeedbackMediaCodec {
     static let maxItems = FeedbackClient.maxMediaItems
     static let maxBytes = 450 * 1024
-    private static let maxEdge: CGFloat = 1600
+    private static let edgeSteps: [CGFloat] = [1600, 1280, 1024, 800, 640]
 
     static func encodeImageData(_ data: Data) -> FeedbackClient.MediaItem? {
         #if os(macOS)
@@ -18,16 +18,24 @@ enum FeedbackMediaCodec {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return nil
         }
-        let scaled = scaleCGImage(cgImage, maxEdge: maxEdge)
-        return jpegItem(from: scaled)
+        return encodeCGImage(cgImage)
         #elseif os(iOS)
         guard let image = UIImage(data: data) else { return nil }
         guard let cgImage = image.cgImage else { return nil }
-        let scaled = scaleCGImage(cgImage, maxEdge: maxEdge)
-        return jpegItem(from: scaled)
+        return encodeCGImage(cgImage)
         #else
         return nil
         #endif
+    }
+
+    private static func encodeCGImage(_ image: CGImage) -> FeedbackClient.MediaItem? {
+        for edge in edgeSteps {
+            let scaled = scaleCGImage(image, maxEdge: edge)
+            if let item = jpegItem(from: scaled) {
+                return item
+            }
+        }
+        return nil
     }
 
     private static func scaleCGImage(_ image: CGImage, maxEdge: CGFloat) -> CGImage {
@@ -58,15 +66,13 @@ enum FeedbackMediaCodec {
         #if os(macOS)
         let rep = NSBitmapImageRep(cgImage: image)
         var quality: CGFloat = 0.88
-        var best: Data?
-        while quality >= 0.45 {
+        while quality >= 0.28 {
             guard let data = rep.representation(
                 using: .jpeg,
                 properties: [.compressionFactor: quality]
             ) else {
                 break
             }
-            best = data
             if data.count <= maxBytes {
                 return FeedbackClient.MediaItem(
                     contentType: "image/jpeg",
@@ -75,18 +81,12 @@ enum FeedbackMediaCodec {
             }
             quality -= 0.08
         }
-        guard let best, best.count <= maxBytes else { return nil }
-        return FeedbackClient.MediaItem(
-            contentType: "image/jpeg",
-            dataBase64: best.base64EncodedString()
-        )
+        return nil
         #elseif os(iOS)
         let ui = UIImage(cgImage: image)
         var quality: CGFloat = 0.88
-        var best: Data?
-        while quality >= 0.45 {
+        while quality >= 0.28 {
             guard let data = ui.jpegData(compressionQuality: quality) else { break }
-            best = data
             if data.count <= maxBytes {
                 return FeedbackClient.MediaItem(
                     contentType: "image/jpeg",
@@ -95,11 +95,7 @@ enum FeedbackMediaCodec {
             }
             quality -= 0.08
         }
-        guard let best, best.count <= maxBytes else { return nil }
-        return FeedbackClient.MediaItem(
-            contentType: "image/jpeg",
-            dataBase64: best.base64EncodedString()
-        )
+        return nil
         #else
         return nil
         #endif

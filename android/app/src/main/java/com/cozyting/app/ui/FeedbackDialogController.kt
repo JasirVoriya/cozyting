@@ -380,8 +380,23 @@ object FeedbackDialogController {
                 } else {
                     null
                 }
-                val media = imageUris.mapNotNull { uri ->
-                    FeedbackMediaEncoder.encode(activity.applicationContext, uri)
+                val media = ArrayList<FeedbackClient.MediaItem>(imageUris.size)
+                var encodeFailed = 0
+                imageUris.forEach { uri ->
+                    val item = FeedbackMediaEncoder.encode(activity.applicationContext, uri)
+                    if (item != null) media.add(item) else encodeFailed += 1
+                }
+                if (imageUris.isNotEmpty() && media.isEmpty()) {
+                    main.post {
+                        if (activity.isFinishing || activity.isDestroyed) return@post
+                        submitting = false
+                        submit.alpha = 1f
+                        status.visibility = View.VISIBLE
+                        status.setTextColor(palette.statusWarning)
+                        status.text = activity.getString(R.string.feedback_screenshots_encode_all_failed)
+                        Toast.makeText(activity, status.text, Toast.LENGTH_LONG).show()
+                    }
+                    return@execute
                 }
                 val result = FeedbackClient.submit(
                     FeedbackClient.Payload(
@@ -400,10 +415,18 @@ object FeedbackDialogController {
                         is FeedbackClient.Result.Ok -> {
                             val num = result.issueNumber
                             status.setTextColor(palette.statusSuccess)
-                            status.text = if (num != null) {
+                            val base = if (num != null) {
                                 activity.getString(R.string.feedback_success_numbered, num)
                             } else {
                                 activity.getString(R.string.feedback_success)
+                            }
+                            status.text = if (encodeFailed > 0) {
+                                "$base · " + activity.getString(
+                                    R.string.feedback_screenshots_encode_partial,
+                                    encodeFailed,
+                                )
+                            } else {
+                                base
                             }
                             Toast.makeText(activity, status.text, Toast.LENGTH_SHORT).show()
                             result.htmlUrl?.takeIf { UpdateConfig.isAllowedHttpsUrl(it) }?.let { url ->

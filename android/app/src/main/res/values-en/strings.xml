@@ -267,6 +267,8 @@
     <string name="feedback_screenshots_label">Screenshots (optional, up to %1$d)</string>
     <string name="feedback_screenshots_hint">Permission screens, error dialogs, or speaker status help us reproduce faster</string>
     <string name="feedback_screenshots_add">Add screenshots</string>
+    <string name="feedback_screenshots_encode_all_failed">Couldn’t attach screenshots (compression failed). Try a smaller image or a system screenshot</string>
+    <string name="feedback_screenshots_encode_partial">%1$d screenshot(s) could not be attached</string>
     <string name="feedback_submit">Submit</string>
     <string name="feedback_submitting">Submitting…</string>
     <string name="feedback_success">Submitted — thank you</string>

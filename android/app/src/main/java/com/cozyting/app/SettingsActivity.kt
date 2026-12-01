@@ -1240,6 +1240,7 @@ class SettingsActivity : Activity() {
                     type = "image/*"
                     addCategory(Intent.CATEGORY_OPENABLE)
                     putExtra(Intent.EXTRA_ALLOW_MULTIPLE, maxRemaining > 1)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 startActivityForResult(
                     Intent.createChooser(intent, getString(R.string.feedback_screenshots_add)),

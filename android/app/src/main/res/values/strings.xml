@@ -267,6 +267,8 @@
     <string name="feedback_screenshots_label">截图（可选，最多 %1$d 张）</string>
     <string name="feedback_screenshots_hint">权限页、报错弹窗或音箱状态等截图有助于更快定位问题</string>
     <string name="feedback_screenshots_add">添加截图</string>
+    <string name="feedback_screenshots_encode_all_failed">截图压缩失败，未能附带。请改选较小图片或系统截图后再提交</string>
+    <string name="feedback_screenshots_encode_partial">有 %1$d 张截图未能附带</string>
     <string name="feedback_submit">提交反馈</string>
     <string name="feedback_submitting">正在提交…</string>
     <string name="feedback_success">已提交，感谢反馈</string>

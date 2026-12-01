@@ -267,6 +267,8 @@
     <string name="feedback_screenshots_label">スクリーンショット（任意・最大 %1$d 枚）</string>
     <string name="feedback_screenshots_hint">権限画面・エラーダイアログ・スピーカー状態などの画像があると再現が早くなります</string>
     <string name="feedback_screenshots_add">画像を追加</string>
+    <string name="feedback_screenshots_encode_all_failed">スクリーンショットを添付できませんでした（圧縮失敗）。小さい画像かシステムスクショを試してください</string>
+    <string name="feedback_screenshots_encode_partial">%1$d 枚の画像を添付できませんでした</string>
     <string name="feedback_submit">送信</string>
     <string name="feedback_submitting">送信中…</string>
     <string name="feedback_success">送信しました。ありがとうございます</string>
