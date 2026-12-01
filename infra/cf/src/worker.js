@@ -7,7 +7,7 @@
  * GET  /v1/update.json                    代理并改写 download_url → 本域下载入口
  * GET  /v1/download/latest                按 stable 渠道最新 arm64 APK 从 R2 下发（缺则回源 GitHub 302）
  * GET  /v1/download/:tag/:name            按 R2 键 android/:tag/:name 下发（缺则回源 GitHub 302）
- * POST /v1/feedback                       用户主动反馈 → 建反馈包 + 代开 GitHub Issue（需 GITHUB_TOKEN）
+ * POST /v1/feedback                       用户主动反馈 → 建反馈包 + 代开 GitHub Issue（优先 GitHub App Bot，兼容 GITHUB_TOKEN）
  * GET  /v1/feedback/:id                   读取反馈包 meta.json（含 issue 回指）
  * GET  /v1/feedback/:id/logs              读取反馈包 logs.txt
  * GET  /v1/feedback/:id/media/:name       读取反馈包截图等媒体
@@ -318,7 +318,7 @@ function isSafePathSegment(value) {
 }
 
 async function handleFeedback(request, env, origin) {
-  if (!env.GITHUB_TOKEN) {
+  if (!hasGitHubFeedbackAuth(env)) {
     return json({ error: "feedback_not_configured" }, 503);
   }
   if (!env.RELEASES) {
@@ -388,6 +388,18 @@ async function handleFeedback(request, env, origin) {
     return json({ error: mediaParsed.error }, 400);
   }
   const mediaItems = mediaParsed.items;
+
+  const ghAuth = await resolveGitHubAuthToken(env);
+  if (!ghAuth.ok) {
+    return json(
+      {
+        error: ghAuth.error,
+        ...(ghAuth.status ? { status: ghAuth.status } : {}),
+        ...(ghAuth.detail ? { detail: ghAuth.detail } : {}),
+      },
+      ghAuth.error === "feedback_not_configured" ? 503 : 502,
+    );
+  }
 
   const feedbackId = crypto.randomUUID();
   const packBase = `${R2_FEEDBACK_PREFIX}/${feedbackId}`;
@@ -517,7 +529,7 @@ async function handleFeedback(request, env, origin) {
   const ghRes = await fetch(`https://api.github.com/repos/${repo}/issues`, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+      Authorization: `Bearer ${ghAuth.token}`,
       Accept: "application/vnd.github+json",
       "User-Agent": "CozyTing-Edge-Feedback",
       "X-GitHub-Api-Version": "2022-11-28",
@@ -928,4 +940,230 @@ function cors(response) {
     statusText: response.statusText,
     headers,
   });
+}
+
+/**
+ * 判断是否已配置任一可用的 GitHub 反馈鉴权方式：
+ * 1) 优先 GitHub App（以 `<app>[bot]` 身份提交 Issue，免主号绑定与 PAT 过期）
+ * 2) 兼容旧 GITHUB_TOKEN（PAT 兜底，便于零中断切换）
+ */
+export function hasGitHubFeedbackAuth(env) {
+  const hasApp =
+    Boolean(String(env?.GITHUB_APP_ID || "").trim()) &&
+    Boolean(String(env?.GITHUB_APP_INSTALLATION_ID || "").trim()) &&
+    Boolean(String(env?.GITHUB_APP_PRIVATE_KEY || "").trim());
+  if (hasApp) return true;
+  return Boolean(String(env?.GITHUB_TOKEN || "").trim());
+}
+
+/**
+ * 解析用于创建 Issue 的 GitHub Bearer Token。
+ * 配置完整 GitHub App 三元组时优先换取 Installation Token；否则回退 GITHUB_TOKEN。
+ */
+export async function resolveGitHubAuthToken(env, fetchImpl = fetch) {
+  const appId = String(env?.GITHUB_APP_ID || "").trim();
+  const installationId = String(env?.GITHUB_APP_INSTALLATION_ID || "").trim();
+  const privateKey = String(env?.GITHUB_APP_PRIVATE_KEY || "").trim();
+
+  if (appId && installationId && privateKey) {
+    if (!/^\d+$/.test(installationId)) {
+      return {
+        ok: false,
+        error: "github_app_config_invalid",
+        detail: "GITHUB_APP_INSTALLATION_ID must be numeric",
+      };
+    }
+
+    let jwt;
+    try {
+      jwt = await createGitHubAppJwt(appId, privateKey);
+    } catch (err) {
+      return {
+        ok: false,
+        error: "github_app_key_invalid",
+        detail:
+          err instanceof Error
+            ? err.message.slice(0, 200)
+            : String(err).slice(0, 200),
+      };
+    }
+
+    const tokenRes = await fetchImpl(
+      `https://api.github.com/app/installations/${installationId}/access_tokens`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${jwt}`,
+          Accept: "application/vnd.github+json",
+          "User-Agent": "CozyTing-Edge-Feedback",
+          "X-GitHub-Api-Version": "2022-11-28",
+        },
+      },
+    );
+    const tokenText = await tokenRes.text();
+    if (!tokenRes.ok) {
+      return {
+        ok: false,
+        error: "github_app_auth_failed",
+        status: tokenRes.status,
+        detail: tokenText.slice(0, 300),
+      };
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(tokenText);
+    } catch {
+      return {
+        ok: false,
+        error: "github_app_auth_bad_response",
+      };
+    }
+    const token = String(parsed?.token || "").trim();
+    if (!token) {
+      return {
+        ok: false,
+        error: "github_app_auth_bad_response",
+      };
+    }
+    return { ok: true, token, mode: "github_app" };
+  }
+
+  const pat = String(env?.GITHUB_TOKEN || "").trim();
+  if (pat) {
+    return { ok: true, token: pat, mode: "pat" };
+  }
+  return { ok: false, error: "feedback_not_configured" };
+}
+
+/**
+ * 使用 Web Crypto (RS256) 签发 GitHub App JWT（有效期 9 分钟，含 60s 时钟回拨容忍）。
+ * 同时兼容 GitHub 默认下载的 PKCS#1 (`BEGIN RSA PRIVATE KEY`) 与 PKCS#8 (`BEGIN PRIVATE KEY`)。
+ */
+export async function createGitHubAppJwt(
+  appId,
+  privateKeyPem,
+  nowSec = Math.floor(Date.now() / 1000),
+) {
+  const iss = String(appId || "").trim();
+  if (!iss) {
+    throw new Error("GITHUB_APP_ID is empty");
+  }
+
+  const pkcs8Der = parsePrivateKeyToPkcs8(privateKeyPem);
+  const cryptoKey = await crypto.subtle.importKey(
+    "pkcs8",
+    pkcs8Der,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+
+  const encoder = new TextEncoder();
+  const header = base64UrlEncode(
+    encoder.encode(JSON.stringify({ alg: "RS256", typ: "JWT" })),
+  );
+  const payload = base64UrlEncode(
+    encoder.encode(
+      JSON.stringify({
+        iat: nowSec - 60,
+        exp: nowSec + 540,
+        iss,
+      }),
+    ),
+  );
+  const signingInput = `${header}.${payload}`;
+  const sigBuf = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    cryptoKey,
+    encoder.encode(signingInput),
+  );
+  const signature = base64UrlEncode(new Uint8Array(sigBuf));
+  return `${signingInput}.${signature}`;
+}
+
+export function parsePrivateKeyToPkcs8(rawPem) {
+  const normalized = String(rawPem || "")
+    .replace(/\\n/g, "\n")
+    .replace(/\r/g, "")
+    .trim();
+
+  const isPkcs1 = normalized.includes("-----BEGIN RSA PRIVATE KEY-----");
+  const isPkcs8 = normalized.includes("-----BEGIN PRIVATE KEY-----");
+  if (!isPkcs1 && !isPkcs8) {
+    throw new Error(
+      "Unsupported private key PEM (expected RSA PRIVATE KEY or PRIVATE KEY)",
+    );
+  }
+
+  const b64 = normalized
+    .replace(/-----BEGIN [A-Z0-9 ]+-----/g, "")
+    .replace(/-----END [A-Z0-9 ]+-----/g, "")
+    .replace(/\s+/g, "");
+  if (!b64) {
+    throw new Error("Empty private key PEM body");
+  }
+
+  const der = decodeBase64ToBytes(b64);
+  return isPkcs1 ? pkcs1ToPkcs8(der) : der;
+}
+
+export function pkcs1ToPkcs8(pkcs1Der) {
+  const version = new Uint8Array([0x02, 0x01, 0x00]);
+  // SEQUENCE { OID 1.2.840.113549.1.1.1 (rsaEncryption), NULL }
+  const rsaAlgId = new Uint8Array([
+    0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01,
+    0x01, 0x05, 0x00,
+  ]);
+  const octetLen = encodeDerLength(pkcs1Der.length);
+  const octetHeader = new Uint8Array(1 + octetLen.length);
+  octetHeader[0] = 0x04;
+  octetHeader.set(octetLen, 1);
+
+  const innerLen =
+    version.length + rsaAlgId.length + octetHeader.length + pkcs1Der.length;
+  const seqLen = encodeDerLength(innerLen);
+  const out = new Uint8Array(1 + seqLen.length + innerLen);
+  let offset = 0;
+  out[offset++] = 0x30;
+  out.set(seqLen, offset);
+  offset += seqLen.length;
+  out.set(version, offset);
+  offset += version.length;
+  out.set(rsaAlgId, offset);
+  offset += rsaAlgId.length;
+  out.set(octetHeader, offset);
+  offset += octetHeader.length;
+  out.set(pkcs1Der, offset);
+  return out;
+}
+
+function encodeDerLength(len) {
+  if (len < 0x80) {
+    return new Uint8Array([len]);
+  }
+  const bytes = [];
+  let remaining = len;
+  while (remaining > 0) {
+    bytes.unshift(remaining & 0xff);
+    remaining >>= 8;
+  }
+  return new Uint8Array([0x80 | bytes.length, ...bytes]);
+}
+
+function decodeBase64ToBytes(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function base64UrlEncode(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
