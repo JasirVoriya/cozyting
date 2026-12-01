@@ -1,0 +1,57 @@
+android/app/src/main/java/com/cozyting/app/AboutActivity.kt
+  s_ef2be42dc9eb24::t_6abf5ac288e309 39
+android/app/src/main/java/com/cozyting/app/SettingsActivity.kt
+  s_ef2be42dc9eb24::t_a686240c54573b 47,86,131-132,180-185,1146-1210
+android/app/src/main/java/com/cozyting/app/diag/AppLogStore.kt
+  s_ef2be42dc9eb24::t_e5133ea9af1b42 138-141,143-144
+android/app/src/main/java/com/cozyting/app/diag/DeviceEnvInfo.kt
+  s_ef2be42dc9eb24::t_5768ce9f08e1e9 1-155
+android/app/src/main/java/com/cozyting/app/ui/FeedbackDialogController.kt
+  s_ef2be42dc9eb24::t_ca8662e0bdc402 9,18-19,26,32-33,61,105,109,117,222,231,289-350,352-424,427,430-436
+android/app/src/main/java/com/cozyting/app/update/FeedbackClient.kt
+  s_ef2be42dc9eb24::t_c63b653d4f6f08 3,13,20,33,37-49
+android/app/src/main/java/com/cozyting/app/update/UpdateConfig.kt
+  s_ef2be42dc9eb24::t_82d61e4f28f288 43,47-51
+android/app/src/main/res/values-en/strings.xml
+  s_ef2be42dc9eb24::t_40621e2a9403fb 254-257
+android/app/src/main/res/values-ja/strings.xml
+  s_ef2be42dc9eb24::t_01e2c43334e3d7 254-257
+android/app/src/main/res/values/strings.xml
+  s_ef2be42dc9eb24::t_42557419256618 254-257
+apple/AGENTS.md
+  s_ef2be42dc9eb24::t_ef179ef4226b58 119
+apple/CozyTingShared/Sources/CozyTingCoreKit/FeedbackClient.swift
+  s_ef2be42dc9eb24::t_421ad400ee615b 1-76
+apple/CozyTingShared/Sources/CozyTingCoreKit/Logging.swift
+  s_ef2be42dc9eb24::t_716622e18c4795 366,368-369
+apple/CozyTingShared/Sources/CozyTingDesignKit/AboutAndSponsorView.swift
+  s_ef2be42dc9eb24::t_32af6434c30f2c 160
+apple/CozyTingShared/Sources/CozyTingDesignKit/CozyTingL10n.swift
+  s_ef2be42dc9eb24::t_0637c56bf1bc53 168-186,461-479,693-711,947-965
+apple/CozyTingShared/Sources/CozyTingDesignKit/FeedbackSheetView.swift
+  s_ef2be42dc9eb24::t_75a1f23d7dd05c 1-319
+apple/macOS/Sources/UI/SettingsWindowView.swift
+  s_ef2be42dc9eb24::t_63e4cdc24b06f5 22,78-106,517-528
+design/UI_SPEC.md
+  s_ef2be42dc9eb24::t_30893bce0e607c 61,80-82
+infra/cf/README.md
+  s_ef2be42dc9eb24::t_22f05328c5a8b5 11,32-33
+infra/cf/src/worker.js
+  s_ef2be42dc9eb24::t_4459b8d9f9f706 9,17-18,20,22-23,44,54-62,246,293-304,309-331,336-341,343,349-356,359-362,413,419-475
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b04c659acf2a6022f060627d914f1244435fd92c",
+  "prompts": {},
+  "sessions": {
+    "s_ef2be42dc9eb24": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "6bec9684-2df0-4b3a-a2fa-5d96b6692d27",
+        "model": "unknown"
+      },
+      "human_author": "JasirVoriya <jasirvoriya@gmail.com>"
+    }
+  }
+}
