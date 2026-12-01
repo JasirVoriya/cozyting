@@ -25,7 +25,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cozyting.app
         PRODUCT_NAME: CozyTingMac
-        MARKETING_VERSION: "0.9.12"
+        MARKETING_VERSION: "0.9.14"
         CURRENT_PROJECT_VERSION: "1"
         MACOSX_DEPLOYMENT_TARGET: "14.2"
         SWIFT_VERSION: "6.0"

@@ -8,6 +8,17 @@
 
 ---
 
+## [0.9.14] - 2026-12-01
+
+> 正式版（Stable Release）：边缘网关与产品官网同源收敛到 `cozyting.pages.dev`——更新清单、APK 下载与问题反馈不再依赖 `workers.dev`，改善国内可达性；客户端与文档下载链同步切换。纯局域网运行，零云端、零账号、零遥测。
+
+### Changed
+- **Cloudflare 边缘统一到 Pages 同源域名**：
+  - 官网、`/v1/update.json`、`/v1/download/*`、`/v1/feedback*` 均由 `cozyting.pages.dev` Advanced Mode（`_worker.js` + R2 binding）提供；下线独立 Worker `api.cozyting.workers.dev`（不保留兼容跳转）。
+  - Android / Apple 更新与反馈主源改为 `https://cozyting.pages.dev/...`，Apple 更新检查对齐为 Pages → GitHub raw → Releases API；中/英/日 README 与落地页 CDN 直链同步更新。
+
+---
+
 ## [0.9.13] - 2026-12-01
 
 > 正式版（Stable Release）：升级 App 内问题反馈——一次反馈对应一包附件（日志 / 截图 / 设备信息），可选最多 3 张截图经边缘网关写入对象存储并由 GitHub Issue Markdown 内嵌展示；Issue 正文仅保留附件包入口，维护者可通过包链接或按 Issue 号反查。纯局域网运行，零云端、零账号、零遥测。
