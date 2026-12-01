@@ -1,72 +1,80 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-01T05:05:32Z",
+  "generated_at": "2026-12-01T05:51:16Z",
   "repo": "JasirVoriya/cozyting",
   "channels": {
     "stable": {
-      "tag": "v0.9.13",
-      "version": "0.9.13",
+      "tag": "v0.9.14",
+      "version": "0.9.14",
       "prerelease": false,
-      "published_at": "2026-12-01T05:05:30Z",
-      "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.13",
-      "notes": "> 正式版（Stable Release）：升级 App 内问题反馈——一次反馈对应一包附件（日志 / 截图 / 设备信息），可选最多 3 张截图经边缘网关写入对象存储并由 GitHub Issue Markdown 内嵌展示；Issue 正文仅保留附件包入口，维护者可通过包链接或按 Issue 号反查。纯局域网运行，零云端、零账号、零遥测。\n\n### Added\n- **问题反馈可选截图附件（Android & Apple 双端）**：\n  - 设置页反馈弹窗支持添加最多 3 张截图（Android 系统选图 / Apple `PhotosPicker`），客户端多档缩边 JPEG 压缩后随提交上报；\n  - 截图与日志写入同一反馈包，Issue 正文以 Markdown 内嵌展示图片，便于兼容 / 权限类问题复现。\n\n### Changed\n- **反馈附件改为「一反馈一包」边缘存储**：\n  - Cloudflare Worker / R2 以 `feedback/<feedback_id>/` 聚合 `meta.json`、可选 `logs.txt` 与 `media/0N.*`，并提供 `GET /v1/feedback/by-issue/:number` 反查；\n  - 下线旧的扁平 `feedback-logs/` 路由；Issue 正文精简为附件包链接（不再展示 Feedback ID / 反查 URL）。",
+      "published_at": "2026-12-01T05:51:14Z",
+      "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.14",
+      "notes": "> 正式版（Stable Release）：边缘网关与产品官网同源收敛到 `cozyting.pages.dev`——更新清单、APK 下载与问题反馈不再依赖 `workers.dev`，改善国内可达性；客户端与文档下载链同步切换。纯局域网运行，零云端、零账号、零遥测。\n\n### Changed\n- **Cloudflare 边缘统一到 Pages 同源域名**：\n  - 官网、`/v1/update.json`、`/v1/download/*`、`/v1/feedback*` 均由 `cozyting.pages.dev` Advanced Mode（`_worker.js` + R2 binding）提供；下线独立 Worker `api.cozyting.workers.dev`（不保留兼容跳转）。\n  - Android / Apple 更新与反馈主源改为 `https://cozyting.pages.dev/...`，Apple 更新检查对齐为 Pages → GitHub raw → Releases API；中/英/日 README 与落地页 CDN 直链同步更新。",
       "android": {
         "min_sdk": 29,
         "assets": [
           {
             "abi": "arm64-v8a",
-            "name": "cozyting-v0.9.13-arm64-v8a.apk",
-            "download_url": "https://github.com/JasirVoriya/cozyting/releases/download/v0.9.13/cozyting-v0.9.13-arm64-v8a.apk",
-            "size_bytes": 3117085,
-            "sha256": "5d630ede04c11ad0f63dae4d34d35b14e7b47a60b3834ae0791017143c322892",
+            "name": "cozyting-v0.9.14-arm64-v8a.apk",
+            "download_url": "https://github.com/JasirVoriya/cozyting/releases/download/v0.9.14/cozyting-v0.9.14-arm64-v8a.apk",
+            "size_bytes": 3117089,
+            "sha256": "ca34618ea16d5533d4d12d20f97e8a53768b7c085f6f52b32f3c4b2530c079a4",
             "signed": true
           }
         ]
       },
       "macos": {
         "min_os": "14.2",
-        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.13",
+        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.14",
         "assets": []
       },
       "ios": {
         "min_os": "16.0",
-        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.13",
+        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.14",
         "app_store_url": ""
       }
     },
     "prerelease": {
-      "tag": "v0.9.13",
-      "version": "0.9.13",
+      "tag": "v0.9.14",
+      "version": "0.9.14",
       "prerelease": false,
-      "published_at": "2026-12-01T05:05:30Z",
-      "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.13",
-      "notes": "> 正式版（Stable Release）：升级 App 内问题反馈——一次反馈对应一包附件（日志 / 截图 / 设备信息），可选最多 3 张截图经边缘网关写入对象存储并由 GitHub Issue Markdown 内嵌展示；Issue 正文仅保留附件包入口，维护者可通过包链接或按 Issue 号反查。纯局域网运行，零云端、零账号、零遥测。\n\n### Added\n- **问题反馈可选截图附件（Android & Apple 双端）**：\n  - 设置页反馈弹窗支持添加最多 3 张截图（Android 系统选图 / Apple `PhotosPicker`），客户端多档缩边 JPEG 压缩后随提交上报；\n  - 截图与日志写入同一反馈包，Issue 正文以 Markdown 内嵌展示图片，便于兼容 / 权限类问题复现。\n\n### Changed\n- **反馈附件改为「一反馈一包」边缘存储**：\n  - Cloudflare Worker / R2 以 `feedback/<feedback_id>/` 聚合 `meta.json`、可选 `logs.txt` 与 `media/0N.*`，并提供 `GET /v1/feedback/by-issue/:number` 反查；\n  - 下线旧的扁平 `feedback-logs/` 路由；Issue 正文精简为附件包链接（不再展示 Feedback ID / 反查 URL）。",
+      "published_at": "2026-12-01T05:51:14Z",
+      "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.14",
+      "notes": "> 正式版（Stable Release）：边缘网关与产品官网同源收敛到 `cozyting.pages.dev`——更新清单、APK 下载与问题反馈不再依赖 `workers.dev`，改善国内可达性；客户端与文档下载链同步切换。纯局域网运行，零云端、零账号、零遥测。\n\n### Changed\n- **Cloudflare 边缘统一到 Pages 同源域名**：\n  - 官网、`/v1/update.json`、`/v1/download/*`、`/v1/feedback*` 均由 `cozyting.pages.dev` Advanced Mode（`_worker.js` + R2 binding）提供；下线独立 Worker `api.cozyting.workers.dev`（不保留兼容跳转）。\n  - Android / Apple 更新与反馈主源改为 `https://cozyting.pages.dev/...`，Apple 更新检查对齐为 Pages → GitHub raw → Releases API；中/英/日 README 与落地页 CDN 直链同步更新。",
       "android": {
         "min_sdk": 29,
         "assets": [
           {
             "abi": "arm64-v8a",
-            "name": "cozyting-v0.9.13-arm64-v8a.apk",
-            "download_url": "https://github.com/JasirVoriya/cozyting/releases/download/v0.9.13/cozyting-v0.9.13-arm64-v8a.apk",
-            "size_bytes": 3117085,
-            "sha256": "5d630ede04c11ad0f63dae4d34d35b14e7b47a60b3834ae0791017143c322892",
+            "name": "cozyting-v0.9.14-arm64-v8a.apk",
+            "download_url": "https://github.com/JasirVoriya/cozyting/releases/download/v0.9.14/cozyting-v0.9.14-arm64-v8a.apk",
+            "size_bytes": 3117089,
+            "sha256": "ca34618ea16d5533d4d12d20f97e8a53768b7c085f6f52b32f3c4b2530c079a4",
             "signed": true
           }
         ]
       },
       "macos": {
         "min_os": "14.2",
-        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.13",
+        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.14",
         "assets": []
       },
       "ios": {
         "min_os": "16.0",
-        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.13",
+        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.14",
         "app_store_url": ""
       }
     }
   },
   "releases": [
+    {
+      "tag": "v0.9.14",
+      "version": "0.9.14",
+      "prerelease": false,
+      "published_at": "2026-12-01T05:51:14Z",
+      "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.14",
+      "notes": "> 正式版（Stable Release）：边缘网关与产品官网同源收敛到 `cozyting.pages.dev`——更新清单、APK 下载与问题反馈不再依赖 `workers.dev`，改善国内可达性；客户端与文档下载链同步切换。纯局域网运行，零云端、零账号、零遥测。\n\n### Changed\n- **Cloudflare 边缘统一到 Pages 同源域名**：\n  - 官网、`/v1/update.json`、`/v1/download/*`、`/v1/feedback*` 均由 `cozyting.pages.dev` Advanced Mode（`_worker.js` + R2 binding）提供；下线独立 Worker `api.cozyting.workers.dev`（不保留兼容跳转）。\n  - Android / Apple 更新与反馈主源改为 `https://cozyting.pages.dev/...`，Apple 更新检查对齐为 Pages → GitHub raw → Releases API；中/英/日 README 与落地页 CDN 直链同步更新。"
+    },
     {
       "tag": "v0.9.13",
       "version": "0.9.13",
