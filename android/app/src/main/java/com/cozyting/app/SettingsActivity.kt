@@ -177,17 +177,17 @@ class SettingsActivity : Activity() {
         )
         root.addView(topBar)
 
-        // —— 顶部：关于与更新 ——
+        // —— 顶部：问题反馈（最优先可达） ——
+        val feedbackCard = UiComponents.panelCard(this, palette, padDp = 4)
+        feedbackCard.addView(buildFeedbackEntryRow())
+        root.addView(feedbackCard)
+        root.addView(spacer(12))
+
+        // —— 关于与更新 ——
         root.addView(UiComponents.sectionTitle(this, palette, getString(R.string.settings_section_about)))
         val updateCard = UiComponents.panelCard(this, palette, padDp = 14)
         buildAboutAndUpdateCard(updateCard)
         root.addView(updateCard)
-        root.addView(spacer(12))
-
-        // —— 问题反馈（紧随关于，Style B 单行入口） ——
-        val feedbackCard = UiComponents.panelCard(this, palette, padDp = 4)
-        feedbackCard.addView(buildFeedbackEntryRow())
-        root.addView(feedbackCard)
         root.addView(spacer(12))
 
         // —— 卡片：外观与发现 ——
