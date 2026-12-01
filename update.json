@@ -1,62 +1,80 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-11-25T16:44:49Z",
+  "generated_at": "2026-12-01T05:05:32Z",
   "repo": "JasirVoriya/cozyting",
   "channels": {
     "stable": {
-      "tag": "v0.9.12",
-      "version": "0.9.12",
+      "tag": "v0.9.13",
+      "version": "0.9.13",
       "prerelease": false,
-      "published_at": "2026-11-25T16:44:47Z",
-      "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.12",
-      "notes": "> 正式版（Stable Release）：打磨系统控制中心快捷磁贴与悬浮控制卡交互体验——悬浮卡收窄至单侧 `24dp` 舒展留白、打开主界面圆钮移至卡片右上角防误触并升级为新版 F2 深夜亮灯小屋单色真镂空品牌图标（同步覆盖控制中心磁贴与状态栏通知小图标），新增**长按磁贴直达 App 首页**与**首页底部可关闭「添加到控制中心」轻引导条**。纯局域网运行，零云端、零账号、零遥测。\n\n### Added\n- **长按控制中心快捷磁贴直达 App 首页**：\n  - `MainActivity` 注册 `android.service.quicksettings.action.QS_TILE_PREFERENCES`，在系统控制中心长按「窝爱听」磁贴时直接进入 App 首页（不再兜底跳转系统应用信息页）；轻点磁贴仍保持收起系统栏并弹出悬浮控制卡。\n- **控制中心磁贴状态自动感知与首页轻引导条（三语同步 + `UI_SPEC` 双端对齐）**：\n  - `CastTileService` 通过 `onTileAdded` / `onStartListening` / `onTileRemoved` 与 `requestAddTileService` 回调自动维护磁贴添加状态。\n  - 首页输出设备卡片下方在「未添加且未关闭」时展示紧凑 Style B 轻引导条（Android 13+ 一键调起系统添加确认，Android 10–12 展示 3 步指引并支持试弹悬浮卡），添加成功或点击 `×` 后自动隐藏不再打扰；设置页「控制中心快捷磁贴」同步展示绿色 `已添加` 状态徽标与长按说明。\n\n### Changed\n- **全处单色品牌小图标升级为新版 F2 深夜亮灯小屋（`ic_stat_miplay.xml`）**：\n  - 以新版品牌图标（深夜亮灯小屋 + 垂尾小猫 + 节拍音符）为母版重绘 `24dp` 纯白 `evenOdd` 真镂空单色矢量并微调小尺寸笔触，同步替换系统控制中心快捷磁贴、悬浮控制卡跳转圆钮与状态栏常驻通知小图标。\n- **悬浮控制卡视觉比例与右上角防误触布局优化**：\n  - 悬浮控制卡左右外边距由单侧 `12dp` 放宽至 `24dp`（最大宽 `360dp`、小屏保底 `280dp`），视觉呼吸感更舒展；\n  - 将打开主界面圆钮从「输出设备」标题栏（原紧邻刷新按钮）移至悬浮卡片**右上角**，并调整紧凑模式正在播放区的歌名/播控列间距（`marginStart=8dp / marginEnd=34dp`），既贴近专辑封面又为右上角圆钮保留独立安全列，避免长歌名/副标题重叠与误触。",
+      "published_at": "2026-12-01T05:05:30Z",
+      "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.13",
+      "notes": "> 正式版（Stable Release）：升级 App 内问题反馈——一次反馈对应一包附件（日志 / 截图 / 设备信息），可选最多 3 张截图经边缘网关写入对象存储并由 GitHub Issue Markdown 内嵌展示；Issue 正文仅保留附件包入口，维护者可通过包链接或按 Issue 号反查。纯局域网运行，零云端、零账号、零遥测。\n\n### Added\n- **问题反馈可选截图附件（Android & Apple 双端）**：\n  - 设置页反馈弹窗支持添加最多 3 张截图（Android 系统选图 / Apple `PhotosPicker`），客户端多档缩边 JPEG 压缩后随提交上报；\n  - 截图与日志写入同一反馈包，Issue 正文以 Markdown 内嵌展示图片，便于兼容 / 权限类问题复现。\n\n### Changed\n- **反馈附件改为「一反馈一包」边缘存储**：\n  - Cloudflare Worker / R2 以 `feedback/<feedback_id>/` 聚合 `meta.json`、可选 `logs.txt` 与 `media/0N.*`，并提供 `GET /v1/feedback/by-issue/:number` 反查；\n  - 下线旧的扁平 `feedback-logs/` 路由；Issue 正文精简为附件包链接（不再展示 Feedback ID / 反查 URL）。",
       "android": {
         "min_sdk": 29,
         "assets": [
           {
             "abi": "arm64-v8a",
-            "name": "cozyting-v0.9.12-arm64-v8a.apk",
-            "download_url": "https://github.com/JasirVoriya/cozyting/releases/download/v0.9.12/cozyting-v0.9.12-arm64-v8a.apk",
-            "size_bytes": 3084461,
-            "sha256": "0ef994505fa6f617779568090d14b0b0a86156f327cb113982d9bb02c046b026",
+            "name": "cozyting-v0.9.13-arm64-v8a.apk",
+            "download_url": "https://github.com/JasirVoriya/cozyting/releases/download/v0.9.13/cozyting-v0.9.13-arm64-v8a.apk",
+            "size_bytes": 3117085,
+            "sha256": "5d630ede04c11ad0f63dae4d34d35b14e7b47a60b3834ae0791017143c322892",
             "signed": true
           }
         ]
       },
+      "macos": {
+        "min_os": "14.2",
+        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.13",
+        "assets": []
+      },
       "ios": {
         "min_os": "16.0",
-        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.12",
+        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.13",
         "app_store_url": ""
       }
     },
     "prerelease": {
-      "tag": "v0.9.12",
-      "version": "0.9.12",
+      "tag": "v0.9.13",
+      "version": "0.9.13",
       "prerelease": false,
-      "published_at": "2026-11-25T16:44:47Z",
-      "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.12",
-      "notes": "> 正式版（Stable Release）：打磨系统控制中心快捷磁贴与悬浮控制卡交互体验——悬浮卡收窄至单侧 `24dp` 舒展留白、打开主界面圆钮移至卡片右上角防误触并升级为新版 F2 深夜亮灯小屋单色真镂空品牌图标（同步覆盖控制中心磁贴与状态栏通知小图标），新增**长按磁贴直达 App 首页**与**首页底部可关闭「添加到控制中心」轻引导条**。纯局域网运行，零云端、零账号、零遥测。\n\n### Added\n- **长按控制中心快捷磁贴直达 App 首页**：\n  - `MainActivity` 注册 `android.service.quicksettings.action.QS_TILE_PREFERENCES`，在系统控制中心长按「窝爱听」磁贴时直接进入 App 首页（不再兜底跳转系统应用信息页）；轻点磁贴仍保持收起系统栏并弹出悬浮控制卡。\n- **控制中心磁贴状态自动感知与首页轻引导条（三语同步 + `UI_SPEC` 双端对齐）**：\n  - `CastTileService` 通过 `onTileAdded` / `onStartListening` / `onTileRemoved` 与 `requestAddTileService` 回调自动维护磁贴添加状态。\n  - 首页输出设备卡片下方在「未添加且未关闭」时展示紧凑 Style B 轻引导条（Android 13+ 一键调起系统添加确认，Android 10–12 展示 3 步指引并支持试弹悬浮卡），添加成功或点击 `×` 后自动隐藏不再打扰；设置页「控制中心快捷磁贴」同步展示绿色 `已添加` 状态徽标与长按说明。\n\n### Changed\n- **全处单色品牌小图标升级为新版 F2 深夜亮灯小屋（`ic_stat_miplay.xml`）**：\n  - 以新版品牌图标（深夜亮灯小屋 + 垂尾小猫 + 节拍音符）为母版重绘 `24dp` 纯白 `evenOdd` 真镂空单色矢量并微调小尺寸笔触，同步替换系统控制中心快捷磁贴、悬浮控制卡跳转圆钮与状态栏常驻通知小图标。\n- **悬浮控制卡视觉比例与右上角防误触布局优化**：\n  - 悬浮控制卡左右外边距由单侧 `12dp` 放宽至 `24dp`（最大宽 `360dp`、小屏保底 `280dp`），视觉呼吸感更舒展；\n  - 将打开主界面圆钮从「输出设备」标题栏（原紧邻刷新按钮）移至悬浮卡片**右上角**，并调整紧凑模式正在播放区的歌名/播控列间距（`marginStart=8dp / marginEnd=34dp`），既贴近专辑封面又为右上角圆钮保留独立安全列，避免长歌名/副标题重叠与误触。",
+      "published_at": "2026-12-01T05:05:30Z",
+      "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.13",
+      "notes": "> 正式版（Stable Release）：升级 App 内问题反馈——一次反馈对应一包附件（日志 / 截图 / 设备信息），可选最多 3 张截图经边缘网关写入对象存储并由 GitHub Issue Markdown 内嵌展示；Issue 正文仅保留附件包入口，维护者可通过包链接或按 Issue 号反查。纯局域网运行，零云端、零账号、零遥测。\n\n### Added\n- **问题反馈可选截图附件（Android & Apple 双端）**：\n  - 设置页反馈弹窗支持添加最多 3 张截图（Android 系统选图 / Apple `PhotosPicker`），客户端多档缩边 JPEG 压缩后随提交上报；\n  - 截图与日志写入同一反馈包，Issue 正文以 Markdown 内嵌展示图片，便于兼容 / 权限类问题复现。\n\n### Changed\n- **反馈附件改为「一反馈一包」边缘存储**：\n  - Cloudflare Worker / R2 以 `feedback/<feedback_id>/` 聚合 `meta.json`、可选 `logs.txt` 与 `media/0N.*`，并提供 `GET /v1/feedback/by-issue/:number` 反查；\n  - 下线旧的扁平 `feedback-logs/` 路由；Issue 正文精简为附件包链接（不再展示 Feedback ID / 反查 URL）。",
       "android": {
         "min_sdk": 29,
         "assets": [
           {
             "abi": "arm64-v8a",
-            "name": "cozyting-v0.9.12-arm64-v8a.apk",
-            "download_url": "https://github.com/JasirVoriya/cozyting/releases/download/v0.9.12/cozyting-v0.9.12-arm64-v8a.apk",
-            "size_bytes": 3084461,
-            "sha256": "0ef994505fa6f617779568090d14b0b0a86156f327cb113982d9bb02c046b026",
+            "name": "cozyting-v0.9.13-arm64-v8a.apk",
+            "download_url": "https://github.com/JasirVoriya/cozyting/releases/download/v0.9.13/cozyting-v0.9.13-arm64-v8a.apk",
+            "size_bytes": 3117085,
+            "sha256": "5d630ede04c11ad0f63dae4d34d35b14e7b47a60b3834ae0791017143c322892",
             "signed": true
           }
         ]
       },
+      "macos": {
+        "min_os": "14.2",
+        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.13",
+        "assets": []
+      },
       "ios": {
         "min_os": "16.0",
-        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.12",
+        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.13",
         "app_store_url": ""
       }
     }
   },
   "releases": [
+    {
+      "tag": "v0.9.13",
+      "version": "0.9.13",
+      "prerelease": false,
+      "published_at": "2026-12-01T05:05:30Z",
+      "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.13",
+      "notes": "> 正式版（Stable Release）：升级 App 内问题反馈——一次反馈对应一包附件（日志 / 截图 / 设备信息），可选最多 3 张截图经边缘网关写入对象存储并由 GitHub Issue Markdown 内嵌展示；Issue 正文仅保留附件包入口，维护者可通过包链接或按 Issue 号反查。纯局域网运行，零云端、零账号、零遥测。\n\n### Added\n- **问题反馈可选截图附件（Android & Apple 双端）**：\n  - 设置页反馈弹窗支持添加最多 3 张截图（Android 系统选图 / Apple `PhotosPicker`），客户端多档缩边 JPEG 压缩后随提交上报；\n  - 截图与日志写入同一反馈包，Issue 正文以 Markdown 内嵌展示图片，便于兼容 / 权限类问题复现。\n\n### Changed\n- **反馈附件改为「一反馈一包」边缘存储**：\n  - Cloudflare Worker / R2 以 `feedback/<feedback_id>/` 聚合 `meta.json`、可选 `logs.txt` 与 `media/0N.*`，并提供 `GET /v1/feedback/by-issue/:number` 反查；\n  - 下线旧的扁平 `feedback-logs/` 路由；Issue 正文精简为附件包链接（不再展示 Feedback ID / 反查 URL）。"
+    },
     {
       "tag": "v0.9.12",
       "version": "0.9.12",
