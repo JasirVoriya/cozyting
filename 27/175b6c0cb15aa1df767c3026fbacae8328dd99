@@ -1,0 +1,31 @@
+android/app/src/main/java/com/cozyting/app/SettingsActivity.kt
+  s_0e78cfe16b9eef::t_8692689dd80663 1243
+android/app/src/main/java/com/cozyting/app/ui/FeedbackDialogController.kt
+  s_0e78cfe16b9eef::t_fe5e1b6c984294 383-399,418,423-430
+android/app/src/main/java/com/cozyting/app/update/FeedbackMediaEncoder.kt
+  s_0e78cfe16b9eef::t_1795101e7cfcfb 6,8,15-16,19,23-45,47-63,70,77,93,96,102
+android/app/src/main/res/values-en/strings.xml
+  s_0e78cfe16b9eef::t_481454e8429c02 270-271
+android/app/src/main/res/values-ja/strings.xml
+  s_0e78cfe16b9eef::t_31c3d17e9b3920 270-271
+android/app/src/main/res/values/strings.xml
+  s_0e78cfe16b9eef::t_98b09fe3883bca 270-271
+apple/CozyTingShared/Sources/CozyTingDesignKit/FeedbackMediaCodec.swift
+  s_0e78cfe16b9eef::t_a4d3c7a7e76ead 9,13,21,25,31-40,69,84,88,98
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "27175b6c0cb15aa1df767c3026fbacae8328dd99",
+  "prompts": {},
+  "sessions": {
+    "s_0e78cfe16b9eef": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "3be31ac4-b7c0-4ff9-94b4-e37ba00e5f8c",
+        "model": "unknown"
+      },
+      "human_author": "JasirVoriya <jasirvoriya@gmail.com>"
+    }
+  }
+}
