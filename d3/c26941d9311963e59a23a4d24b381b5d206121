@@ -1,0 +1,23 @@
+design/UI_SPEC.md
+  s_0e78cfe16b9eef::t_ec824dfa878779 61
+infra/cf/README.md
+  s_0e78cfe16b9eef::t_16c70336a1008b 32
+infra/cf/src/worker.js
+  s_0e78cfe16b9eef::t_741f8ca97710db 457
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d3c26941d9311963e59a23a4d24b381b5d206121",
+  "prompts": {},
+  "sessions": {
+    "s_0e78cfe16b9eef": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "3be31ac4-b7c0-4ff9-94b4-e37ba00e5f8c",
+        "model": "unknown"
+      },
+      "human_author": "JasirVoriya <jasirvoriya@gmail.com>"
+    }
+  }
+}
