@@ -1,0 +1,33 @@
+README.md
+  s_70e6b36d0fecde::t_0bc0a5a7e8120f 19-20,50,152
+README_EN.md
+  s_70e6b36d0fecde::t_a66e3dec9c79f3 19-20,50,151
+README_JA.md
+  s_70e6b36d0fecde::t_c13bbe4a52abb5 19-20,50,150
+docs/en/index.html
+  s_70e6b36d0fecde::t_bd0144a1d68d44 70,1099-1100,1433,1553-1554
+docs/index.html
+  s_70e6b36d0fecde::t_8f31d49fa02339 70,1099-1100,1433,1553-1554
+docs/ja/index.html
+  s_70e6b36d0fecde::t_bc3f6858183216 70,1099-1100,1433,1553-1554
+docs/llms.txt
+  s_70e6b36d0fecde::t_8e8672b9b128c4 26
+infra/cf/README.md
+  s_70e6b36d0fecde::t_f37019dd4e1e41 22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9309981a413a9f9e4547be96962ebd32d1f994f1",
+  "prompts": {},
+  "sessions": {
+    "s_70e6b36d0fecde": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "50e3ada6-e4f2-4692-8849-23a940bb6916",
+        "model": "unknown"
+      },
+      "human_author": "JasirVoriya <jasirvoriya@gmail.com>"
+    }
+  }
+}
