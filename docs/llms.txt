@@ -18,7 +18,11 @@
 - **License**: GNU Affero General Public License v3.0 (`AGPL-3.0-only`)
 - **Supported App & Website Languages**: Simplified Chinese (`zh-CN`), English (`en`), Japanese (`ja`) — follow system language or switch in-app / via top-bar switcher
 - **Official GitHub Repository (Source, Issues, Releases & Docs)**: https://github.com/JasirVoriya/cozyting
-- **Official Website (GitHub Pages)**:
+- **Official Website (Cloudflare Pages mirror, often faster)**:
+  - 简体中文: https://cozyting.pages.dev/
+  - English: https://cozyting.pages.dev/en/
+  - 日本語: https://cozyting.pages.dev/ja/
+- **Official Website (GitHub Pages, SEO canonical)**:
   - 简体中文: https://jasirvoriya.github.io/cozyting/
   - English: https://jasirvoriya.github.io/cozyting/en/
   - 日本語: https://jasirvoriya.github.io/cozyting/ja/
