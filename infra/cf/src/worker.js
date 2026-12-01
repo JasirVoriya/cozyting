@@ -25,7 +25,7 @@ export default {
         return cors(
           json({
             ok: true,
-            service: "cozyting-edge",
+            service: "cozyting-api",
             routes: [
               "GET /v1/update.json",
               "GET /v1/download/latest",

@@ -1,6 +1,6 @@
 # CozyTing Cloudflare Edge（更新清单 / APK 下载 / 后续反馈网关）
 # 账号侧 bucket：cozyting-releases
-name = "cozyting-edge"
+name = "api"
 main = "src/worker.js"
 compatibility_date = "2025-11-01"
 workers_dev = true
