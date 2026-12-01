@@ -16,7 +16,8 @@
   <a href="README.md">简体中文</a> · <a href="README_EN.md">English</a> · <strong>日本語</strong> ·
   <a href="https://jasirvoriya.github.io/cozyting/ja/">製品サイト</a> ·
   <a href="https://jasirvoriya.github.io/cozyting/ja/#video">デモ動画</a> ·
-  <a href="https://github.com/JasirVoriya/cozyting/releases">APK ダウンロード</a> ·
+  <a href="https://api.cozyting.workers.dev/v1/download/latest">最新 APK をダウンロード</a> ·
+  <a href="https://github.com/JasirVoriya/cozyting/releases">GitHub Releases</a> ·
   <a href="https://github.com/JasirVoriya/cozyting/issues">Issues</a> ·
   <a href="https://jasirvoriya.github.io/cozyting/ja/architecture.html">アーキテクチャ図</a> ·
   <a href="docs/COMPATIBILITY.md">互換マトリクス</a> ·
@@ -46,7 +47,7 @@
 >
 > 🏠 **「CozyTing（窝爱听）」に込めた想い**：一日の終わりに自分の部屋へ戻り、あたたかい灯りをつけて好きな音楽を流す——スマホのメーカー制限にも、仕事の通知やボイスメッセージの音漏れにも邪魔されない心地よい時間。その風景が名前と小さな家のアイコンの原点です。
 >
-> 📦 **ダウンロード**：最新の署名済み Android APK およびクロスプラットフォーム診断 CLI `cozyting-cli` は **[GitHub Releases](https://github.com/JasirVoriya/cozyting/releases)** から入手できます。
+> 📦 **ダウンロード**：優先して **[CDN 直リンクの最新 APK](https://api.cozyting.workers.dev/v1/download/latest)** を取得できます。Android APK とクロスプラットフォーム診断 CLI `cozyting-cli` は **[GitHub Releases](https://github.com/JasirVoriya/cozyting/releases)** からも入手可能です。
 > 📑 **目次**：[1 分でわかる CozyTing](#-1-分でわかる-cozyting) · [解決する課題](#1-解決する-4-つの課題) · [主な機能](#2-主な機能) · [画面プレビュー](#3-画面プレビューダークライト両対応) · [3 ステップ導入](#4-3-ステップ導入ガイド) · [よくある質問](#5-よくある質問faq) · [技術アーキテクチャ](#6-技術アーキテクチャとコア設計)
 
 ---
@@ -146,7 +147,7 @@
 
 1. **Android APK をインストール**
    - **Android 10（API 29）以上**（`arm64-v8a`）に対応しています。
-   - **[GitHub Releases（cozyting）](https://github.com/JasirVoriya/cozyting/releases)** から最新の署名済み `cozyting-*-arm64-v8a.apk` をダウンロードしてインストールします。
+   - 優先して **[CDN 直リンクの最新 APK](https://api.cozyting.workers.dev/v1/download/latest)** を取得するか、**[GitHub Releases（cozyting）](https://github.com/JasirVoriya/cozyting/releases)** から署名済み `cozyting-*-arm64-v8a.apk` をダウンロードしてインストールします。
 2. **同じ自宅 Wi-Fi に接続**
    - スマホと Xiaomi / XiaoAi スピーカーを同じローカル Wi-Fi に接続すると、対応スピーカーが自動検出されます。
 3. **音楽アプリとスピーカーを選択して再生**

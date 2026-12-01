@@ -5,7 +5,6 @@ on:
     branches: [main]
     paths:
       - "docs/**"
-      - "infra/cf/site-overlay/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -32,8 +31,6 @@ jobs:
         uses: actions/configure-pages@v5
 
       - name: Assemble static site (Landing Page + Architecture Explorer + SEO/GEO files + assets)
-        env:
-          EDGE_BASE: ${{ vars.COZYTING_EDGE_BASE_URL }}
         run: |
           mkdir -p _site/assets
           if [[ -f docs/index.html ]]; then
@@ -55,17 +52,6 @@ jobs:
           done
           cp -r docs/assets/* _site/assets/
           touch _site/.nojekyll
-
-          # Cloudflare 镜像附加：国内加速下载页（不进 GitHub Pages SEO 主路径亦可）
-          if [[ -d infra/cf/site-overlay ]]; then
-            cp -R infra/cf/site-overlay/. _site/
-            if [[ -n "${EDGE_BASE}" && -f _site/download/index.html ]]; then
-              EDGE_BASE="${EDGE_BASE%/}"
-              # 覆盖下载页内 Worker 基址（可用仓库 Variable 覆盖默认值）
-              sed -i -E "s|(var workerBase = \")[^\"]+(\")|\1${EDGE_BASE}\2|" \
-                _site/download/index.html
-            fi
-          fi
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

@@ -19,7 +19,7 @@
 | 更新清单 | https://api.cozyting.workers.dev/v1/update.json |
 | 最新 APK | https://api.cozyting.workers.dev/v1/download/latest |
 | Pages 镜像 | https://cozyting.pages.dev |
-| 国内加速下载页 | https://cozyting.pages.dev/download/ |
+| 官网下载入口 | 中/英/日落地页主按钮均直链 `/v1/download/latest`（不再单独提供 `/download/` 落地页） |
 
 > 若本机开了 Fake-IP / 透明代理导致 `*.workers.dev` TLS 失败，可用手机流量或关闭代理后再测。
 
@@ -70,7 +70,6 @@ npx wrangler r2 object put "cozyting-releases/android/${TAG}/${FILE}" \
 | --- | --- |
 | `CLOUDFLARE_ACCOUNT_ID`（**Actions Variable**） | `313a7c36e84108915074a628c89dfef4` |
 | `CLOUDFLARE_API_TOKEN`（**Actions Secret**） | API Token：Workers Scripts Edit、Workers R2 Storage Edit、Account · Cloudflare Pages · Edit |
-| `COZYTING_EDGE_BASE_URL`（可选 Variable） | 默认已写入下载页：`https://api.cozyting.workers.dev` |
 
 发版流水线在创建 GitHub Release 后，会把签名 APK 同步到 R2。  
 Pages 流水线在部署 GitHub Pages 的同时，将同一 `_site` 推到 Cloudflare Pages 项目 `cozyting`。
