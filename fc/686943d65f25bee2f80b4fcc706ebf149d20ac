@@ -1,0 +1,51 @@
+README.md
+  s_0e78cfe16b9eef::t_32856a930a41ed 20,51,153
+README_EN.md
+  s_0e78cfe16b9eef::t_4cc5474b4db5c6 20,51,152
+README_JA.md
+  s_0e78cfe16b9eef::t_7777c3488042f1 20,51,151
+apple/CozyTingShared/Sources/CozyTingCoreKit/FeedbackClient.swift
+  s_0e78cfe16b9eef::t_8e06693554e167 27
+docs/en/index.html
+  s_0e78cfe16b9eef::t_f1b8c0228b68b5 70,1099,1433,1553
+docs/index.html
+  s_0e78cfe16b9eef::t_29bdae5bfe1a17 70,1099,1433,1553
+docs/ja/index.html
+  s_0e78cfe16b9eef::t_984752bc31693e 70,1099,1433,1553
+docs/llms.txt
+  s_0e78cfe16b9eef::t_e031b895d21286 30
+.github/workflows/pages.yml
+  s_0e78cfe16b9eef::t_7690d3bbb24a34 8,56,64-65,97-102,106-107,114-116
+.gitignore
+  s_0e78cfe16b9eef::t_48d1a9c5c67d5c 22
+android/app/src/main/java/com/cozyting/app/update/UpdateConfig.kt
+  s_0e78cfe16b9eef::t_48846540fe7c6e 14,16,32
+apple/AGENTS.md
+  s_0e78cfe16b9eef::t_f314bb51b0a20f 119
+apple/CozyTingShared/Sources/CozyTingCoreKit/UpdateService.swift
+  s_0e78cfe16b9eef::t_bd11b52881dc7a 7,9-12,361,368-392,394-395,397,400-401,403-404,406-407,411
+infra/cf/README.md
+  s_0e78cfe16b9eef::t_9a8783f0c3379b 1,3,10,13-15,19-23,29,37,49,54-55,58,63-69,72-73,78-79,87-94,101-102,105-109,111,113,115,117
+infra/cf/package.json
+  s_0e78cfe16b9eef::t_0c2c03e77528a7 4,7-9
+infra/cf/src/worker.js
+  s_0e78cfe16b9eef::t_4742359add919a 2-4,7,16-17,51,55-56,147-163
+infra/cf/wrangler.toml
+  s_0e78cfe16b9eef::t_912b7705e738e4 1-4,6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fc686943d65f25bee2f80b4fcc706ebf149d20ac",
+  "prompts": {},
+  "sessions": {
+    "s_0e78cfe16b9eef": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "3be31ac4-b7c0-4ff9-94b4-e37ba00e5f8c",
+        "model": "default"
+      },
+      "human_author": "JasirVoriya <jasirvoriya@gmail.com>"
+    }
+  }
+}
