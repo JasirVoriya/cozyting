@@ -1,0 +1,19 @@
+docs/llms.txt
+  s_70e6b36d0fecde::t_2a15dec305d3d8 69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "530478a0439bb53e392fb6f54ce74cac92b67ddb",
+  "prompts": {},
+  "sessions": {
+    "s_70e6b36d0fecde": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "50e3ada6-e4f2-4692-8849-23a940bb6916",
+        "model": "unknown"
+      },
+      "human_author": "JasirVoriya <jasirvoriya@gmail.com>"
+    }
+  }
+}
