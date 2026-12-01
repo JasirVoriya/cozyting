@@ -1,0 +1,25 @@
+infra/cf/README.md
+  s_ef2be42dc9eb24::t_f950d1b98d624e 10,18-20,63,72
+infra/cf/site-overlay/download/index.html
+  s_ef2be42dc9eb24::t_ff5b751e97896b 73
+infra/cf/src/worker.js
+  s_ef2be42dc9eb24::t_21029340cfd1a6 28
+infra/cf/wrangler.toml
+  s_ef2be42dc9eb24::t_b5045f308fa424 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "968faa377c5fd3afbffdf6b1d5becbdf4deeea94",
+  "prompts": {},
+  "sessions": {
+    "s_ef2be42dc9eb24": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "6bec9684-2df0-4b3a-a2fa-5d96b6692d27",
+        "model": "unknown"
+      },
+      "human_author": "JasirVoriya <jasirvoriya@gmail.com>"
+    }
+  }
+}
