@@ -135,9 +135,13 @@ class AppLogStore(
         }
     }
 
+    /**
+     * 导出/反馈共用：读取本机全部已落盘内容（当前文件 + `.1` 备份），不做行数预截断。
+     * 体积受本地轮转上限约束（runtime/core 各约 512KB，ops 约 128KB）。
+     */
     fun buildExportText(header: String): String {
-        val runtime = readMergedRuntimeLines(maxLines = 4000)
-        val ops = readCastOpsLines(maxLines = 1000)
+        val runtime = readMergedRuntimeLines(maxLines = Int.MAX_VALUE)
+        val ops = readCastOpsLines(maxLines = Int.MAX_VALUE)
         return buildString {
             appendLine(header.trimEnd())
             appendLine()

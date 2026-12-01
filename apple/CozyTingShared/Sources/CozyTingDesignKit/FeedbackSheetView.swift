@@ -1,0 +1,319 @@
+import CozyTingCoreKit
+import SwiftUI
+#if os(macOS)
+import Darwin
+#endif
+
+/// Style B 反馈弹窗：精致设备信息卡 + 类型胶囊 + 描述 + 可选日志提交。
+public struct CozyFeedbackSheetView: View {
+    public enum Category: String, CaseIterable, Identifiable {
+        case bug
+        case compatibility
+        case feature
+        case other
+
+        public var id: String { rawValue }
+
+        fileprivate var titleKey: L10nKey {
+            switch self {
+            case .bug: return .feedbackCatBug
+            case .compatibility: return .feedbackCatCompat
+            case .feature: return .feedbackCatFeature
+            case .other: return .feedbackCatOther
+            }
+        }
+    }
+
+    public let language: AppLanguage
+    public let palette: DesignTokens.ThemePalette
+    public let appVersion: String
+    public let logManager: CozyTingLogManager?
+    public let onClose: () -> Void
+    public let onOpenIssueURL: ((URL) -> Void)?
+
+    @State private var selected: Category = .bug
+    @State private var descriptionText: String = ""
+    @State private var includeLogs: Bool = true
+    @State private var statusText: String?
+    @State private var statusIsError: Bool = false
+    @State private var submitting: Bool = false
+
+    private let env = DeviceEnvSnapshot.capture()
+
+    public init(
+        language: AppLanguage,
+        palette: DesignTokens.ThemePalette,
+        appVersion: String,
+        logManager: CozyTingLogManager? = nil,
+        onClose: @escaping () -> Void,
+        onOpenIssueURL: ((URL) -> Void)? = nil
+    ) {
+        self.language = language
+        self.palette = palette
+        self.appVersion = appVersion
+        self.logManager = logManager
+        self.onClose = onClose
+        self.onOpenIssueURL = onOpenIssueURL
+    }
+
+    private func t(_ key: L10nKey) -> String {
+        CozyTingL10n.text(key, language: language)
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
+            HStack {
+                Text(t(.feedbackDialogTitle))
+                    .font(.system(size: DesignTokens.Typography.cardTitle, weight: .bold))
+                    .foregroundStyle(palette.textPrimary)
+                Spacer()
+                Button(action: onClose) {
+                    CozyTingIconView(.close, size: 13, weight: .semibold)
+                        .foregroundStyle(palette.textSecondary)
+                        .frame(width: 26, height: 26)
+                        .background(palette.controlSurface, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
+            }
+
+            Text(t(.feedbackDialogDesc))
+                .font(.system(size: DesignTokens.Typography.micro))
+                .foregroundStyle(palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            envCard
+
+            Text(t(.feedbackCategoryLabel))
+                .font(.system(size: DesignTokens.Typography.micro, weight: .semibold))
+                .foregroundStyle(palette.textPrimary)
+
+            HStack(spacing: 6) {
+                ForEach(Category.allCases) { cat in
+                    let on = cat == selected
+                    Button {
+                        selected = cat
+                    } label: {
+                        Text(t(cat.titleKey))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(on ? palette.accent : palette.controlSurface, in: Capsule())
+                            .foregroundStyle(on ? Color.white : palette.textSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    .cozyFocusEffectDisabled()
+                }
+            }
+
+            Text(t(.feedbackDescLabel))
+                .font(.system(size: DesignTokens.Typography.micro, weight: .semibold))
+                .foregroundStyle(palette.textPrimary)
+
+            TextEditor(text: $descriptionText)
+                .font(.system(size: 13))
+                .frame(minHeight: 110)
+                .padding(6)
+                .scrollContentBackground(.hidden)
+                .background(palette.controlSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(palette.panelBorder, lineWidth: 1)
+                )
+
+            Toggle(isOn: $includeLogs) {
+                Text(t(.feedbackIncludeLogs))
+                    .font(.system(size: DesignTokens.Typography.micro))
+                    .foregroundStyle(palette.textSecondary)
+            }
+            #if os(macOS)
+            .toggleStyle(.checkbox)
+            #endif
+
+            if let statusText {
+                Text(statusText)
+                    .font(.system(size: 12))
+                    .foregroundStyle(statusIsError ? palette.statusWarning : palette.statusSuccess)
+            }
+
+            Button {
+                Task { await submit() }
+            } label: {
+                Text(submitting ? t(.feedbackSubmitting) : t(.feedbackSubmit))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(palette.accent)
+            .disabled(submitting)
+        }
+        .padding(20)
+        .frame(width: 440)
+        .background(palette.panelBg)
+    }
+
+    private var envCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(t(.feedbackEnvCardTitle))
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(palette.textTertiary)
+
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(palette.accent.opacity(0.16))
+                        .frame(width: 40, height: 40)
+                    Image(systemName: "laptopcomputer")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(env.displayName)
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(palette.textPrimary)
+                    if !env.modelLine.isEmpty,
+                       env.modelLine.caseInsensitiveCompare(env.displayName) != .orderedSame {
+                        Text(env.modelLine)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(palette.textSecondary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+
+            Divider().opacity(0.35)
+
+            envRow(t(.feedbackEnvLabelRom), env.oemRomLabel)
+            envRow(t(.feedbackEnvLabelOs), env.osLabel)
+            envRow(t(.feedbackEnvLabelApp), appVersion)
+        }
+        .padding(12)
+        .background(palette.controlSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(palette.panelBorder, lineWidth: 1)
+        )
+    }
+
+    private func envRow(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(label)
+                .font(.system(size: 11.5))
+                .foregroundStyle(palette.textTertiary)
+                .frame(width: 72, alignment: .leading)
+            Text(value)
+                .font(.system(size: 12.5))
+                .foregroundStyle(palette.textPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 2)
+    }
+
+    @MainActor
+    private func submit() async {
+        let trimmed = descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 8 else {
+            statusIsError = true
+            statusText = t(.feedbackDescTooShort)
+            return
+        }
+        submitting = true
+        statusIsError = false
+        statusText = t(.feedbackSubmitting)
+        defer { submitting = false }
+
+        let logs: String? = {
+            guard includeLogs, let logManager else { return nil }
+            return logManager.buildExportText(header: env.diagHeader(appVersion: appVersion))
+        }()
+
+        let result = await FeedbackClient.submit(
+            category: selected.rawValue,
+            description: trimmed,
+            platform: env.platform,
+            deviceName: env.displayName,
+            model: env.modelIdentifier,
+            oemRom: env.oemRomLabel,
+            osRelease: env.osLabel,
+            appVersion: appVersion,
+            logs: logs
+        )
+        switch result {
+        case .ok(let number, let url):
+            statusIsError = false
+            if let number {
+                statusText = CozyTingL10n.format(.feedbackSuccessNumbered, language: language, number)
+            } else {
+                statusText = t(.feedbackSuccess)
+            }
+            if let url, UpdateConfig.isAllowedHTTPSURL(url) {
+                onOpenIssueURL?(url)
+            }
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            onClose()
+        case .err(let message):
+            statusIsError = true
+            statusText = CozyTingL10n.format(.feedbackFailed, language: language, message)
+        }
+    }
+}
+
+/// macOS / 未来 iOS 共用的设备环境摘要（不含序列号 / 局域网 IP）。
+public struct DeviceEnvSnapshot: Sendable {
+    public let platform: String
+    public let displayName: String
+    public let modelLine: String
+    public let oemRomLabel: String
+    public let osLabel: String
+    public let modelIdentifier: String
+
+    public static func capture() -> DeviceEnvSnapshot {
+        #if os(macOS)
+        let model = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hw = hwModelIdentifier()
+        let ver = ProcessInfo.processInfo.operatingSystemVersion
+        let os = "macOS \(ver.majorVersion).\(ver.minorVersion).\(ver.patchVersion)"
+        let name = (model?.isEmpty == false ? model! : "Mac")
+        return DeviceEnvSnapshot(
+            platform: "macos",
+            displayName: name,
+            modelLine: hw,
+            oemRomLabel: "macOS",
+            osLabel: os,
+            modelIdentifier: hw
+        )
+        #else
+        let ver = ProcessInfo.processInfo.operatingSystemVersion
+        let os = "iOS \(ver.majorVersion).\(ver.minorVersion).\(ver.patchVersion)"
+        return DeviceEnvSnapshot(
+            platform: "ios",
+            displayName: "iPhone",
+            modelLine: "",
+            oemRomLabel: "iOS",
+            osLabel: os,
+            modelIdentifier: ""
+        )
+        #endif
+    }
+
+    public func diagHeader(appVersion: String) -> String {
+        """
+        === CozyTing Feedback Attachment ===
+        app_version: \(appVersion)
+        platform: \(platform)
+        device_name: \(displayName)
+        model: \(modelIdentifier)
+        oem_rom: \(oemRomLabel)
+        os: \(osLabel)
+        """
+    }
+
+    #if os(macOS)
+    private static func hwModelIdentifier() -> String {
+        var size = 0
+        sysctlbyname("hw.model", nil, &size, nil, 0)
+        var machine = [CChar](repeating: 0, count: max(size, 1))
+        sysctlbyname("hw.model", &machine, &size, nil, 0)
+        return String(cString: machine)
+    }
+    #endif
+}

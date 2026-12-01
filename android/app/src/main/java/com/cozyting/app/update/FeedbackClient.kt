@@ -1,5 +1,6 @@
 package com.cozyting.app.update
 
+import com.cozyting.app.diag.DeviceEnvInfo
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -9,16 +10,14 @@ import java.nio.charset.StandardCharsets
 
 /**
  * 用户主动反馈上报客户端：仅 POST 到 Cloudflare 边缘网关，不落本地账号体系。
+ * 设备字段与 [DeviceEnvInfo] 对齐，供 Issue 正文展示商品名与 OEM ROM。
  */
 object FeedbackClient {
 
     data class Payload(
         val category: String,
         val description: String,
-        val appVersion: String,
-        val deviceModel: String,
-        val androidRelease: String,
-        val androidSdk: Int,
+        val env: DeviceEnvInfo,
         val logs: String?,
     )
 
@@ -31,13 +30,23 @@ object FeedbackClient {
         if (!UpdateConfig.isAllowedHttpsUrl(UpdateConfig.FEEDBACK_API_URL)) {
             return Result.Err("invalid feedback url")
         }
+        val env = payload.env
         val body = JSONObject()
             .put("category", payload.category)
             .put("description", payload.description.trim())
-            .put("app_version", payload.appVersion)
-            .put("device_model", payload.deviceModel)
-            .put("android_release", payload.androidRelease)
-            .put("android_sdk", payload.androidSdk)
+            .put("platform", "android")
+            .put("app_version", env.appVersion)
+            .put("app_version_code", env.appVersionCode)
+            .put("device_name", env.displayDeviceName)
+            .put("market_name", env.marketName)
+            .put("brand", env.brand)
+            .put("manufacturer", env.manufacturer)
+            .put("model", env.modelCode)
+            .put("device_model", env.displayDeviceName) // 兼容旧 Worker 标题字段
+            .put("oem_rom", env.oemRomLabel)
+            .put("build_display", env.buildDisplay)
+            .put("android_release", env.androidRelease)
+            .put("android_sdk", env.androidSdk)
             .put("logs", payload.logs?.take(UpdateConfig.MAX_FEEDBACK_LOG_CHARS) ?: JSONObject.NULL)
             .toString()
             .toByteArray(StandardCharsets.UTF_8)

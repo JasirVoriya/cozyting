@@ -165,6 +165,25 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case sponsorSaveQR
     case sponsorSavedToast
     case aboutFooterNote
+    case feedbackDialogTitle
+    case feedbackDialogDesc
+    case feedbackEnvCardTitle
+    case feedbackEnvLabelRom
+    case feedbackEnvLabelOs
+    case feedbackEnvLabelApp
+    case feedbackCategoryLabel
+    case feedbackCatBug
+    case feedbackCatCompat
+    case feedbackCatFeature
+    case feedbackCatOther
+    case feedbackDescLabel
+    case feedbackIncludeLogs
+    case feedbackSubmit
+    case feedbackSubmitting
+    case feedbackSuccess
+    case feedbackSuccessNumbered
+    case feedbackFailed
+    case feedbackDescTooShort
 
     // Log Viewer
     case logViewerTitle
@@ -439,6 +458,25 @@ public enum CozyTingL10n {
         .sponsorSaveQR: "保存二维码",
         .sponsorSavedToast: "已保存至下载目录",
         .aboutFooterNote: "纯局域网 · 零云端 · AGPL-3.0",
+        .feedbackDialogTitle: "提交反馈",
+        .feedbackDialogDesc: "全程在应用内填写。仅在你点「提交」时出网，经边缘网关代开公开 GitHub Issue；可取消附带日志。",
+        .feedbackEnvCardTitle: "将附带的设备信息",
+        .feedbackEnvLabelRom: "系统",
+        .feedbackEnvLabelOs: "版本",
+        .feedbackEnvLabelApp: "App 版本",
+        .feedbackCategoryLabel: "类型",
+        .feedbackCatBug: "故障",
+        .feedbackCatCompat: "兼容",
+        .feedbackCatFeature: "建议",
+        .feedbackCatOther: "其他",
+        .feedbackDescLabel: "问题描述",
+        .feedbackIncludeLogs: "附带本地运行日志（可取消）",
+        .feedbackSubmit: "提交反馈",
+        .feedbackSubmitting: "正在提交…",
+        .feedbackSuccess: "已提交，感谢反馈",
+        .feedbackSuccessNumbered: "已提交 Issue #%d，感谢反馈",
+        .feedbackFailed: "提交失败：%@",
+        .feedbackDescTooShort: "请再多写几句具体现象（至少约 8 个字）",
 
         .logViewerTitle: "运行日志",
         .logViewerSummary: "%d 行 · 本地占用 %@",
@@ -652,6 +690,25 @@ public enum CozyTingL10n {
         .aboutBetaUpdatesSub: "Get early access to preview (RC) builds before stable release",
         .aboutFeedbackTitle: "Send Feedback",
         .aboutFeedbackSub: "Bugs / compatibility / ideas · one-tap GitHub Issues",
+        .feedbackDialogTitle: "Send Feedback",
+        .feedbackDialogDesc: "Fill everything in the app. Network is used only when you tap Submit; an edge gateway opens a public GitHub Issue. Logs are optional.",
+        .feedbackEnvCardTitle: "Device details to include",
+        .feedbackEnvLabelRom: "System",
+        .feedbackEnvLabelOs: "Version",
+        .feedbackEnvLabelApp: "App version",
+        .feedbackCategoryLabel: "Type",
+        .feedbackCatBug: "Bug",
+        .feedbackCatCompat: "Compat",
+        .feedbackCatFeature: "Idea",
+        .feedbackCatOther: "Other",
+        .feedbackDescLabel: "Description",
+        .feedbackIncludeLogs: "Attach local runtime logs (optional)",
+        .feedbackSubmit: "Submit",
+        .feedbackSubmitting: "Submitting…",
+        .feedbackSuccess: "Submitted — thank you",
+        .feedbackSuccessNumbered: "Submitted as Issue #%d — thank you",
+        .feedbackFailed: "Submit failed: %@",
+        .feedbackDescTooShort: "Please add a bit more detail (about 8+ characters)",
         .aboutReleasesTitle: "Releases & Changelog",
         .aboutReleasesSub: "GitHub Releases · AGPL-3.0",
         .aboutSponsorTitle: "Support CozyTing",
@@ -887,6 +944,25 @@ public enum CozyTingL10n {
         .sponsorSaveQR: "画像を保存",
         .sponsorSavedToast: "ダウンロードフォルダに保存しました",
         .aboutFooterNote: "LAN 専用 · クラウド不使用 · AGPL-3.0",
+        .feedbackDialogTitle: "フィードバックを送る",
+        .feedbackDialogDesc: "アプリ内で入力します。「送信」を押したときだけ通信し、エッジ経由で公開 GitHub Issue を作成します。ログ添付は任意です。",
+        .feedbackEnvCardTitle: "添付される端末情報",
+        .feedbackEnvLabelRom: "システム",
+        .feedbackEnvLabelOs: "バージョン",
+        .feedbackEnvLabelApp: "App バージョン",
+        .feedbackCategoryLabel: "種類",
+        .feedbackCatBug: "不具合",
+        .feedbackCatCompat: "互換",
+        .feedbackCatFeature: "提案",
+        .feedbackCatOther: "その他",
+        .feedbackDescLabel: "内容",
+        .feedbackIncludeLogs: "ローカル実行ログを添付（任意）",
+        .feedbackSubmit: "送信",
+        .feedbackSubmitting: "送信中…",
+        .feedbackSuccess: "送信しました。ありがとうございます",
+        .feedbackSuccessNumbered: "Issue #%d として送信しました。ありがとうございます",
+        .feedbackFailed: "送信失敗：%@",
+        .feedbackDescTooShort: "もう少し具体的に書いてください（目安 8 文字以上）",
 
         .logViewerTitle: "実行ログ",
         .logViewerSummary: "%d 行 · ローカル %@",

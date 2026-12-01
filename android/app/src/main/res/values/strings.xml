@@ -251,6 +251,10 @@
     <string name="feedback_dialog_title">提交反馈</string>
     <string name="feedback_dialog_desc">全程在应用内填写。仅在你点「提交」时出网，经边缘网关代开公开 GitHub Issue；可取消附带日志。</string>
     <string name="feedback_env_preview">将附带：版本 %1$s · 机型 %2$s · %3$s</string>
+    <string name="feedback_env_card_title">将附带的设备信息</string>
+    <string name="feedback_env_label_rom">系统 ROM</string>
+    <string name="feedback_env_label_android">Android</string>
+    <string name="feedback_env_label_app">App 版本</string>
     <string name="feedback_category_label">类型</string>
     <string name="feedback_cat_bug">故障</string>
     <string name="feedback_cat_compat">兼容</string>

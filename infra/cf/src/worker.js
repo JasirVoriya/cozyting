@@ -6,6 +6,7 @@
  * GET  /v1/download/latest      按 stable 渠道最新 arm64 APK 从 R2 下发（缺则回源 GitHub 302）
  * GET  /v1/download/:tag/:name  按 R2 键 android/:tag/:name 下发（缺则回源 GitHub 302）
  * POST /v1/feedback             用户主动反馈 → 代开 GitHub Issue（需 GITHUB_TOKEN）
+ * GET  /v1/feedback-logs/:id    读取反馈附带日志（存 R2；Issue 内只放链接）
  *
  * 投送业务仍纯局域网；本 Worker 仅服务「用户主动的更新检查 / 安装包下载 / 反馈」。
  */
@@ -13,10 +14,13 @@
 const GITHUB_DOWNLOAD_RE =
   /https:\/\/github\.com\/JasirVoriya\/cozyting\/releases\/download\/([^/"\s]+)\/([^/"\s]+)/g;
 
-const MAX_FEEDBACK_BODY_BYTES = 180 * 1024;
+// 日志改存 R2 后允许接近本机轮转全量（runtime/core/ops + .1）；硬顶防异常撑爆
+const MAX_FEEDBACK_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_FEEDBACK_DESC = 4000;
-const MAX_FEEDBACK_LOGS = 48_000;
+const MAX_FEEDBACK_LOGS = 1_500_000;
 const FEEDBACK_CATEGORIES = new Set(["bug", "compatibility", "feature", "other"]);
+const FEEDBACK_LOG_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const R2_FEEDBACK_LOG_PREFIX = "feedback-logs";
 
 export default {
   async fetch(request, env, ctx) {
@@ -37,6 +41,7 @@ export default {
               "GET /v1/download/latest",
               "GET /v1/download/:tag/:filename",
               "POST /v1/feedback",
+              "GET /v1/feedback-logs/:id",
             ],
           }),
         );
@@ -46,7 +51,15 @@ export default {
         if (request.method !== "POST") {
           return cors(methodNotAllowed("POST, OPTIONS"));
         }
-        return cors(await handleFeedback(request, env));
+        return cors(await handleFeedback(request, env, url.origin));
+      }
+
+      const feedbackLog = url.pathname.match(/^\/v1\/feedback-logs\/([^/]+)$/);
+      if (feedbackLog) {
+        if (request.method !== "GET" && request.method !== "HEAD") {
+          return cors(methodNotAllowed("GET, HEAD, OPTIONS"));
+        }
+        return cors(await handleFeedbackLogGet(request, env, feedbackLog[1]));
       }
 
       if (url.pathname === "/v1/update.json") {
@@ -230,7 +243,7 @@ function isSafePathSegment(value) {
   );
 }
 
-async function handleFeedback(request, env) {
+async function handleFeedback(request, env, origin) {
   if (!env.GITHUB_TOKEN) {
     return json({ error: "feedback_not_configured" }, 503);
   }
@@ -277,30 +290,76 @@ async function handleFeedback(request, env) {
   }
 
   const appVersion = sanitizeLine(data.app_version, 80);
-  const deviceModel = sanitizeLine(data.device_model, 120);
+  const appVersionCode = Number(data.app_version_code);
+  const deviceName = sanitizeLine(
+    data.device_name || data.device_model,
+    120,
+  );
+  const marketName = sanitizeLine(data.market_name, 120);
+  const brand = sanitizeLine(data.brand, 60);
+  const manufacturer = sanitizeLine(data.manufacturer, 60);
+  const modelCode = sanitizeLine(data.model || data.device_model, 80);
+  const oemRom = sanitizeLine(data.oem_rom, 160);
+  const buildDisplay = sanitizeLine(data.build_display, 160);
+  const platform = sanitizeLine(data.platform, 40) || "android";
   const androidRelease = sanitizeLine(data.android_release, 40);
   const androidSdk = Number(data.android_sdk);
   const logs = typeof data.logs === "string" ? data.logs.slice(0, MAX_FEEDBACK_LOGS) : "";
 
-  const title = `[反馈/${category}] ${deviceModel || "unknown"} · ${description.slice(0, 48)}`;
+  let logsLink = "";
+  let logsChars = 0;
+  if (logs) {
+    if (!env.RELEASES) {
+      return json({ error: "feedback_log_storage_unavailable" }, 503);
+    }
+    const logId = crypto.randomUUID();
+    const objectKey = `${R2_FEEDBACK_LOG_PREFIX}/${logId}.txt`;
+    const stored = await storeFeedbackLogs(env, objectKey, logs, {
+      category,
+      platform,
+      appVersion,
+      deviceName,
+    });
+    if (!stored.ok) {
+      return json({ error: "feedback_log_store_failed", detail: stored.detail }, 502);
+    }
+    logsChars = logs.length;
+    logsLink = `${origin}/v1/feedback-logs/${logId}`;
+  }
+
+  const titleDevice = deviceName || modelCode || "unknown";
+  const title = `[反馈/${category}] ${titleDevice} · ${description.slice(0, 48)}`;
   const body = [
     "## 用户反馈（App 内一键上报）",
     "",
     `- **类型**: \`${category}\``,
-    `- **App 版本**: ${appVersion || "n/a"}`,
-    `- **机型**: ${deviceModel || "n/a"}`,
+    `- **平台**: ${platform}`,
+    `- **App 版本**: ${appVersion || "n/a"}${Number.isFinite(appVersionCode) && appVersionCode > 0 ? ` (${appVersionCode})` : ""}`,
+    `- **设备商品名**: ${deviceName || "n/a"}`,
+    marketName ? `- **market_name**: ${marketName}` : null,
+    `- **品牌 / 型号**: ${[brand || manufacturer, modelCode].filter(Boolean).join(" · ") || "n/a"}`,
+    `- **OEM ROM**: ${oemRom || "n/a"}`,
     `- **Android**: ${androidRelease || "n/a"} (SDK ${Number.isFinite(androidSdk) ? androidSdk : "n/a"})`,
+    buildDisplay ? `- **Build.DISPLAY**: ${buildDisplay}` : null,
     "",
     "### 问题描述",
     "",
     description,
     "",
-    logs
-      ? ["### 附带日志（已截断）", "", "```text", logs, "```", ""].join("\n")
+    logsLink
+      ? [
+          "### 附带日志",
+          "",
+          `- 完整日志已存边缘对象存储（约 ${logsChars} 字符），**不内嵌正文**以免 Issue 过长。`,
+          `- 查看：${logsLink}`,
+          "",
+        ].join("\n")
       : "_未附带日志_",
     "",
-    "> 本 Issue 由 Cloudflare Worker 代开；用户无 GitHub 账号亦可提交。",
-  ].join("\n");
+    "> 本 Issue 由 Cloudflare Worker 代开；用户无 GitHub 账号亦可提交。日志链接为随机 UUID，请勿公开传播。",
+  ]
+    .filter((line) => line !== null)
+    .join("\n");
 
   const repo = env.GITHUB_REPO || "JasirVoriya/cozyting";
   const ghRes = await fetch(`https://api.github.com/repos/${repo}/issues`, {
@@ -351,9 +410,67 @@ async function handleFeedback(request, env) {
       ok: true,
       number: issue.number,
       html_url: issue.html_url,
+      logs_url: logsLink || null,
     },
     201,
   );
+}
+
+async function storeFeedbackLogs(env, objectKey, logs, meta) {
+  try {
+    await env.RELEASES.put(objectKey, logs, {
+      httpMetadata: {
+        contentType: "text/plain; charset=utf-8",
+        contentDisposition: `inline; filename="cozyting-feedback-${objectKey.split("/").pop()}"`,
+      },
+      customMetadata: {
+        category: String(meta.category || "").slice(0, 40),
+        platform: String(meta.platform || "").slice(0, 40),
+        app_version: String(meta.appVersion || "").slice(0, 80),
+        device_name: String(meta.deviceName || "").slice(0, 120),
+        stored_at: new Date().toISOString(),
+      },
+    });
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      detail: err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200),
+    };
+  }
+}
+
+async function handleFeedbackLogGet(request, env, rawId) {
+  const id = decodeURIComponent(rawId || "").trim();
+  if (!FEEDBACK_LOG_ID_RE.test(id)) {
+    return json({ error: "invalid_log_id" }, 400);
+  }
+  if (!env.RELEASES) {
+    return json({ error: "feedback_log_storage_unavailable" }, 503);
+  }
+
+  const objectKey = `${R2_FEEDBACK_LOG_PREFIX}/${id}.txt`;
+  const obj = await env.RELEASES.get(objectKey);
+  if (!obj) {
+    return json({ error: "log_not_found" }, 404);
+  }
+
+  const headers = new Headers();
+  headers.set("Content-Type", "text/plain; charset=utf-8");
+  headers.set(
+    "Content-Disposition",
+    `inline; filename="cozyting-feedback-${id}.txt"`,
+  );
+  headers.set("Cache-Control", "private, max-age=300");
+  headers.set("X-Content-Type-Options", "nosniff");
+  if (obj.size != null) {
+    headers.set("Content-Length", String(obj.size));
+  }
+
+  if (request.method === "HEAD") {
+    return new Response(null, { status: 200, headers });
+  }
+  return new Response(obj.body, { status: 200, headers });
 }
 
 function sanitizeLine(value, max) {

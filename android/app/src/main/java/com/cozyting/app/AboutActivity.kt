@@ -19,7 +19,6 @@ import android.widget.TextView
 import com.cozyting.app.compat.WindowInsetsApplyCompat
 import com.cozyting.app.ui.AppLocaleManager
 import com.cozyting.app.ui.PrefsCastSettingsStore
-import com.cozyting.app.ui.FeedbackDialogController
 import com.cozyting.app.ui.SponsorDialogController
 import com.cozyting.app.ui.UiComponents
 import com.cozyting.app.ui.UiPalette
@@ -37,6 +36,7 @@ import java.util.Date
  * 独立「关于窝爱听 / About CozyTing」二级页（Style B，支持明暗主题与三语本地化）：
  * - 顶部独立居中品牌头（App 图标 + 品牌名 + 版本号/预览标识）；
  * - 主卡片平铺无框列表：检查更新（点击原地检测或打开更新详情弹窗）、接收测试版更新开关（Switch）、版本发布与更新日志外链；
+ * - 问题反馈入口已上移至设置页顶部（[SettingsActivity]），本页不再重复；
  * - 底部展示简洁开源协议与纯局域网声明。
  */
 class AboutActivity : Activity() {
@@ -106,7 +106,6 @@ class AboutActivity : Activity() {
     private var pendingOpenDialogAfterManualCheck = false
     private var updateDialog: Dialog? = null
     private var sponsorDialog: Dialog? = null
-    private var feedbackDialog: Dialog? = null
 
     private val updateListener: (UpdateCheckState) -> Unit = { st ->
         if (!isFinishing && !isDestroyed) {
@@ -145,8 +144,6 @@ class AboutActivity : Activity() {
         updateDialog = null
         runCatching { sponsorDialog?.dismiss() }
         sponsorDialog = null
-        runCatching { feedbackDialog?.dismiss() }
-        feedbackDialog = null
         super.onDestroy()
     }
 
@@ -233,8 +230,6 @@ class AboutActivity : Activity() {
         buildCheckUpdatesRow(card)
         card.addView(divider())
         buildBetaChannelRow(card)
-        card.addView(divider())
-        buildFeedbackRow(card)
         card.addView(divider())
         buildReleasesRow(card)
         if (BuildConfig.ENABLE_SPONSOR_ENTRY) {
@@ -413,47 +408,6 @@ class AboutActivity : Activity() {
         )
     }
 
-    private fun buildFeedbackRow(card: LinearLayout) {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = UiComponents.rippleSurface(
-                fillColor = Color.TRANSPARENT,
-                radiusPx = UiComponents.dpf(this@AboutActivity, 10f),
-                rippleColor = palette.ripple,
-            )
-            setPadding(dp(2), dp(12), dp(2), dp(12))
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { showFeedbackDialog() }
-        }
-        val meta = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(8)
-            }
-        }
-        meta.addView(
-            TextView(this).apply {
-                text = getString(R.string.about_feedback_title)
-                textSize = 14f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(palette.textPrimary)
-            },
-        )
-        meta.addView(
-            TextView(this).apply {
-                text = getString(R.string.about_feedback_sub)
-                textSize = 11.5f
-                setTextColor(palette.textSecondary)
-                setPadding(0, dp(2), 0, 0)
-            },
-        )
-        row.addView(meta)
-        row.addView(chevronView())
-        card.addView(row)
-    }
-
     private fun buildReleasesRow(card: LinearLayout) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -544,13 +498,6 @@ class AboutActivity : Activity() {
         runCatching { sponsorDialog?.dismiss() }
         sponsorDialog = SponsorDialogController.show(this, palette) {
             sponsorDialog = null
-        }
-    }
-
-    private fun showFeedbackDialog() {
-        runCatching { feedbackDialog?.dismiss() }
-        feedbackDialog = FeedbackDialogController.show(this, palette) {
-            feedbackDialog = null
         }
     }
 
