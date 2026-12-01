@@ -1,0 +1,17 @@
+# CozyTing Cloudflare Edge（更新清单 / APK 下载 / 后续反馈网关）
+# 账号侧 bucket：cozyting-releases
+name = "cozyting-edge"
+main = "src/worker.js"
+compatibility_date = "2025-11-01"
+workers_dev = true
+
+[vars]
+# 公开真相源（只读）
+UPSTREAM_UPDATE_JSON = "https://raw.githubusercontent.com/JasirVoriya/cozyting/main/update.json"
+GITHUB_REPO = "JasirVoriya/cozyting"
+# R2 对象键前缀
+R2_ANDROID_PREFIX = "android"
+
+[[r2_buckets]]
+binding = "RELEASES"
+bucket_name = "cozyting-releases"

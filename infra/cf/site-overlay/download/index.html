@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>下载窝爱听（CozyTing）— 国内加速</title>
+  <meta name="description" content="通过 Cloudflare 边缘节点加速下载窝爱听（CozyTing）最新 Android APK。纯局域网投送，零账号。" />
+  <meta name="robots" content="noindex" />
+  <style>
+    :root {
+      --bg: #0f1419;
+      --fg: #f2f0ea;
+      --muted: #a8a29a;
+      --accent: #e56d48;
+      --card: #1a222c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+      background: radial-gradient(1200px 600px at 20% -10%, #243044 0%, var(--bg) 55%);
+      color: var(--fg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 32px 20px;
+    }
+    main {
+      width: min(440px, 100%);
+      background: color-mix(in srgb, var(--card) 92%, transparent);
+      border: 1px solid color-mix(in srgb, var(--fg) 12%, transparent);
+      border-radius: 20px;
+      padding: 28px 24px 24px;
+    }
+    h1 { font-size: 1.35rem; margin: 0 0 8px; font-weight: 700; }
+    p { margin: 0 0 18px; color: var(--muted); line-height: 1.55; font-size: 0.95rem; }
+    a.btn {
+      display: block;
+      text-align: center;
+      text-decoration: none;
+      background: var(--accent);
+      color: #fff;
+      font-weight: 650;
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin-bottom: 12px;
+    }
+    a.secondary {
+      display: block;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.85rem;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    code { font-size: 0.8em; color: #d6d3d1; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>下载窝爱听</h1>
+    <p>经 Cloudflare 边缘加速的最新正式版 Android 安装包（arm64）。安装后仍纯局域网投送，不经本站中转音频。</p>
+    <a class="btn" id="dl" href="#">下载最新 APK</a>
+    <a class="secondary" href="https://jasirvoriya.github.io/cozyting/">返回产品介绍</a>
+    <p style="margin-top:16px;margin-bottom:0;font-size:0.8rem;">若加速源暂不可用，将自动回退到 GitHub Releases。</p>
+  </main>
+  <script>
+    (function () {
+      // 与 Pages 同账号部署时，默认 Worker 为 cozyting-edge.<account>.workers.dev；
+      // 若自定义域名，可在此覆盖。
+      // CI 可用仓库变量 COZYTING_EDGE_BASE_URL 替换下方占位基址
+      var workerBase = "https://cozyting-edge.cozyting.workers.dev";
+      var el = document.getElementById("dl");
+      el.href = workerBase + "/v1/download/latest";
+    })();
+  </script>
+</body>
+</html>

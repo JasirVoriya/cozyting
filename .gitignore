@@ -16,6 +16,9 @@ android/hiddenapi-stubs/bin/
 .DS_Store
 .local
 .worktrees/
+.wrangler/
+infra/cf/node_modules/
+infra/cf/.wrangler/
 
 # Apple / Swift / Xcode
 apple/Frameworks/

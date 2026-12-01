@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "infra/cf/site-overlay/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -31,6 +32,8 @@ jobs:
         uses: actions/configure-pages@v5
 
       - name: Assemble static site (Landing Page + Architecture Explorer + SEO/GEO files + assets)
+        env:
+          EDGE_BASE: ${{ vars.COZYTING_EDGE_BASE_URL }}
         run: |
           mkdir -p _site/assets
           if [[ -f docs/index.html ]]; then
@@ -53,9 +56,26 @@ jobs:
           cp -r docs/assets/* _site/assets/
           touch _site/.nojekyll
 
+          # Cloudflare 镜像附加：国内加速下载页（不进 GitHub Pages SEO 主路径亦可）
+          if [[ -d infra/cf/site-overlay ]]; then
+            cp -R infra/cf/site-overlay/. _site/
+            if [[ -n "${EDGE_BASE}" && -f _site/download/index.html ]]; then
+              EDGE_BASE="${EDGE_BASE%/}"
+              # 覆盖下载页内 Worker 基址（可用仓库 Variable 覆盖默认值）
+              sed -i -E "s|(var workerBase = \")[^\"]+(\")|\1${EDGE_BASE}\2|" \
+                _site/download/index.html
+            fi
+          fi
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
+          path: _site
+
+      - name: Upload static site for Cloudflare mirror
+        uses: actions/upload-artifact@v7
+        with:
+          name: site-static
           path: _site
 
   deploy:
@@ -69,3 +89,23 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  deploy-cloudflare:
+    name: Deploy Cloudflare Pages mirror
+    needs: build
+    runs-on: ubuntu-latest
+    # 未配置 Token 时跳过，避免 fork / 未就绪仓库红灯
+    if: ${{ vars.CLOUDFLARE_ACCOUNT_ID != '' }}
+    steps:
+      - name: Download static site
+        uses: actions/download-artifact@v8
+        with:
+          name: site-static
+          path: _site
+
+      - name: Publish to Cloudflare Pages project cozyting
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy _site --project-name=cozyting --commit-dirty=true
