@@ -1,0 +1,21 @@
+android/app/src/main/java/com/cozyting/app/SettingsActivity.kt
+  s_ef2be42dc9eb24::t_1917a1fc537e0b 180-186
+design/UI_SPEC.md
+  s_ef2be42dc9eb24::t_d54685c83ff03e 61,74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ac96eb6c1391d20fa03f9ee7a20d0330be15b58c",
+  "prompts": {},
+  "sessions": {
+    "s_ef2be42dc9eb24": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "6bec9684-2df0-4b3a-a2fa-5d96b6692d27",
+        "model": "unknown"
+      },
+      "human_author": "JasirVoriya <jasirvoriya@gmail.com>"
+    }
+  }
+}
