@@ -152,6 +152,8 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case aboutCheckFailed
     case aboutBetaUpdatesTitle
     case aboutBetaUpdatesSub
+    case aboutFeedbackTitle
+    case aboutFeedbackSub
     case aboutReleasesTitle
     case aboutReleasesSub
     case aboutSponsorTitle
@@ -424,6 +426,8 @@ public enum CozyTingL10n {
         .aboutCheckFailed: "检查失败",
         .aboutBetaUpdatesTitle: "接收测试版更新",
         .aboutBetaUpdatesSub: "开启后将优先获取先行预览版（RC）",
+        .aboutFeedbackTitle: "问题反馈",
+        .aboutFeedbackSub: "故障 / 兼容实测 / 建议 · 一键提交到 GitHub Issues",
         .aboutReleasesTitle: "版本发布与更新日志",
         .aboutReleasesSub: "GitHub Releases · AGPL-3.0 开源",
         .aboutSponsorTitle: "赞赏支持",
@@ -646,6 +650,8 @@ public enum CozyTingL10n {
         .aboutCheckFailed: "Check failed",
         .aboutBetaUpdatesTitle: "Receive Beta Updates",
         .aboutBetaUpdatesSub: "Get early access to preview (RC) builds before stable release",
+        .aboutFeedbackTitle: "Send Feedback",
+        .aboutFeedbackSub: "Bugs / compatibility / ideas · one-tap GitHub Issues",
         .aboutReleasesTitle: "Releases & Changelog",
         .aboutReleasesSub: "GitHub Releases · AGPL-3.0",
         .aboutSponsorTitle: "Support CozyTing",
@@ -868,6 +874,8 @@ public enum CozyTingL10n {
         .aboutCheckFailed: "確認失敗",
         .aboutBetaUpdatesTitle: "ベータ版アップデートを受け取る",
         .aboutBetaUpdatesSub: "正式版に先駆けてプレリリース（RC）版を受け取ります",
+        .aboutFeedbackTitle: "フィードバック",
+        .aboutFeedbackSub: "不具合 / 互換 / 提案 · GitHub Issues に一発送信",
         .aboutReleasesTitle: "リリースと更新履歴",
         .aboutReleasesSub: "GitHub Releases · AGPL-3.0",
         .aboutSponsorTitle: "CozyTing を応援",

@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * 进程级 App 更新检测协调器：
  * - 单飞（single-flight）去重，避免主界面与设置页并发重复发起网络请求；
- * - 优先请求公开仓静态清单 `update.json`（支持 ETag 304），不可达时自动回退至公开仓 Releases API；
+ * - 优先请求 Cloudflare 边缘清单，其次 GitHub raw `update.json`（均支持 ETag 304），再回退 Releases API；
  * - 全部版本号比较、通道过滤与跨版本区间日志聚合均委托给 L1 Rust `NativeBridge.evaluateUpdateJson`；
  * - 严格遵守「自动检测 24h 节流」「验收包禁止自动弹窗」「零遥测」与「不打扰投送」边界。
  */
@@ -209,40 +209,48 @@ object AppUpdateManager {
         val now = clockMs()
         var primaryError: String? = null
 
-        // 1. 首选：公开分发仓静态清单 update.json（支持 ETag 304）
+        // 1–2. 边缘清单 → GitHub raw 清单（均支持 ETag 304）
         val cachedJson = settings.cachedUpdateManifestJson
         val sendEtag = if (cachedJson.isNotBlank()) settings.updateEtag.takeIf { it.isNotBlank() } else null
-        try {
-            when (val res = transport.getText(UpdateConfig.MANIFEST_PRIMARY_URL, sendEtag)) {
-                is UpdateHttpClient.FetchResult.NotModified -> {
-                    if (cachedJson.isNotBlank()) {
-                        val decision = evaluateRaw(settings, cachedJson, respectIgnored = !manual)
-                        if (decision.status != UpdateDecisionStatus.ERROR) {
-                            settings.lastUpdateCheckMs = now
-                            return UpdateCheckState.Ready(decision, now, fromCache = true)
+        val manifestUrls = listOf(
+            UpdateConfig.MANIFEST_PRIMARY_URL,
+            UpdateConfig.MANIFEST_SECONDARY_URL,
+        )
+        for ((index, manifestUrl) in manifestUrls.withIndex()) {
+            val etagForRequest = if (index == 0) sendEtag else null
+            try {
+                when (val res = transport.getText(manifestUrl, etagForRequest)) {
+                    is UpdateHttpClient.FetchResult.NotModified -> {
+                        if (cachedJson.isNotBlank()) {
+                            val decision = evaluateRaw(settings, cachedJson, respectIgnored = !manual)
+                            if (decision.status != UpdateDecisionStatus.ERROR) {
+                                settings.lastUpdateCheckMs = now
+                                return UpdateCheckState.Ready(decision, now, fromCache = true)
+                            }
                         }
                     }
-                }
-                is UpdateHttpClient.FetchResult.Ok -> {
-                    val decision = evaluateRaw(settings, res.body, respectIgnored = !manual)
-                    if (decision.status != UpdateDecisionStatus.ERROR) {
-                        settings.cachedUpdateManifestJson = res.body
-                        settings.updateEtag = res.etag.orEmpty()
-                        settings.lastUpdateCheckMs = now
-                        return UpdateCheckState.Ready(decision, now, fromCache = false)
-                    } else {
-                        primaryError = decision.error
+                    is UpdateHttpClient.FetchResult.Ok -> {
+                        val decision = evaluateRaw(settings, res.body, respectIgnored = !manual)
+                        if (decision.status != UpdateDecisionStatus.ERROR) {
+                            settings.cachedUpdateManifestJson = res.body
+                            settings.updateEtag = res.etag.orEmpty()
+                            settings.lastUpdateCheckMs = now
+                            return UpdateCheckState.Ready(decision, now, fromCache = false)
+                        } else {
+                            primaryError = decision.error
+                        }
+                    }
+                    is UpdateHttpClient.FetchResult.HttpError -> {
+                        primaryError = res.message
                     }
                 }
-                is UpdateHttpClient.FetchResult.HttpError -> {
-                    primaryError = res.message
-                }
+            } catch (e: Exception) {
+                primaryError = e.message
+                    ?: AppLocaleManager.localizedContext(context).getString(R.string.update_err_network)
             }
-        } catch (e: Exception) {
-            primaryError = e.message ?: AppLocaleManager.localizedContext(context).getString(R.string.update_err_network)
         }
 
-        // 2. 兜底：公开分发仓 GitHub Releases REST API（最近 30 条，同样支持跨版本区间日志）
+        // 3. 兜底：公开分发仓 GitHub Releases REST API（最近 30 条，同样支持跨版本区间日志）
         val locCtx = AppLocaleManager.localizedContext(context)
         try {
             when (val res = transport.getText(UpdateConfig.RELEASES_FALLBACK_API_URL, null)) {

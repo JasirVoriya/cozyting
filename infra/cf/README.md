@@ -29,6 +29,15 @@
 - `GET /v1/update.json` — 代理 GitHub 根目录 `update.json`，把 `download_url` 改写到本 Worker
 - `GET /v1/download/latest` — stable 渠道最新 arm64 APK
 - `GET /v1/download/:tag/:filename` — 指定版本；R2 未命中则 **302** 回 GitHub Releases
+- `POST /v1/feedback` — App 内一键反馈（需配置 Secret `GITHUB_TOKEN`，Issues 写权限）
+
+### 反馈 Secret
+
+```bash
+cd infra/cf
+# fine-grained PAT：仅目标仓 Issues: Read and write
+echo -n "$GITHUB_FEEDBACK_PAT" | npx wrangler secret put GITHUB_TOKEN
+```
 
 ## 本地部署
 
