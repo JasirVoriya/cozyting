@@ -6,8 +6,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -15,20 +15,22 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.widget.CheckBox
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import com.cozyting.app.BuildConfig
 import com.cozyting.app.R
 import com.cozyting.app.diag.AppLog
+import com.cozyting.app.diag.DeviceEnvInfo
 import com.cozyting.app.update.FeedbackClient
 import com.cozyting.app.update.UpdateConfig
 import java.util.concurrent.Executors
 
 /**
- * 关于页「问题反馈」弹窗：收集机型/系统/描述/可选日志，经边缘网关代开 GitHub Issue。
- * 仅用户主动点提交时出网；可预览将发送的环境信息。
+ * 「问题反馈」弹窗：精致设备环境卡 + 类型胶囊 + 描述 + 可选日志，经边缘网关代开 GitHub Issue。
+ * 仅用户主动点提交时出网。
  */
 object FeedbackDialogController {
 
@@ -56,6 +58,7 @@ object FeedbackDialogController {
         val dp = { v: Int -> UiComponents.dp(activity, v) }
         val cardRadius = UiComponents.dpf(activity, 20f)
         var selected = Category.BUG
+        val env = DeviceEnvInfo.capture()
 
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -99,21 +102,11 @@ object FeedbackDialogController {
                 textSize = 12.5f
                 setTextColor(palette.textSecondary)
                 setLineSpacing(UiComponents.dpf(activity, 2f), 1f)
-                setPadding(0, dp(8), 0, dp(10))
+                setPadding(0, dp(8), 0, dp(12))
             },
         )
 
-        val envBlock = TextView(activity).apply {
-            text = buildEnvPreview(activity)
-            textSize = 11.5f
-            setTextColor(palette.textSecondary)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            background = UiComponents.roundedDrawable(
-                fillColor = palette.controlSurface,
-                radiusPx = UiComponents.dpf(activity, 10f),
-            )
-        }
-        container.addView(envBlock)
+        container.addView(buildEnvCard(activity, palette, env, dp))
 
         container.addView(
             TextView(activity).apply {
@@ -121,7 +114,7 @@ object FeedbackDialogController {
                 textSize = 12.5f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(palette.textPrimary)
-                setPadding(0, dp(12), 0, dp(6))
+                setPadding(0, dp(14), 0, dp(6))
             },
         )
 
@@ -226,7 +219,7 @@ object FeedbackDialogController {
             ioExecutor.execute {
                 val logs = if (includeLogs.isChecked) {
                     runCatching {
-                        AppLog.exportFile(activity.applicationContext, buildDiagHeader(activity)).readText()
+                        AppLog.exportFile(activity.applicationContext, buildDiagHeader(env)).readText()
                     }.getOrNull()
                 } else {
                     null
@@ -235,10 +228,7 @@ object FeedbackDialogController {
                     FeedbackClient.Payload(
                         category = selected.id,
                         description = desc,
-                        appVersion = BuildConfig.VERSION_NAME,
-                        deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
-                        androidRelease = Build.VERSION.RELEASE.orEmpty(),
-                        androidSdk = Build.VERSION.SDK_INT,
+                        env = env,
                         logs = logs,
                     ),
                 )
@@ -296,22 +286,154 @@ object FeedbackDialogController {
         return dialog
     }
 
-    private fun buildEnvPreview(activity: Activity): String {
-        return activity.getString(
-            R.string.feedback_env_preview,
-            BuildConfig.VERSION_NAME,
-            "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
-            "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+    private fun buildEnvCard(
+        activity: Activity,
+        palette: UiPalette,
+        env: DeviceEnvInfo,
+        dp: (Int) -> Int,
+    ): View {
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiComponents.roundedDrawable(
+                fillColor = palette.controlSurface,
+                radiusPx = UiComponents.dpf(activity, 14f),
+                strokeColor = palette.panelBorder,
+                strokeWidthPx = dp(1).coerceAtLeast(1),
+            )
+            setPadding(dp(12), dp(12), dp(12), dp(10))
+        }
+
+        card.addView(
+            TextView(activity).apply {
+                text = activity.getString(R.string.feedback_env_card_title)
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(palette.textTertiary)
+                letterSpacing = 0.04f
+                setPadding(0, 0, 0, dp(10))
+            },
         )
+
+        val hero = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val iconWrap = FrameLayout(activity).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(palette.accentSoftBg)
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+                marginEnd = dp(10)
+            }
+        }
+        iconWrap.addView(
+            ImageView(activity).apply {
+                setImageResource(R.drawable.ic_ui_phone)
+                setColorFilter(palette.accent)
+                layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+            },
+        )
+        hero.addView(iconWrap)
+
+        val heroText = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        heroText.addView(
+            TextView(activity).apply {
+                text = env.displayDeviceName
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(palette.textPrimary)
+                maxLines = 2
+            },
+        )
+        val modelLine = listOf(env.brand, env.modelCode)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(" · ")
+        if (modelLine.isNotBlank() && !modelLine.equals(env.displayDeviceName, ignoreCase = true)) {
+            heroText.addView(
+                TextView(activity).apply {
+                    text = modelLine
+                    textSize = 11.5f
+                    setTextColor(palette.textSecondary)
+                    setPadding(0, dp(2), 0, 0)
+                },
+            )
+        }
+        hero.addView(heroText)
+        card.addView(hero)
+
+        card.addView(
+            View(activity).apply {
+                setBackgroundColor(palette.panelBorder)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(1).coerceAtLeast(1),
+                ).apply {
+                    topMargin = dp(12)
+                    bottomMargin = dp(8)
+                }
+            },
+        )
+
+        val rows = listOf(
+            activity.getString(R.string.feedback_env_label_rom) to env.oemRomLabel,
+            activity.getString(R.string.feedback_env_label_android) to
+                "Android ${env.androidRelease} · API ${env.androidSdk}",
+            activity.getString(R.string.feedback_env_label_app) to
+                "${env.appVersion} (${env.appVersionCode})",
+        )
+        rows.forEachIndexed { index, (label, value) ->
+            card.addView(envFactRow(activity, palette, label, value, dp, index < rows.lastIndex))
+        }
+        return card
     }
 
-    private fun buildDiagHeader(activity: Activity): String {
+    private fun envFactRow(
+        activity: Activity,
+        palette: UiPalette,
+        label: String,
+        value: String,
+        dp: (Int) -> Int,
+        withBottomPad: Boolean,
+    ): View {
+        return LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+            setPadding(0, dp(4), 0, if (withBottomPad) dp(4) else 0)
+            addView(
+                TextView(activity).apply {
+                    text = label
+                    textSize = 11.5f
+                    setTextColor(palette.textTertiary)
+                    layoutParams = LinearLayout.LayoutParams(dp(72), ViewGroup.LayoutParams.WRAP_CONTENT)
+                },
+            )
+            addView(
+                TextView(activity).apply {
+                    text = value
+                    textSize = 12.5f
+                    setTextColor(palette.textPrimary)
+                    setTypeface(null, Typeface.NORMAL)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                },
+            )
+        }
+    }
+
+    private fun buildDiagHeader(env: DeviceEnvInfo): String {
         return buildString {
             appendLine("=== CozyTing Feedback Attachment ===")
-            appendLine("app_version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-            appendLine("package: ${BuildConfig.APPLICATION_ID}")
-            appendLine("android_sdk: ${Build.VERSION.SDK_INT} (Android ${Build.VERSION.RELEASE})")
-            appendLine("device: ${Build.MANUFACTURER} ${Build.MODEL}")
+            appendLine("app_version: ${env.appVersion} (${env.appVersionCode})")
+            appendLine("device_name: ${env.displayDeviceName}")
+            appendLine("market_name: ${env.marketName.ifBlank { "-" }}")
+            appendLine("brand/model: ${env.brand} / ${env.modelCode}")
+            appendLine("oem_rom: ${env.oemRomLabel}")
+            appendLine("android: ${env.androidRelease} (API ${env.androidSdk})")
+            appendLine("build_display: ${env.buildDisplay}")
         }
     }
 }

@@ -8,7 +8,7 @@
 | 资源 | 名称 | 作用 |
 | --- | --- | --- |
 | Worker | `api` | `/v1/update.json` 改写下载链；`/v1/download/*` 从 R2 下发 |
-| R2 | `cozyting-releases` | 存放 `android/<tag>/<apk>` |
+| R2 | `cozyting-releases` | 存放 `android/<tag>/<apk>`；反馈日志为 `feedback-logs/<uuid>.txt`（前缀生命周期 **90 天**自动过期，不影响 `android/` APK） |
 | Pages | `cozyting` | 镜像仓库 `docs/` 官网（由 `.github/workflows/pages.yml` 双发） |
 
 ## 已部署地址（本账号）
@@ -29,7 +29,8 @@
 - `GET /v1/update.json` — 代理 GitHub 根目录 `update.json`，把 `download_url` 改写到本 Worker
 - `GET /v1/download/latest` — stable 渠道最新 arm64 APK
 - `GET /v1/download/:tag/:filename` — 指定版本；R2 未命中则 **302** 回 GitHub Releases
-- `POST /v1/feedback` — App 内一键反馈（需配置 Secret `GITHUB_TOKEN`，Issues 写权限）
+- `POST /v1/feedback` — App 内一键反馈（需配置 Secret `GITHUB_TOKEN`，Issues 写权限）；附带日志写入 R2（允许接近本机轮转全量，请求体硬顶 2MB / 日志字段约 1.5MB 字符），Issue 正文只放链接
+- `GET /v1/feedback-logs/:uuid` — 读取反馈日志纯文本（随机 UUID，无目录列举；`feedback-logs/` 前缀 90 天过期）
 
 ### 反馈 Secret
 

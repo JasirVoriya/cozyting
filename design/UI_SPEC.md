@@ -58,6 +58,7 @@
 
 ## 3. 独立设置页（4 张卡片分组）
 
+0. **问题反馈（设置页顶部优先入口 · Android & Apple 双端对齐）**：设置页顶栏下方、外观分区之前放置单行 Style B 入口 `问题反馈`（副标题说明故障 / 兼容 / 建议）；点击弹出反馈弹窗。弹窗顶部为精致「将附带的设备信息」卡：圆形强调色图标 + 商品名大标题（优先 `ro.product.marketname` 等跨厂商营销名，回退品牌+型号）+ 型号副行，下方键值表展示 OEM ROM（HyperOS / MIUI / ColorOS / OxygenOS / OriginOS / One UI / MagicOS / EMUI 等）、Android 版本与 API、App 版本；类型胶囊、问题描述与「附带本地运行日志」勾选逻辑不变。仅用户点「提交」时 `POST` 至边缘网关 `/v1/feedback` 代开公开 GitHub Issue；若勾选日志，客户端与日志页导出共用同一套 `buildExportText`（本机 runtime/core/ops 当前文件 + `.1` 备份全量，不做行数预截断），网关写入 R2（`feedback-logs/<uuid>.txt`，约 1.5MB 安全硬顶；前缀 90 天过期），Issue 正文**仅放短说明与下载链接**（`GET /v1/feedback-logs/<uuid>`），禁止把完整日志内嵌进 Issue。严禁静默上传、严禁第三方反馈 SDK。关于页不再重复该入口。
 1. **外观与发现**：三段式主题选择 `[跟随系统 | 浅色 | 深色]`、四段式显示语言选择 `[跟随系统 | 简体中文 | English | 日本語]`（具体语种固定以母语名称展示防止误切后无法辨认；Android 通过 `AppLocaleManager` + `LocaleCompat` 即时生效并重建页面，iOS 通过 `Localizable.xcstrings` / 系统分应用语言同步生效）、显示全部发现设备开关、重新发现设备入口。
 2. **投送与系统权限**：
    - **采集引擎（Android 专属；iOS 受沙箱模型限制由 `ReplayKit` 固定承载，不展示此分段）**：两段式切换 `[标准投屏模式 | 无感模式（无线调试）]` + 精简系统版本能力摘要（未手动选择时按系统版本自动决定默认项：**Android 13+ 默认无感模式**；Android 10–12 默认标准投屏模式以守住单 App Fail-Closed 红线）；选择无感模式且 Android 11+ 时依次展示 **捕获范围** 分段 `[单 App 隔离 | 全局媒体（显式）]`（Android 11–12 选单 App 时保留 Fail-Closed 提示）与单行 **无线调试配对** 状态入口（`已配对` / `未配对`，无需 Shizuku 等外部 App；点击直达 5 步配置向导页统一完成配对、自动/手动测试连接与低频证书重置，避免设置页入口重合与大按钮堆叠）。
@@ -76,9 +77,9 @@
      - 单张 Style B 无框分割线卡片平铺多行：
        1. `检查更新`（整行点击原地触发手动检查或弹出更新详情弹窗；右侧展示 `已是最新` / `vX.Y.Z` 胶囊 / `检测中…` + `›`）；冷启动自动检查更新默认常开（每 24h 向 Cloudflare 边缘 `update.json` 发起一次只读 HTTPS + ETag 304，失败回退 GitHub raw / Releases API；零遥测、绝不冷启动强弹窗），不提供冗余开关。
        2. `接收测试版更新`（平铺无框 Switch 开关：关闭 = 稳定版 `Stable`，开启 = 预览版 `Preview (RC)`，切换后立即基于本地缓存重算状态）。
-       3. `问题反馈`（Android `AboutActivity` / Apple `CozyAboutView` 对齐）：点击弹出 Style B 反馈弹窗——自动展示可编辑环境摘要（App 版本、机型、Android/系统版本）、类型胶囊（故障 / 兼容 / 建议 / 其他）、问题描述输入、默认勾选「附带本地运行日志」可取消；仅用户点「提交」时 `POST` 至边缘网关 `/v1/feedback`，由网关代开公开 GitHub Issue（`user-feedback` label）；成功展示 Issue 编号并可选打开网页。严禁静默上传、严禁第三方反馈 SDK。
-       4. `版本发布与更新日志`（外链打开公开 GitHub Releases 页面）。
-       5. `赞赏支持`（由构建开关 `ENABLE_SPONSOR_ENTRY` 控制，开源直装发行版默认开启；严禁引入第三方支付 SDK、统计埋点或弹窗推销）：点击弹出 Style B 纯静态赞赏弹窗，明确声明所有功能永久免费开源、纯属自愿，提供支付宝直达外链以及本地打包的微信赞赏码 / 支付宝收款码（Android 通过 API 29+ 原生 `MediaStore` 一键保存至相册、无需存储权限）；**iOS 端平台边界**：自签/开源 IPA 分发版在 `AboutView` 对等提供 `.sheet` 纯静态赞赏卡片（使用 `PHPhotoLibrary` / `ShareLink` 保存二维码），App Store 商店分发版受 App Store Review Guidelines 3.1.1 约束默认通过编译开关关闭外部赞赏入口。
+       3. `版本发布与更新日志`（外链打开公开 GitHub Releases 页面）。
+       4. `赞赏支持`（由构建开关 `ENABLE_SPONSOR_ENTRY` 控制，开源直装发行版默认开启；严禁引入第三方支付 SDK、统计埋点或弹窗推销）：点击弹出 Style B 纯静态赞赏弹窗，明确声明所有功能永久免费开源、纯属自愿，提供支付宝直达外链以及本地打包的微信赞赏码 / 支付宝收款码（Android 通过 API 29+ 原生 `MediaStore` 一键保存至相册、无需存储权限）；**iOS 端平台边界**：自签/开源 IPA 分发版在 `AboutView` 对等提供 `.sheet` 纯静态赞赏卡片（使用 `PHPhotoLibrary` / `ShareLink` 保存二维码），App Store 商店分发版受 App Store Review Guidelines 3.1.1 约束默认通过编译开关关闭外部赞赏入口。
+       - 注：`问题反馈` 入口已上移至设置页顶部（见本节第 0 条），关于页不再重复。
      - 底部居中展示极轻开源与纯局域网声明（`纯局域网 · 零云端 · AGPL-3.0`；投送仍零云端，更新检查 / 安装包下载 / 用户主动反馈允许出网至公开边缘网关）。
    - **Style B 更新详情弹窗（Android `Dialog` / iOS `.sheet`）**：消费 L1 Rust `cozyting_update_evaluate_json` 返回的 `(current_version, target_version]` **跨版本区间更新日志**——相邻版本直出条目，跨多版本升级按新到旧分节展示各版本变更（版本胶囊 + 预览徽标 + 右对齐发布日期；正式版自动过滤已被汇总覆盖的中间 RC）；**更新日志结构化渲染（双端同步）**：L1 Rust `clean_release_notes` 保留列表嵌套缩进，客户端严禁裸露原始 Markdown 符号，须将 `> ` 摘要渲染为左侧带语义色条的导语块、将 `### Added / Changed / Fixed / Removed / Security` 映射为三语语义色分组徽标（`新增 / 优化与变更 / 问题修复 / 移除 / 安全`）、将父级功能点加粗提亮（`textPrimary`）并以左侧细竖线缩进承接子级说明（`textSecondary`）、并将行内 `**加粗**` / `` `code` `` / `[文案](url)` 转为原生富文本（Android 由零依赖 `ChangelogMarkdownRenderer` + `SpannableStringBuilder` 渲染，iOS SwiftUI 使用对应块级 `VStack` + `AttributedString` 渲染）；中部更新日志滚动区必须硬性限高（`≤ 260dp/pt` 且 `≤ 屏高 40%`，并开启垂直边缘渐隐提示可滚动；Android 通过自定义 `MaxHeightScrollView` 在 `onMeasure()` 首轮即完成钳制，iOS SwiftUI 使用 `ScrollView { ... }.frame(maxHeight: 260)`），确保长日志绝不将底部操作按钮顶出屏幕；Android 支持应用内流式下载（`4dp` 胶囊进度条）+ 强制 SHA-256 与签名证书双重校验 + `FileProvider` 调起系统安装，并保留「前往浏览器下载」「稍后提醒」「跳过此版本」；iOS App Store 分发版走商店更新、自签/IPA 分发版跳转 Safari 打开 Release 页。
 

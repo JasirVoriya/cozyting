@@ -251,6 +251,10 @@
     <string name="feedback_dialog_title">Send Feedback</string>
     <string name="feedback_dialog_desc">Fill everything in the app. Network is used only when you tap Submit; an edge gateway opens a public GitHub Issue for you. Logs are optional.</string>
     <string name="feedback_env_preview">Will include: version %1$s · device %2$s · %3$s</string>
+    <string name="feedback_env_card_title">Device details to include</string>
+    <string name="feedback_env_label_rom">OEM ROM</string>
+    <string name="feedback_env_label_android">Android</string>
+    <string name="feedback_env_label_app">App version</string>
     <string name="feedback_category_label">Type</string>
     <string name="feedback_cat_bug">Bug</string>
     <string name="feedback_cat_compat">Compat</string>

@@ -40,11 +40,15 @@ object UpdateConfig {
     const val CONNECT_TIMEOUT_MS = 8_000
     const val READ_TIMEOUT_MS = 12_000
     const val DOWNLOAD_READ_TIMEOUT_MS = 25_000
-    const val FEEDBACK_READ_TIMEOUT_MS = 20_000
+    const val FEEDBACK_READ_TIMEOUT_MS = 45_000
     const val MAX_REDIRECTS = 5
     const val MAX_MANIFEST_BYTES = 512 * 1024 // 512 KB 上限，防异常响应 OOM
     const val MAX_APK_BYTES = 128L * 1024L * 1024L // 128 MB 安全上限
-    const val MAX_FEEDBACK_LOG_CHARS = 48_000
+    /**
+     * 反馈附带日志安全上限（字符）。本机轮转合计约 ≤1.1MB，此处留余量；
+     * 仅作异常兜底，正常路径与日志页导出共用 [com.cozyting.app.diag.AppLogStore.buildExportText] 全量内容。
+     */
+    const val MAX_FEEDBACK_LOG_CHARS = 1_500_000
 
     /**
      * 强制 HTTPS 校验：尽管 Manifest 为局域网音箱保留 `usesCleartextTraffic="true"`，

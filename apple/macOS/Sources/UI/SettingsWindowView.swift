@@ -19,6 +19,7 @@ public struct SettingsWindowView: View {
     @State private var customDelayFeedback: String?
     @State private var showLogViewer: Bool = false
     @State private var showAboutSheet: Bool = false
+    @State private var showFeedbackSheet: Bool = false
     @State private var logSizeLabel: String = "0 B"
     @State private var updateState: UpdateCheckState = .idle
     @State private var betaUpdatesEnabled: Bool = false
@@ -74,6 +75,35 @@ public struct SettingsWindowView: View {
             .ignoresSafeArea()
 
             Form {
+                // Top: Feedback entry (mirrors Android Settings)
+                Section {
+                    Button {
+                        showFeedbackSheet = true
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "bubble.left.and.exclamationmark.bubble.right.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(palette.accent)
+                                .frame(width: 28, height: 28)
+                                .background(palette.accent.opacity(0.14), in: Circle())
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(t(.aboutFeedbackTitle))
+                                    .foregroundStyle(palette.textPrimary)
+                                Text(t(.aboutFeedbackSub))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                }
+
                 // Section 1: Appearance & Discovery
                 Section(t(.settingsSectionAppearance)) {
                     Picker(t(.settingsThemeTitle), selection: Binding(
@@ -482,6 +512,18 @@ public struct SettingsWindowView: View {
                 onSaveWeChatQR: { saveBundledQRToDownloads(named: "wechat-tip", outName: "cozyting-wechat-tip.png") },
                 onSaveAlipayQR: { saveBundledQRToDownloads(named: "alipay-tip", outName: "cozyting-alipay-tip.png") },
                 onClose: { showAboutSheet = false }
+            )
+        }
+        .sheet(isPresented: $showFeedbackSheet) {
+            CozyFeedbackSheetView(
+                language: lang,
+                palette: palette,
+                appVersion: appVersion,
+                logManager: coordinator.logManager,
+                onClose: { showFeedbackSheet = false },
+                onOpenIssueURL: { url in
+                    NSWorkspace.shared.open(url)
+                }
             )
         }
     }

@@ -44,6 +44,7 @@ import com.cozyting.app.diag.AppLogStore
 import com.cozyting.app.diag.LogViewerActivity
 import com.cozyting.app.ui.AppLanguage
 import com.cozyting.app.ui.AppLocaleManager
+import com.cozyting.app.ui.FeedbackDialogController
 import com.cozyting.app.ui.PrefsCastSettingsStore
 import com.cozyting.app.ui.ThemeMode
 import com.cozyting.app.ui.UiComponents
@@ -82,6 +83,7 @@ class SettingsActivity : Activity() {
     private var localProbeStatus: TextView? = null
     private var localProbeBtn: TextView? = null
     private var quickTileDialog: Dialog? = null
+    private var feedbackDialog: Dialog? = null
     private var devicesChanged = false
     private var triggerDiscover = false
     private val updateListener: (UpdateCheckState) -> Unit = {
@@ -126,6 +128,8 @@ class SettingsActivity : Activity() {
         AppUpdateManager.removeListener(updateListener)
         main.removeCallbacks(probeTicker)
         runCatching { quickTileDialog?.dismiss() }
+        runCatching { feedbackDialog?.dismiss() }
+        feedbackDialog = null
         super.onDestroy()
     }
 
@@ -172,6 +176,12 @@ class SettingsActivity : Activity() {
             },
         )
         root.addView(topBar)
+
+        // —— 顶部：问题反馈（优先可达，Style B 单行入口） ——
+        val feedbackCard = UiComponents.panelCard(this, palette, padDp = 4)
+        feedbackCard.addView(buildFeedbackEntryRow())
+        root.addView(feedbackCard)
+        root.addView(spacer(12))
 
         // —— 卡片 1：外观与发现 ——
         root.addView(UiComponents.sectionTitle(this, palette, getString(R.string.settings_section_appearance)))
@@ -1131,6 +1141,71 @@ class SettingsActivity : Activity() {
             Intent(this, WirelessDebugGuideActivity::class.java)
                 .putExtra(WirelessDebugGuideActivity.EXTRA_AUTO_VERIFY, autoVerify),
         )
+    }
+
+    private fun buildFeedbackEntryRow(): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiComponents.rippleSurface(
+                fillColor = Color.TRANSPARENT,
+                radiusPx = UiComponents.dpf(this@SettingsActivity, 10f),
+                rippleColor = palette.ripple,
+            )
+            setPadding(dp(10), dp(12), dp(10), dp(12))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showFeedbackDialog() }
+        }
+        row.addView(
+            ImageView(this).apply {
+                setImageResource(R.drawable.ic_ui_info)
+                setColorFilter(palette.accent)
+                background = UiComponents.roundedDrawable(palette.accentSoftBg, UiComponents.dpf(this@SettingsActivity, 999f))
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+                    marginEnd = dp(10)
+                }
+            },
+        )
+        val meta = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+        }
+        meta.addView(
+            TextView(this).apply {
+                text = getString(R.string.about_feedback_title)
+                textSize = 14.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(palette.textPrimary)
+            },
+        )
+        meta.addView(
+            TextView(this).apply {
+                text = getString(R.string.about_feedback_sub)
+                textSize = 11.5f
+                setTextColor(palette.textSecondary)
+                setPadding(0, dp(2), 0, 0)
+            },
+        )
+        row.addView(meta)
+        row.addView(
+            ImageView(this).apply {
+                setImageResource(R.drawable.ic_ui_chevron_right)
+                setColorFilter(palette.textTertiary)
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16))
+            },
+        )
+        return row
+    }
+
+    private fun showFeedbackDialog() {
+        runCatching { feedbackDialog?.dismiss() }
+        feedbackDialog = FeedbackDialogController.show(this, palette) {
+            feedbackDialog = null
+        }
     }
 
     private fun buildAboutAndUpdateCard(card: LinearLayout) {

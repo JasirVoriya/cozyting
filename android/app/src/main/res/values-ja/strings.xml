@@ -251,6 +251,10 @@
     <string name="feedback_dialog_title">フィードバックを送る</string>
     <string name="feedback_dialog_desc">アプリ内で入力します。「送信」を押したときだけ通信し、エッジ経由で公開 GitHub Issue を作成します。ログ添付は任意です。</string>
     <string name="feedback_env_preview">添付予定：バージョン %1$s · 端末 %2$s · %3$s</string>
+    <string name="feedback_env_card_title">添付される端末情報</string>
+    <string name="feedback_env_label_rom">メーカー ROM</string>
+    <string name="feedback_env_label_android">Android</string>
+    <string name="feedback_env_label_app">App バージョン</string>
     <string name="feedback_category_label">種類</string>
     <string name="feedback_cat_bug">不具合</string>
     <string name="feedback_cat_compat">互換</string>

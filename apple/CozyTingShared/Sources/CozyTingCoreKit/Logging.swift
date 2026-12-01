@@ -363,9 +363,10 @@ public final class CozyTingLogManager: @unchecked Sendable {
         }
     }
 
+    /// 导出/反馈共用：读取本机全部已落盘内容，不做行数预截断。
     public func buildExportText(header: String) -> String {
-        let runtime = readMergedRuntimeLines(maxLines: 4000)
-        let ops = readCastOpsLines(maxLines: 1000)
+        let runtime = readMergedRuntimeLines(maxLines: .max)
+        let ops = readCastOpsLines(maxLines: .max)
         var lines: [String] = []
         lines.append(header.trimmingCharacters(in: .newlines))
         lines.append("")
