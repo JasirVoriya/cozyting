@@ -1,0 +1,21 @@
+CHANGELOG.md
+  s_0e78cfe16b9eef::t_7c5d5727b2a744 11-26
+android/app/build.gradle.kts
+  s_0e78cfe16b9eef::t_e78582f0886537 31-32
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "143c86b1a5f1321f433637d9c65493c1a6d7c1ac",
+  "prompts": {},
+  "sessions": {
+    "s_0e78cfe16b9eef": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "3be31ac4-b7c0-4ff9-94b4-e37ba00e5f8c",
+        "model": "unknown"
+      },
+      "human_author": "JasirVoriya <jasirvoriya@gmail.com>"
+    }
+  }
+}
