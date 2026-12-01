@@ -7,7 +7,7 @@
 
 | 资源 | 名称 | 作用 |
 | --- | --- | --- |
-| Worker | `cozyting-edge` | `/v1/update.json` 改写下载链；`/v1/download/*` 从 R2 下发 |
+| Worker | `api` | `/v1/update.json` 改写下载链；`/v1/download/*` 从 R2 下发 |
 | R2 | `cozyting-releases` | 存放 `android/<tag>/<apk>` |
 | Pages | `cozyting` | 镜像仓库 `docs/` 官网（由 `.github/workflows/pages.yml` 双发） |
 
@@ -15,9 +15,9 @@
 
 | 用途 | URL |
 | --- | --- |
-| Worker | https://cozyting-edge.cozyting.workers.dev |
-| 更新清单 | https://cozyting-edge.cozyting.workers.dev/v1/update.json |
-| 最新 APK | https://cozyting-edge.cozyting.workers.dev/v1/download/latest |
+| Worker | https://api.cozyting.workers.dev |
+| 更新清单 | https://api.cozyting.workers.dev/v1/update.json |
+| 最新 APK | https://api.cozyting.workers.dev/v1/download/latest |
 | Pages 镜像 | https://cozyting.pages.dev |
 | 国内加速下载页 | https://cozyting.pages.dev/download/ |
 
@@ -60,7 +60,7 @@ npx wrangler r2 object put "cozyting-releases/android/${TAG}/${FILE}" \
 | --- | --- |
 | `CLOUDFLARE_ACCOUNT_ID`（**Actions Variable**） | `313a7c36e84108915074a628c89dfef4` |
 | `CLOUDFLARE_API_TOKEN`（**Actions Secret**） | API Token：Workers Scripts Edit、Workers R2 Storage Edit、Account · Cloudflare Pages · Edit |
-| `COZYTING_EDGE_BASE_URL`（可选 Variable） | 默认已写入下载页：`https://cozyting-edge.cozyting.workers.dev` |
+| `COZYTING_EDGE_BASE_URL`（可选 Variable） | 默认已写入下载页：`https://api.cozyting.workers.dev` |
 
 发版流水线在创建 GitHub Release 后，会把签名 APK 同步到 R2。  
 Pages 流水线在部署 GitHub Pages 的同时，将同一 `_site` 推到 Cloudflare Pages 项目 `cozyting`。
@@ -69,6 +69,6 @@ Pages 流水线在部署 GitHub Pages 的同时，将同一 `_site` 推到 Cloud
 
 将 `UpdateConfig.MANIFEST_PRIMARY_URL` 指到：
 
-`https://cozyting-edge.cozyting.workers.dev/v1/update.json`
+`https://api.cozyting.workers.dev/v1/update.json`
 
 并保留现有 GitHub raw 为兜底。下载 URL 以清单为准（已改写），SHA-256 / 签名校验逻辑不变。
