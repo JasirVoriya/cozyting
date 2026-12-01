@@ -3,6 +3,7 @@ package com.cozyting.app.ui
 import android.app.Activity
 import android.app.Dialog
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -16,6 +17,7 @@ import android.view.ViewGroup
 import android.view.Window
 import android.widget.CheckBox
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -25,11 +27,12 @@ import com.cozyting.app.R
 import com.cozyting.app.diag.AppLog
 import com.cozyting.app.diag.DeviceEnvInfo
 import com.cozyting.app.update.FeedbackClient
+import com.cozyting.app.update.FeedbackMediaEncoder
 import com.cozyting.app.update.UpdateConfig
 import java.util.concurrent.Executors
 
 /**
- * 「问题反馈」弹窗：精致设备环境卡 + 类型胶囊 + 描述 + 可选日志，经边缘网关代开 GitHub Issue。
+ * 「问题反馈」弹窗：精致设备环境卡 + 类型胶囊 + 描述 + 可选截图/日志，经边缘网关代开 GitHub Issue。
  * 仅用户主动点提交时出网。
  */
 object FeedbackDialogController {
@@ -39,6 +42,9 @@ object FeedbackDialogController {
     }
     private val main = Handler(Looper.getMainLooper())
 
+    @Volatile
+    private var imageDelivery: ((List<Uri>) -> Unit)? = null
+
     private enum class Category(val id: String, val titleRes: Int) {
         BUG("bug", R.string.feedback_cat_bug),
         COMPAT("compatibility", R.string.feedback_cat_compat),
@@ -46,9 +52,20 @@ object FeedbackDialogController {
         OTHER("other", R.string.feedback_cat_other),
     }
 
+    private data class PickedImage(
+        val uri: Uri,
+        val thumb: android.graphics.Bitmap?,
+    )
+
+    /** 由宿主 Activity 的 onActivityResult 转发多选图片 URI。 */
+    fun deliverPickedImages(uris: List<Uri>) {
+        imageDelivery?.invoke(uris)
+    }
+
     fun show(
         activity: Activity,
         palette: UiPalette,
+        onRequestPickImages: (maxRemaining: Int) -> Unit,
         onDismissed: () -> Unit = {},
     ): Dialog {
         val dialog = Dialog(activity)
@@ -59,6 +76,7 @@ object FeedbackDialogController {
         val cardRadius = UiComponents.dpf(activity, 20f)
         var selected = Category.BUG
         val env = DeviceEnvInfo.capture()
+        val pickedImages = mutableListOf<PickedImage>()
 
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -178,6 +196,143 @@ object FeedbackDialogController {
         }
         container.addView(input)
 
+        container.addView(
+            TextView(activity).apply {
+                text = activity.getString(
+                    R.string.feedback_screenshots_label,
+                    UpdateConfig.MAX_FEEDBACK_MEDIA_ITEMS,
+                )
+                textSize = 12.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(palette.textPrimary)
+                setPadding(0, dp(12), 0, dp(6))
+            },
+        )
+        container.addView(
+            TextView(activity).apply {
+                text = activity.getString(R.string.feedback_screenshots_hint)
+                textSize = 11.5f
+                setTextColor(palette.textTertiary)
+                setPadding(0, 0, 0, dp(6))
+            },
+        )
+
+        val mediaRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val mediaScroll = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(mediaRow)
+        }
+        container.addView(mediaScroll)
+
+        fun refreshMediaRow() {
+            mediaRow.removeAllViews()
+            val thumbSize = dp(64)
+            pickedImages.forEachIndexed { index, item ->
+                val wrap = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(thumbSize, thumbSize).apply {
+                        marginEnd = dp(8)
+                    }
+                    background = UiComponents.roundedDrawable(
+                        fillColor = palette.controlSurface,
+                        radiusPx = UiComponents.dpf(activity, 10f),
+                        strokeColor = palette.panelBorder,
+                        strokeWidthPx = dp(1).coerceAtLeast(1),
+                    )
+                }
+                wrap.addView(
+                    ImageView(activity).apply {
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        setImageBitmap(item.thumb)
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                    },
+                )
+                wrap.addView(
+                    TextView(activity).apply {
+                        text = "×"
+                        textSize = 12f
+                        setTextColor(Color.WHITE)
+                        gravity = Gravity.CENTER
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(0xCC000000.toInt())
+                        }
+                        layoutParams = FrameLayout.LayoutParams(dp(20), dp(20)).apply {
+                            gravity = Gravity.TOP or Gravity.END
+                            setMargins(0, dp(4), dp(4), 0)
+                        }
+                        isClickable = true
+                        setOnClickListener {
+                            pickedImages.removeAt(index)
+                            refreshMediaRow()
+                        }
+                    },
+                )
+                mediaRow.addView(wrap)
+            }
+            if (pickedImages.size < UpdateConfig.MAX_FEEDBACK_MEDIA_ITEMS) {
+                val add = TextView(activity).apply {
+                    text = "+"
+                    textSize = 22f
+                    gravity = Gravity.CENTER
+                    setTextColor(palette.accent)
+                    background = UiComponents.roundedDrawable(
+                        fillColor = palette.controlSurface,
+                        radiusPx = UiComponents.dpf(activity, 10f),
+                        strokeColor = palette.panelBorder,
+                        strokeWidthPx = dp(1).coerceAtLeast(1),
+                    )
+                    layoutParams = LinearLayout.LayoutParams(thumbSize, thumbSize)
+                    isClickable = true
+                    isFocusable = true
+                    contentDescription = activity.getString(R.string.feedback_screenshots_add)
+                    setOnClickListener {
+                        val remain = UpdateConfig.MAX_FEEDBACK_MEDIA_ITEMS - pickedImages.size
+                        if (remain > 0) onRequestPickImages(remain)
+                    }
+                }
+                mediaRow.addView(add)
+            }
+        }
+        refreshMediaRow()
+
+        val localDelivery: (List<Uri>) -> Unit = delivery@{ uris ->
+            if (activity.isFinishing || activity.isDestroyed || !dialog.isShowing) return@delivery
+            val remain = UpdateConfig.MAX_FEEDBACK_MEDIA_ITEMS - pickedImages.size
+            if (remain <= 0) return@delivery
+            val accepted = uris.filter { uri ->
+                pickedImages.none { it.uri == uri }
+            }.take(remain)
+            if (accepted.isEmpty()) return@delivery
+            accepted.forEach { uri ->
+                val thumb = runCatching {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    activity.contentResolver.openInputStream(uri)?.use {
+                        BitmapFactory.decodeStream(it, null, bounds)
+                    }
+                    var sample = 1
+                    while ((bounds.outWidth / sample) > 256 || (bounds.outHeight / sample) > 256) {
+                        sample *= 2
+                    }
+                    activity.contentResolver.openInputStream(uri)?.use { again ->
+                        BitmapFactory.decodeStream(
+                            again,
+                            null,
+                            BitmapFactory.Options().apply { inSampleSize = sample },
+                        )
+                    }
+                }.getOrNull()
+                pickedImages.add(PickedImage(uri, thumb))
+            }
+            refreshMediaRow()
+        }
+        imageDelivery = localDelivery
+
         val includeLogs = CheckBox(activity).apply {
             text = activity.getString(R.string.feedback_include_logs)
             setTextColor(palette.textSecondary)
@@ -216,6 +371,7 @@ object FeedbackDialogController {
             status.text = activity.getString(R.string.feedback_submitting)
             submit.alpha = 0.55f
 
+            val imageUris = pickedImages.map { it.uri }
             ioExecutor.execute {
                 val logs = if (includeLogs.isChecked) {
                     runCatching {
@@ -224,12 +380,16 @@ object FeedbackDialogController {
                 } else {
                     null
                 }
+                val media = imageUris.mapNotNull { uri ->
+                    FeedbackMediaEncoder.encode(activity.applicationContext, uri)
+                }
                 val result = FeedbackClient.submit(
                     FeedbackClient.Payload(
                         category = selected.id,
                         description = desc,
                         env = env,
                         logs = logs,
+                        media = media,
                     ),
                 )
                 main.post {
@@ -274,7 +434,14 @@ object FeedbackDialogController {
             )
         }
         dialog.setContentView(scroll)
-        dialog.setOnDismissListener { onDismissed() }
+        dialog.setOnDismissListener {
+            if (imageDelivery === localDelivery) {
+                imageDelivery = null
+            }
+            pickedImages.forEach { it.thumb?.recycle() }
+            pickedImages.clear()
+            onDismissed()
+        }
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)

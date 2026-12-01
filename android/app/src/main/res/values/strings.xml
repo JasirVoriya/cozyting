@@ -250,7 +250,7 @@
     <string name="about_sponsor_title">赞赏支持</string>
     <string name="about_sponsor_sub">请作者喝杯热茶 · 开源免费、纯属自愿</string>
     <string name="feedback_dialog_title">提交反馈</string>
-    <string name="feedback_dialog_desc">全程在应用内填写。仅在你点「提交」时出网，经边缘网关代开公开 GitHub Issue；可取消附带日志。</string>
+    <string name="feedback_dialog_desc">全程在应用内填写。仅在你点「提交」时出网，经边缘网关代开公开 GitHub Issue；可附带截图与日志。</string>
     <string name="feedback_env_preview">将附带：版本 %1$s · 机型 %2$s · %3$s</string>
     <string name="feedback_env_card_title">将附带的设备信息</string>
     <string name="feedback_env_label_rom">系统 ROM</string>
@@ -264,6 +264,9 @@
     <string name="feedback_desc_label">问题描述</string>
     <string name="feedback_desc_hint">请描述现象、复现步骤与期望结果…</string>
     <string name="feedback_include_logs">附带本地运行日志（可取消）</string>
+    <string name="feedback_screenshots_label">截图（可选，最多 %1$d 张）</string>
+    <string name="feedback_screenshots_hint">权限页、报错弹窗或音箱状态等截图有助于更快定位问题</string>
+    <string name="feedback_screenshots_add">添加截图</string>
     <string name="feedback_submit">提交反馈</string>
     <string name="feedback_submitting">正在提交…</string>
     <string name="feedback_success">已提交，感谢反馈</string>

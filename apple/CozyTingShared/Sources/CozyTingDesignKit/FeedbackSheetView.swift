@@ -1,10 +1,14 @@
 import CozyTingCoreKit
+import PhotosUI
 import SwiftUI
 #if os(macOS)
+import AppKit
 import Darwin
+#elseif os(iOS)
+import UIKit
 #endif
 
-/// Style B 反馈弹窗：精致设备信息卡 + 类型胶囊 + 描述 + 可选日志提交。
+/// Style B 反馈弹窗：精致设备信息卡 + 类型胶囊 + 描述 + 可选截图/日志提交。
 public struct CozyFeedbackSheetView: View {
     public enum Category: String, CaseIterable, Identifiable {
         case bug
@@ -37,8 +41,16 @@ public struct CozyFeedbackSheetView: View {
     @State private var statusText: String?
     @State private var statusIsError: Bool = false
     @State private var submitting: Bool = false
+    @State private var pickerItems: [PhotosPickerItem] = []
+    @State private var shots: [SelectedShot] = []
 
     private let env = DeviceEnvSnapshot.capture()
+
+    private struct SelectedShot: Identifiable {
+        let id: UUID
+        let preview: Data
+        let media: FeedbackClient.MediaItem
+    }
 
     public init(
         language: AppLanguage,
@@ -121,6 +133,17 @@ public struct CozyFeedbackSheetView: View {
                         .stroke(palette.panelBorder, lineWidth: 1)
                 )
 
+            Text(CozyTingL10n.format(.feedbackScreenshotsLabel, language: language, FeedbackMediaCodec.maxItems))
+                .font(.system(size: DesignTokens.Typography.micro, weight: .semibold))
+                .foregroundStyle(palette.textPrimary)
+
+            Text(t(.feedbackScreenshotsHint))
+                .font(.system(size: 11.5))
+                .foregroundStyle(palette.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            screenshotStrip
+
             Toggle(isOn: $includeLogs) {
                 Text(t(.feedbackIncludeLogs))
                     .font(.system(size: DesignTokens.Typography.micro))
@@ -149,6 +172,93 @@ public struct CozyFeedbackSheetView: View {
         .padding(20)
         .frame(width: 440)
         .background(palette.panelBg)
+        .onChange(of: pickerItems) { newItems in
+            Task { await ingestPickerItems(newItems) }
+        }
+    }
+
+    private var screenshotStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(shots) { shot in
+                    ZStack(alignment: .topTrailing) {
+                        if let img = platformImage(from: shot.preview) {
+                            img
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 64, height: 64)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(palette.panelBorder, lineWidth: 1)
+                                )
+                        }
+                        Button {
+                            shots.removeAll { $0.id == shot.id }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 18, height: 18)
+                                .background(Color.black.opacity(0.7), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(4)
+                        .accessibilityLabel(t(.feedbackScreenshotsRemove))
+                    }
+                }
+
+                if shots.count < FeedbackMediaCodec.maxItems {
+                    PhotosPicker(
+                        selection: $pickerItems,
+                        maxSelectionCount: FeedbackMediaCodec.maxItems - shots.count,
+                        matching: .images
+                    ) {
+                        Text("+")
+                            .font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(palette.accent)
+                            .frame(width: 64, height: 64)
+                            .background(palette.controlSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(palette.panelBorder, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .cozyFocusEffectDisabled()
+                    .accessibilityLabel(t(.feedbackScreenshotsAdd))
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func ingestPickerItems(_ items: [PhotosPickerItem]) async {
+        guard !items.isEmpty else { return }
+        defer { pickerItems = [] }
+        let room = FeedbackMediaCodec.maxItems - shots.count
+        guard room > 0 else { return }
+        var appended: [SelectedShot] = []
+        for item in items.prefix(room) {
+            guard let data = try? await item.loadTransferable(type: Data.self),
+                  let media = FeedbackMediaCodec.encodeImageData(data) else {
+                continue
+            }
+            appended.append(SelectedShot(id: UUID(), preview: data, media: media))
+        }
+        shots.append(contentsOf: appended)
+    }
+
+    private func platformImage(from data: Data) -> Image? {
+        #if os(macOS)
+        guard let ns = NSImage(data: data) else { return nil }
+        return Image(nsImage: ns)
+        #elseif os(iOS)
+        guard let ui = UIImage(data: data) else { return nil }
+        return Image(uiImage: ui)
+        #else
+        return nil
+        #endif
     }
 
     private var envCard: some View {
@@ -226,6 +336,7 @@ public struct CozyFeedbackSheetView: View {
             return logManager.buildExportText(header: env.diagHeader(appVersion: appVersion))
         }()
 
+        let media = shots.map(\.media)
         let result = await FeedbackClient.submit(
             category: selected.rawValue,
             description: trimmed,
@@ -235,7 +346,8 @@ public struct CozyFeedbackSheetView: View {
             oemRom: env.oemRomLabel,
             osRelease: env.osLabel,
             appVersion: appVersion,
-            logs: logs
+            logs: logs,
+            media: media
         )
         switch result {
         case .ok(let number, let url, _, _, _):
