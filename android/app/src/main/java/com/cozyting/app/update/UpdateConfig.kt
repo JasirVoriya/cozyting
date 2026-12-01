@@ -50,6 +50,9 @@ object UpdateConfig {
      */
     const val MAX_FEEDBACK_LOG_CHARS = 1_500_000
 
+    /** 单次反馈最多附带截图张数（与边缘网关 `MAX_FEEDBACK_MEDIA_ITEMS` 对齐）。 */
+    const val MAX_FEEDBACK_MEDIA_ITEMS = 3
+
     /**
      * 强制 HTTPS 校验：尽管 Manifest 为局域网音箱保留 `usesCleartextTraffic="true"`，
      * 更新元数据与 APK 下载在代码层严格拒绝 `http://` 明文连接。

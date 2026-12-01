@@ -238,7 +238,7 @@ public struct CozyFeedbackSheetView: View {
             logs: logs
         )
         switch result {
-        case .ok(let number, let url):
+        case .ok(let number, let url, _, _, _):
             statusIsError = false
             if let number {
                 statusText = CozyTingL10n.format(.feedbackSuccessNumbered, language: language, number)

@@ -2,11 +2,14 @@
  * CozyTing edge worker — P0/P1
  *
  * GET  /health
- * GET  /v1/update.json          代理并改写 download_url → 本 Worker 下载入口
- * GET  /v1/download/latest      按 stable 渠道最新 arm64 APK 从 R2 下发（缺则回源 GitHub 302）
- * GET  /v1/download/:tag/:name  按 R2 键 android/:tag/:name 下发（缺则回源 GitHub 302）
- * POST /v1/feedback             用户主动反馈 → 代开 GitHub Issue（需 GITHUB_TOKEN）
- * GET  /v1/feedback-logs/:id    读取反馈附带日志（存 R2；Issue 内只放链接）
+ * GET  /v1/update.json                    代理并改写 download_url → 本 Worker 下载入口
+ * GET  /v1/download/latest                按 stable 渠道最新 arm64 APK 从 R2 下发（缺则回源 GitHub 302）
+ * GET  /v1/download/:tag/:name            按 R2 键 android/:tag/:name 下发（缺则回源 GitHub 302）
+ * POST /v1/feedback                       用户主动反馈 → 建反馈包 + 代开 GitHub Issue（需 GITHUB_TOKEN）
+ * GET  /v1/feedback/:id                   读取反馈包 meta.json（含 issue 回指）
+ * GET  /v1/feedback/:id/logs              读取反馈包 logs.txt
+ * GET  /v1/feedback/:id/media/:name       读取反馈包截图等媒体
+ * GET  /v1/feedback/by-issue/:number      按 Issue 号反查反馈包
  *
  * 投送业务仍纯局域网；本 Worker 仅服务「用户主动的更新检查 / 安装包下载 / 反馈」。
  */
@@ -14,13 +17,24 @@
 const GITHUB_DOWNLOAD_RE =
   /https:\/\/github\.com\/JasirVoriya\/cozyting\/releases\/download\/([^/"\s]+)\/([^/"\s]+)/g;
 
-// 日志改存 R2 后允许接近本机轮转全量（runtime/core/ops + .1）；硬顶防异常撑爆
-const MAX_FEEDBACK_BODY_BYTES = 2 * 1024 * 1024;
+// 一反馈一包：日志接近本机轮转全量；可选少量截图；硬顶防异常撑爆
+const MAX_FEEDBACK_BODY_BYTES = 3 * 1024 * 1024;
 const MAX_FEEDBACK_DESC = 4000;
 const MAX_FEEDBACK_LOGS = 1_500_000;
+const MAX_FEEDBACK_MEDIA_ITEMS = 3;
+const MAX_FEEDBACK_MEDIA_BYTES = 450 * 1024;
+const MAX_FEEDBACK_MEDIA_TOTAL_BYTES = 1_200_000;
 const FEEDBACK_CATEGORIES = new Set(["bug", "compatibility", "feature", "other"]);
-const FEEDBACK_LOG_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const R2_FEEDBACK_LOG_PREFIX = "feedback-logs";
+const FEEDBACK_ID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const FEEDBACK_MEDIA_NAME_RE = /^(0[1-3])\.(jpe?g|png|webp)$/i;
+const FEEDBACK_MEDIA_TYPES = new Map([
+  ["image/jpeg", "jpg"],
+  ["image/jpg", "jpg"],
+  ["image/png", "png"],
+  ["image/webp", "webp"],
+]);
+const R2_FEEDBACK_PREFIX = "feedback";
 
 export default {
   async fetch(request, env, ctx) {
@@ -41,7 +55,10 @@ export default {
               "GET /v1/download/latest",
               "GET /v1/download/:tag/:filename",
               "POST /v1/feedback",
-              "GET /v1/feedback-logs/:id",
+              "GET /v1/feedback/:id",
+              "GET /v1/feedback/:id/logs",
+              "GET /v1/feedback/:id/media/:name",
+              "GET /v1/feedback/by-issue/:number",
             ],
           }),
         );
@@ -54,12 +71,49 @@ export default {
         return cors(await handleFeedback(request, env, url.origin));
       }
 
-      const feedbackLog = url.pathname.match(/^\/v1\/feedback-logs\/([^/]+)$/);
-      if (feedbackLog) {
+      const feedbackByIssue = url.pathname.match(
+        /^\/v1\/feedback\/by-issue\/(\d+)$/,
+      );
+      if (feedbackByIssue) {
         if (request.method !== "GET" && request.method !== "HEAD") {
           return cors(methodNotAllowed("GET, HEAD, OPTIONS"));
         }
-        return cors(await handleFeedbackLogGet(request, env, feedbackLog[1]));
+        return cors(
+          await handleFeedbackByIssueGet(request, env, feedbackByIssue[1]),
+        );
+      }
+
+      const feedbackMedia = url.pathname.match(
+        /^\/v1\/feedback\/([^/]+)\/media\/([^/]+)$/,
+      );
+      if (feedbackMedia) {
+        if (request.method !== "GET" && request.method !== "HEAD") {
+          return cors(methodNotAllowed("GET, HEAD, OPTIONS"));
+        }
+        return cors(
+          await handleFeedbackMediaGet(
+            request,
+            env,
+            feedbackMedia[1],
+            feedbackMedia[2],
+          ),
+        );
+      }
+
+      const feedbackLogs = url.pathname.match(/^\/v1\/feedback\/([^/]+)\/logs$/);
+      if (feedbackLogs) {
+        if (request.method !== "GET" && request.method !== "HEAD") {
+          return cors(methodNotAllowed("GET, HEAD, OPTIONS"));
+        }
+        return cors(await handleFeedbackLogsGet(request, env, feedbackLogs[1]));
+      }
+
+      const feedbackMeta = url.pathname.match(/^\/v1\/feedback\/([^/]+)$/);
+      if (feedbackMeta) {
+        if (request.method !== "GET" && request.method !== "HEAD") {
+          return cors(methodNotAllowed("GET, HEAD, OPTIONS"));
+        }
+        return cors(await handleFeedbackMetaGet(request, env, feedbackMeta[1]));
       }
 
       if (url.pathname === "/v1/update.json") {
@@ -247,6 +301,9 @@ async function handleFeedback(request, env, origin) {
   if (!env.GITHUB_TOKEN) {
     return json({ error: "feedback_not_configured" }, 503);
   }
+  if (!env.RELEASES) {
+    return json({ error: "feedback_storage_unavailable" }, 503);
+  }
 
   const len = Number(request.headers.get("content-length") || "0");
   if (len > MAX_FEEDBACK_BODY_BYTES) {
@@ -258,7 +315,9 @@ async function handleFeedback(request, env, origin) {
     request.headers.get("x-forwarded-for") ||
     "unknown";
   const rateKey = `feedback-rate:${ip}`;
-  const rateHit = await caches.default.match(new Request("https://rate.local/" + rateKey));
+  const rateHit = await caches.default.match(
+    new Request("https://rate.local/" + rateKey),
+  );
   if (rateHit) {
     return json({ error: "rate_limited" }, 429);
   }
@@ -291,10 +350,7 @@ async function handleFeedback(request, env, origin) {
 
   const appVersion = sanitizeLine(data.app_version, 80);
   const appVersionCode = Number(data.app_version_code);
-  const deviceName = sanitizeLine(
-    data.device_name || data.device_model,
-    120,
-  );
+  const deviceName = sanitizeLine(data.device_name || data.device_model, 120);
   const marketName = sanitizeLine(data.market_name, 120);
   const brand = sanitizeLine(data.brand, 60);
   const manufacturer = sanitizeLine(data.manufacturer, 60);
@@ -304,59 +360,136 @@ async function handleFeedback(request, env, origin) {
   const platform = sanitizeLine(data.platform, 40) || "android";
   const androidRelease = sanitizeLine(data.android_release, 40);
   const androidSdk = Number(data.android_sdk);
-  const logs = typeof data.logs === "string" ? data.logs.slice(0, MAX_FEEDBACK_LOGS) : "";
+  const logs =
+    typeof data.logs === "string" ? data.logs.slice(0, MAX_FEEDBACK_LOGS) : "";
 
-  let logsLink = "";
+  const mediaParsed = parseFeedbackMedia(data.media);
+  if (!mediaParsed.ok) {
+    return json({ error: mediaParsed.error }, 400);
+  }
+  const mediaItems = mediaParsed.items;
+
+  const feedbackId = crypto.randomUUID();
+  const packBase = `${R2_FEEDBACK_PREFIX}/${feedbackId}`;
+  const packUrl = `${origin}/v1/feedback/${feedbackId}`;
+  const commonMeta = {
+    feedback_id: feedbackId,
+    category,
+    platform,
+    app_version: appVersion,
+    device_name: deviceName,
+    stored_at: new Date().toISOString(),
+  };
+
   let logsChars = 0;
+  let logsUrl = null;
   if (logs) {
-    if (!env.RELEASES) {
-      return json({ error: "feedback_log_storage_unavailable" }, 503);
-    }
-    const logId = crypto.randomUUID();
-    const objectKey = `${R2_FEEDBACK_LOG_PREFIX}/${logId}.txt`;
-    const stored = await storeFeedbackLogs(env, objectKey, logs, {
-      category,
-      platform,
-      appVersion,
-      deviceName,
-    });
+    const stored = await putFeedbackObject(
+      env,
+      `${packBase}/logs.txt`,
+      logs,
+      {
+        contentType: "text/plain; charset=utf-8",
+        contentDisposition: `inline; filename="cozyting-feedback-${feedbackId}-logs.txt"`,
+      },
+      commonMeta,
+    );
     if (!stored.ok) {
-      return json({ error: "feedback_log_store_failed", detail: stored.detail }, 502);
+      return json(
+        { error: "feedback_store_failed", detail: stored.detail },
+        502,
+      );
     }
     logsChars = logs.length;
-    logsLink = `${origin}/v1/feedback-logs/${logId}`;
+    logsUrl = `${packUrl}/logs`;
+  }
+
+  const mediaEntries = [];
+  for (let i = 0; i < mediaItems.length; i += 1) {
+    const item = mediaItems[i];
+    const name = `${String(i + 1).padStart(2, "0")}.${item.ext}`;
+    const stored = await putFeedbackObject(
+      env,
+      `${packBase}/media/${name}`,
+      item.bytes,
+      {
+        contentType: item.contentType,
+        contentDisposition: `inline; filename="cozyting-feedback-${feedbackId}-${name}"`,
+      },
+      {
+        ...commonMeta,
+        media_name: name,
+      },
+    );
+    if (!stored.ok) {
+      return json(
+        { error: "feedback_store_failed", detail: stored.detail },
+        502,
+      );
+    }
+    mediaEntries.push({
+      name,
+      content_type: item.contentType,
+      bytes: item.bytes.byteLength,
+      url: `${packUrl}/media/${name}`,
+    });
   }
 
   const titleDevice = deviceName || modelCode || "unknown";
   const title = `[反馈/${category}] ${titleDevice} · ${description.slice(0, 48)}`;
+  const mediaMarkdown =
+    mediaEntries.length > 0
+      ? [
+          "### 附带截图",
+          "",
+          ...mediaEntries.map(
+            (m) => `![${m.name}](${m.url})`,
+          ),
+          "",
+          ...mediaEntries.map((m) => `- \`${m.name}\`: ${m.url}`),
+          "",
+        ].join("\n")
+      : "";
+
   const body = [
     "## 用户反馈（App 内一键上报）",
     "",
+    `- **Feedback ID**: \`${feedbackId}\``,
+    `- **反馈包**: ${packUrl}`,
     `- **类型**: \`${category}\``,
     `- **平台**: ${platform}`,
-    `- **App 版本**: ${appVersion || "n/a"}${Number.isFinite(appVersionCode) && appVersionCode > 0 ? ` (${appVersionCode})` : ""}`,
+    `- **App 版本**: ${appVersion || "n/a"}${
+      Number.isFinite(appVersionCode) && appVersionCode > 0
+        ? ` (${appVersionCode})`
+        : ""
+    }`,
     `- **设备商品名**: ${deviceName || "n/a"}`,
     marketName ? `- **market_name**: ${marketName}` : null,
-    `- **品牌 / 型号**: ${[brand || manufacturer, modelCode].filter(Boolean).join(" · ") || "n/a"}`,
+    `- **品牌 / 型号**: ${
+      [brand || manufacturer, modelCode].filter(Boolean).join(" · ") || "n/a"
+    }`,
     `- **OEM ROM**: ${oemRom || "n/a"}`,
-    `- **Android**: ${androidRelease || "n/a"} (SDK ${Number.isFinite(androidSdk) ? androidSdk : "n/a"})`,
+    `- **Android**: ${androidRelease || "n/a"} (SDK ${
+      Number.isFinite(androidSdk) ? androidSdk : "n/a"
+    })`,
     buildDisplay ? `- **Build.DISPLAY**: ${buildDisplay}` : null,
     "",
     "### 问题描述",
     "",
     description,
     "",
-    logsLink
+    logsUrl
       ? [
           "### 附带日志",
           "",
-          `- 完整日志已存边缘对象存储（约 ${logsChars} 字符），**不内嵌正文**以免 Issue 过长。`,
-          `- 查看：${logsLink}`,
+          `- 完整日志已存本反馈包（约 ${logsChars} 字符），**不内嵌正文**以免 Issue 过长。`,
+          `- 查看：${logsUrl}`,
           "",
         ].join("\n")
       : "_未附带日志_",
     "",
-    "> 本 Issue 由 Cloudflare Worker 代开；用户无 GitHub 账号亦可提交。日志链接为随机 UUID，请勿公开传播。",
+    mediaMarkdown || null,
+    "> 本 Issue 由 Cloudflare Worker 代开；用户无 GitHub 账号亦可提交。反馈包路径含随机 UUID，请勿公开传播。",
   ]
     .filter((line) => line !== null)
     .join("\n");
@@ -385,8 +518,128 @@ async function handleFeedback(request, env, origin) {
         error: "github_create_failed",
         status: ghRes.status,
         detail: ghText.slice(0, 300),
+        feedback_id: feedbackId,
+        pack_url: packUrl,
       },
       502,
+    );
+  }
+
+  let issue;
+  try {
+    issue = JSON.parse(ghText);
+  } catch {
+    return json(
+      {
+        error: "github_bad_response",
+        feedback_id: feedbackId,
+        pack_url: packUrl,
+      },
+      502,
+    );
+  }
+
+  const issueNumber = Number(issue.number);
+  const issueHtmlUrl = String(issue.html_url || "");
+  const byIssueUrl =
+    Number.isFinite(issueNumber) && issueNumber > 0
+      ? `${origin}/v1/feedback/by-issue/${issueNumber}`
+      : null;
+
+  if (byIssueUrl && issueHtmlUrl) {
+    // 回写 Issue 正文，补上 Issue→包 的反查链接（创建前尚无 number）
+    const patchedBody = body.replace(
+      `- **反馈包**: ${packUrl}`,
+      `- **反馈包**: ${packUrl}\n- **按 Issue 反查**: ${byIssueUrl}`,
+    );
+    await fetch(`https://api.github.com/repos/${repo}/issues/${issueNumber}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+        Accept: "application/vnd.github+json",
+        "User-Agent": "CozyTing-Edge-Feedback",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ body: patchedBody }),
+    }).catch(() => null);
+  }
+
+  const meta = {
+    feedback_id: feedbackId,
+    created_at: commonMeta.stored_at,
+    category,
+    platform,
+    app_version: appVersion,
+    app_version_code: Number.isFinite(appVersionCode) ? appVersionCode : null,
+    device_name: deviceName,
+    market_name: marketName || null,
+    brand: brand || null,
+    manufacturer: manufacturer || null,
+    model: modelCode || null,
+    oem_rom: oemRom || null,
+    build_display: buildDisplay || null,
+    android_release: androidRelease || null,
+    android_sdk: Number.isFinite(androidSdk) ? androidSdk : null,
+    issue_number: Number.isFinite(issueNumber) ? issueNumber : null,
+    issue_html_url: issueHtmlUrl || null,
+    has_logs: Boolean(logsUrl),
+    logs_url: logsUrl,
+    media: mediaEntries,
+    pack_url: packUrl,
+  };
+
+  const metaStored = await putFeedbackObject(
+    env,
+    `${packBase}/meta.json`,
+    JSON.stringify(meta, null, 2),
+    {
+      contentType: "application/json; charset=utf-8",
+      contentDisposition: `inline; filename="cozyting-feedback-${feedbackId}-meta.json"`,
+    },
+    {
+      ...commonMeta,
+      issue_number: String(issueNumber || ""),
+    },
+  );
+  if (!metaStored.ok) {
+    return json(
+      {
+        error: "feedback_meta_store_failed",
+        detail: metaStored.detail,
+        feedback_id: feedbackId,
+        pack_url: packUrl,
+        number: issueNumber || null,
+        html_url: issueHtmlUrl || null,
+      },
+      502,
+    );
+  }
+
+  if (Number.isFinite(issueNumber) && issueNumber > 0) {
+    await putFeedbackObject(
+      env,
+      `${R2_FEEDBACK_PREFIX}/by-issue/${issueNumber}.json`,
+      JSON.stringify(
+        {
+          feedback_id: feedbackId,
+          issue_number: issueNumber,
+          issue_html_url: issueHtmlUrl || null,
+          pack_url: packUrl,
+          meta_url: packUrl,
+        },
+        null,
+        2,
+      ),
+      {
+        contentType: "application/json; charset=utf-8",
+        contentDisposition: `inline; filename="cozyting-feedback-issue-${issueNumber}.json"`,
+      },
+      {
+        feedback_id: feedbackId,
+        issue_number: String(issueNumber),
+        stored_at: commonMeta.stored_at,
+      },
     );
   }
 
@@ -398,75 +651,230 @@ async function handleFeedback(request, env, origin) {
     }),
   );
 
-  let issue;
-  try {
-    issue = JSON.parse(ghText);
-  } catch {
-    return json({ error: "github_bad_response" }, 502);
-  }
-
   return json(
     {
       ok: true,
-      number: issue.number,
-      html_url: issue.html_url,
-      logs_url: logsLink || null,
+      feedback_id: feedbackId,
+      pack_url: packUrl,
+      number: issueNumber || null,
+      html_url: issueHtmlUrl || null,
+      logs_url: logsUrl,
+      media: mediaEntries,
     },
     201,
   );
 }
 
-async function storeFeedbackLogs(env, objectKey, logs, meta) {
+function parseFeedbackMedia(rawMedia) {
+  if (rawMedia == null) {
+    return { ok: true, items: [] };
+  }
+  if (!Array.isArray(rawMedia)) {
+    return { ok: false, error: "invalid_media" };
+  }
+  if (rawMedia.length > MAX_FEEDBACK_MEDIA_ITEMS) {
+    return { ok: false, error: "too_many_media" };
+  }
+
+  const items = [];
+  let totalBytes = 0;
+  for (const entry of rawMedia) {
+    if (!entry || typeof entry !== "object") {
+      return { ok: false, error: "invalid_media_item" };
+    }
+    const contentType = String(entry.content_type || entry.contentType || "")
+      .trim()
+      .toLowerCase();
+    const ext = FEEDBACK_MEDIA_TYPES.get(contentType);
+    if (!ext) {
+      return { ok: false, error: "unsupported_media_type" };
+    }
+    const b64 = String(entry.data_base64 || entry.dataBase64 || "")
+      .replace(/\s+/g, "")
+      .trim();
+    if (!b64) {
+      return { ok: false, error: "invalid_media_data" };
+    }
+    let bytes;
+    try {
+      const bin = atob(b64);
+      bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    } catch {
+      return { ok: false, error: "invalid_media_data" };
+    }
+    if (bytes.byteLength < 32 || bytes.byteLength > MAX_FEEDBACK_MEDIA_BYTES) {
+      return { ok: false, error: "media_size_invalid" };
+    }
+    totalBytes += bytes.byteLength;
+    if (totalBytes > MAX_FEEDBACK_MEDIA_TOTAL_BYTES) {
+      return { ok: false, error: "media_total_too_large" };
+    }
+    items.push({
+      contentType: contentType === "image/jpg" ? "image/jpeg" : contentType,
+      ext,
+      bytes,
+    });
+  }
+  return { ok: true, items };
+}
+
+async function putFeedbackObject(env, objectKey, value, httpMetadata, customMetadata) {
   try {
-    await env.RELEASES.put(objectKey, logs, {
-      httpMetadata: {
-        contentType: "text/plain; charset=utf-8",
-        contentDisposition: `inline; filename="cozyting-feedback-${objectKey.split("/").pop()}"`,
-      },
-      customMetadata: {
-        category: String(meta.category || "").slice(0, 40),
-        platform: String(meta.platform || "").slice(0, 40),
-        app_version: String(meta.appVersion || "").slice(0, 80),
-        device_name: String(meta.deviceName || "").slice(0, 120),
-        stored_at: new Date().toISOString(),
-      },
+    const meta = {};
+    for (const [key, raw] of Object.entries(customMetadata || {})) {
+      const text = String(raw ?? "").slice(0, 120);
+      if (text) meta[key] = text;
+    }
+    await env.RELEASES.put(objectKey, value, {
+      httpMetadata,
+      customMetadata: meta,
     });
     return { ok: true };
   } catch (err) {
     return {
       ok: false,
-      detail: err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200),
+      detail:
+        err instanceof Error
+          ? err.message.slice(0, 200)
+          : String(err).slice(0, 200),
     };
   }
 }
 
-async function handleFeedbackLogGet(request, env, rawId) {
-  const id = decodeURIComponent(rawId || "").trim();
-  if (!FEEDBACK_LOG_ID_RE.test(id)) {
-    return json({ error: "invalid_log_id" }, 400);
+async function handleFeedbackMetaGet(request, env, rawId) {
+  const feedbackId = decodeURIComponent(rawId || "").trim();
+  if (!FEEDBACK_ID_RE.test(feedbackId)) {
+    return json({ error: "invalid_feedback_id" }, 400);
   }
   if (!env.RELEASES) {
-    return json({ error: "feedback_log_storage_unavailable" }, 503);
+    return json({ error: "feedback_storage_unavailable" }, 503);
   }
 
-  const objectKey = `${R2_FEEDBACK_LOG_PREFIX}/${id}.txt`;
-  const obj = await env.RELEASES.get(objectKey);
+  const obj = await env.RELEASES.get(
+    `${R2_FEEDBACK_PREFIX}/${feedbackId}/meta.json`,
+  );
   if (!obj) {
-    return json({ error: "log_not_found" }, 404);
+    return json({ error: "feedback_not_found" }, 404);
+  }
+  return feedbackObjectResponse(request, obj, {
+    contentType: "application/json; charset=utf-8",
+    filename: `cozyting-feedback-${feedbackId}-meta.json`,
+  });
+}
+
+async function handleFeedbackLogsGet(request, env, rawId) {
+  const feedbackId = decodeURIComponent(rawId || "").trim();
+  if (!FEEDBACK_ID_RE.test(feedbackId)) {
+    return json({ error: "invalid_feedback_id" }, 400);
+  }
+  if (!env.RELEASES) {
+    return json({ error: "feedback_storage_unavailable" }, 503);
   }
 
+  const obj = await env.RELEASES.get(
+    `${R2_FEEDBACK_PREFIX}/${feedbackId}/logs.txt`,
+  );
+  if (!obj) {
+    return json({ error: "logs_not_found" }, 404);
+  }
+  return feedbackObjectResponse(request, obj, {
+    contentType: "text/plain; charset=utf-8",
+    filename: `cozyting-feedback-${feedbackId}-logs.txt`,
+  });
+}
+
+async function handleFeedbackMediaGet(request, env, rawId, rawName) {
+  const feedbackId = decodeURIComponent(rawId || "").trim();
+  const name = decodeURIComponent(rawName || "").trim();
+  if (!FEEDBACK_ID_RE.test(feedbackId)) {
+    return json({ error: "invalid_feedback_id" }, 400);
+  }
+  if (!FEEDBACK_MEDIA_NAME_RE.test(name)) {
+    return json({ error: "invalid_media_name" }, 400);
+  }
+  if (!env.RELEASES) {
+    return json({ error: "feedback_storage_unavailable" }, 503);
+  }
+
+  const obj = await env.RELEASES.get(
+    `${R2_FEEDBACK_PREFIX}/${feedbackId}/media/${name}`,
+  );
+  if (!obj) {
+    return json({ error: "media_not_found" }, 404);
+  }
+
+  const lower = name.toLowerCase();
+  let contentType = "application/octet-stream";
+  if (lower.endsWith(".png")) contentType = "image/png";
+  else if (lower.endsWith(".webp")) contentType = "image/webp";
+  else contentType = "image/jpeg";
+
+  return feedbackObjectResponse(request, obj, {
+    contentType,
+    filename: `cozyting-feedback-${feedbackId}-${name}`,
+  });
+}
+
+async function handleFeedbackByIssueGet(request, env, rawNumber) {
+  const issueNumber = Number(rawNumber);
+  if (!Number.isFinite(issueNumber) || issueNumber <= 0) {
+    return json({ error: "invalid_issue_number" }, 400);
+  }
+  if (!env.RELEASES) {
+    return json({ error: "feedback_storage_unavailable" }, 503);
+  }
+
+  const pointer = await env.RELEASES.get(
+    `${R2_FEEDBACK_PREFIX}/by-issue/${issueNumber}.json`,
+  );
+  if (!pointer) {
+    return json({ error: "feedback_not_found" }, 404);
+  }
+
+  let pointerJson;
+  try {
+    pointerJson = JSON.parse(await pointer.text());
+  } catch {
+    return json({ error: "feedback_index_corrupt" }, 502);
+  }
+
+  const feedbackId = String(pointerJson.feedback_id || "").trim();
+  if (!FEEDBACK_ID_RE.test(feedbackId)) {
+    return json({ error: "feedback_index_corrupt" }, 502);
+  }
+
+  const metaObj = await env.RELEASES.get(
+    `${R2_FEEDBACK_PREFIX}/${feedbackId}/meta.json`,
+  );
+  if (!metaObj) {
+    // 索引在、包 meta 缺失时仍返回指针，便于排障
+    return json({
+      ...pointerJson,
+      warning: "meta_missing",
+    });
+  }
+  return feedbackObjectResponse(request, metaObj, {
+    contentType: "application/json; charset=utf-8",
+    filename: `cozyting-feedback-${feedbackId}-meta.json`,
+  });
+}
+
+function feedbackObjectResponse(request, obj, { contentType, filename }) {
   const headers = new Headers();
-  headers.set("Content-Type", "text/plain; charset=utf-8");
+  headers.set(
+    "Content-Type",
+    obj.httpMetadata?.contentType || contentType,
+  );
   headers.set(
     "Content-Disposition",
-    `inline; filename="cozyting-feedback-${id}.txt"`,
+    obj.httpMetadata?.contentDisposition ||
+      `inline; filename="${filename.replace(/"/g, "")}"`,
   );
   headers.set("Cache-Control", "private, max-age=300");
   headers.set("X-Content-Type-Options", "nosniff");
   if (obj.size != null) {
     headers.set("Content-Length", String(obj.size));
   }
-
   if (request.method === "HEAD") {
     return new Response(null, { status: 200, headers });
   }
