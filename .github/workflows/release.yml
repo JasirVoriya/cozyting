@@ -210,13 +210,23 @@ jobs:
           prerelease: ${{ contains(inputs.tag || github.ref_name, '-') }}
           files: release-assets/*
 
+      # Protect main ruleset blocks GITHUB_TOKEN pushes; the write deploy key
+      # (secret UPDATE_MANIFEST_DEPLOY_KEY) is a ruleset bypass actor.
+      - name: Setup SSH agent for update.json deploy key
+        uses: webfactory/ssh-agent@a6f90b1f127823b31d4d4a8d96047790581349bd # v0.9.1
+        with:
+          ssh-private-key: ${{ secrets.UPDATE_MANIFEST_DEPLOY_KEY }}
+
       - name: Generate and Push Root update.json to main
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          UPDATE_MANIFEST_DEPLOY_KEY: ${{ secrets.UPDATE_MANIFEST_DEPLOY_KEY }}
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          ssh-keyscan -t rsa,ecdsa,ed25519 github.com >> ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
           git fetch origin main
           git checkout -B main origin/main
           python3 scripts/generate-update-manifest.py \
@@ -232,16 +242,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "chore(release): update update.json for ${RELEASE_TAG}"
           git pull --rebase origin main
-          if [[ -n "${UPDATE_MANIFEST_DEPLOY_KEY:-}" ]]; then
-            KEY_FILE="${RUNNER_TEMP}/update_manifest_deploy_key"
-            trap 'rm -f "${KEY_FILE}"' EXIT
-            printf '%s\n' "${UPDATE_MANIFEST_DEPLOY_KEY}" > "${KEY_FILE}"
-            chmod 600 "${KEY_FILE}"
-            GIT_SSH_COMMAND="ssh -i ${KEY_FILE} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
-              git push "git@github.com:${GITHUB_REPOSITORY}.git" main:main
-          else
-            git push origin main
-          fi
+          git push git@github.com:JasirVoriya/cozyting.git main:main
 
       - name: Sync signed Android APK to Cloudflare R2
         if: ${{ vars.CLOUDFLARE_ACCOUNT_ID != '' }}
