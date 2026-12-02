@@ -1,0 +1,20 @@
+[Unit]
+Description=CozyTing GitHub Webhook Router
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/path/to/cozyting
+EnvironmentFile=%h/.config/cozyting/webhook.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 /path/to/cozyting/scripts/webhook-router/server.py
+Restart=always
+RestartSec=3
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
