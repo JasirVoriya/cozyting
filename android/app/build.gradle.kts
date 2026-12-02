@@ -1,5 +1,6 @@
 // Rust 核心先编译进 jniLibs：
 //   cd .. && cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release -p cozyting-core --features jni
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -7,12 +8,18 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val keystorePropsFile = listOfNotNull(
+    System.getenv("MIPLAY_KEYSTORE_PROPERTIES")?.takeIf { it.isNotEmpty() }?.let { file(it) },
+    rootProject.file("keystore.properties"),
+    file("keystore.properties"),
+    System.getProperty("user.home")?.takeIf { it.isNotEmpty() }?.let {
+        File(it, ".config/cozyting/android/keystore.properties")
+    },
+).firstOrNull { it.isFile }
+
 val keystoreProps = Properties().apply {
-    val propFile = rootProject.file("keystore.properties").let {
-        if (it.exists()) it else file("keystore.properties")
-    }
-    if (propFile.exists()) {
-        propFile.inputStream().use { load(it) }
+    if (keystorePropsFile != null) {
+        keystorePropsFile.inputStream().use { load(it) }
     }
 }
 
