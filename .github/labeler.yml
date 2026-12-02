@@ -19,6 +19,14 @@ ios:
           - "core/include/**"
           - "scripts/build-ios-xcframework.sh"
 
+macos:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "apple/**"
+          - "scripts/build-macos.sh"
+          - "scripts/package-macos-dmg.sh"
+          - "docs/MACOS_CLIENT_DESIGN.md"
+
 cli:
   - changed-files:
       - any-glob-to-any-file:
