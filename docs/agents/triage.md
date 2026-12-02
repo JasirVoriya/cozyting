@@ -34,7 +34,7 @@
 
 ## 一键反馈
 
-一键反馈仍由 Cloudflare Worker + [`cozyting-feedback`](https://github.com/apps/cozyting-feedback) 代开 issue，不要把 `cozyting-feedback` 混用为分诊身份。可阅读反馈包和日志助分诊，但不要把反馈包里的随机 UUID 链接再散布到 issue 以外。不要假设一键反馈用户能看到 GitHub 评论。仓库里目前没有应用内收件箱。
+一键反馈仍由 Cloudflare Worker + [`cozyting-feedback`](https://github.com/apps/cozyting-feedback) 代开 issue，不要把 `cozyting-feedback` 混用为分诊身份。可阅读反馈包和日志助分诊，但不要把反馈包里的随机 UUID 链接再散布到 issue 以外。不要假设一键反馈用户能看到 GitHub 评论（仓库目前没有应用内收件箱），**但对有公开参考价值的问题（常见问题、排查结论、变通方案或修复进展），仍应按规则正常在 Issue 下评论，供其他检索到该 Issue 的用户参考**。
 
 ## 交接与边界
 
