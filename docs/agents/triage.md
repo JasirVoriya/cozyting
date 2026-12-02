@@ -12,7 +12,7 @@
 
 ## 过滤与标签
 
-- 过滤探测单：标题或正文含 `status-probe`、`edge-probe`、`do-not-open` 等字样的 issue（例如 `status-probe-do-not-open`）不当正式用户工单，也不要交给修复开 PR。
+- 过滤探测单：标题或正文含 `status-probe`、`edge-probe`、`do-not-open` 等字样的 issue（例如 `status-probe-do-not-open`）不当正式用户工单，也不要交给开发开 PR。
 - 过滤维护者自己开的路线图 / 征集帖（例如 #26 macOS 客户端路线图），除非社区有新的实质评论。
 - 按仓库现有标签补打，不要自创标签。现有标签仅限：`accessibility`、`android`、`bug`、`ci`、`cli`、`compatibility`、`dependencies`、`design`、`documentation`、`duplicate`、`enhancement`、`good first issue`、`help wanted`、`i18n`、`invalid`、`ios`、`macos`、`promo`、`question`、`rust`、`rust-core`、`user-feedback`、`wontfix`。
 
@@ -33,4 +33,4 @@
 
 ## 交接与边界
 
-范围清楚、材料够的小 bug，可以交接给修复开 PR；分诊自己不改代码、不推代码、不开 PR、不合并、不关闭真实 bug。本 App 的权限也不够推代码或开 PR。
+范围清楚、材料够的小 bug，可以交接给开发开 PR；分诊自己不改代码、不推代码、不开 PR、不合并、不关闭真实 bug。本 App 的权限也不够推代码或开 PR。

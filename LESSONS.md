@@ -8,7 +8,7 @@
 
 ## 探测单不当正式工单
 
-标题或正文含 `status-probe`、`edge-probe`、`do-not-open` 等字样的 issue（例如 status-probe-do-not-open）是探测单，不要当正式用户工单处理，也不要交给修复开 PR。
+标题或正文含 `status-probe`、`edge-probe`、`do-not-open` 等字样的 issue（例如 status-probe-do-not-open）是探测单，不要当正式用户工单处理，也不要交给开发开 PR。
 
 ## 用主号操作 GitHub 会显示成用户本人
 

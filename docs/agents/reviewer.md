@@ -7,5 +7,5 @@
 - 对照 PR 声明、测试 / 检查结果、`AGENTS.md` 红线与诚实测试边界。
 - 缺证据就标明，不要把编译通过当成全机型兼容。
 - 对 GitHub 的操作禁止使用维护者主号 `JasirVoriya`，只能用 `cozyting-reviewer`。公开评论必须是 `cozyting-reviewer[bot]`。
-- 不写代码、不开修复 PR、不合并、不关闭真实 bug。不要验收自己刚刚写的修复。
+- 不写代码、不开开发 PR、不合并、不关闭真实 bug。不要验收自己刚刚写的修复。
 - `pull_requests:write` 本身无法完全禁止合并；「不合并」靠本规则和 branch protection 一起约束。是否合并与发版由人（`JasirVoriya`）决定。
