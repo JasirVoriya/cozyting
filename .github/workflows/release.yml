@@ -213,6 +213,7 @@ jobs:
       - name: Generate and Push Root update.json to main
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPDATE_MANIFEST_DEPLOY_KEY: ${{ secrets.UPDATE_MANIFEST_DEPLOY_KEY }}
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
@@ -231,7 +232,16 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "chore(release): update update.json for ${RELEASE_TAG}"
           git pull --rebase origin main
-          git push origin main
+          if [[ -n "${UPDATE_MANIFEST_DEPLOY_KEY:-}" ]]; then
+            KEY_FILE="${RUNNER_TEMP}/update_manifest_deploy_key"
+            trap 'rm -f "${KEY_FILE}"' EXIT
+            printf '%s\n' "${UPDATE_MANIFEST_DEPLOY_KEY}" > "${KEY_FILE}"
+            chmod 600 "${KEY_FILE}"
+            GIT_SSH_COMMAND="ssh -i ${KEY_FILE} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+              git push "git@github.com:${GITHUB_REPOSITORY}.git" main:main
+          else
+            git push origin main
+          fi
 
       - name: Sync signed Android APK to Cloudflare R2
         if: ${{ vars.CLOUDFLARE_ACCOUNT_ID != '' }}

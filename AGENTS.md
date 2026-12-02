@@ -18,7 +18,7 @@
 | 开发 | [`cozyting-developer`](https://github.com/apps/cozyting-developer)（`issues` / `contents` / `pull_requests` 为 write；**不授 `workflows: write`**）。做法见 [docs/agents/developer.md](docs/agents/developer.md) | 只对范围清楚、材料够的 bug 按下文工程规范走 A 档开 PR | 不改 CI、不自审、默认不合并、不主动关闭真实 bug |
 | 验收 | [`cozyting-reviewer`](https://github.com/apps/cozyting-reviewer)（`contents:write` + `issues:read` + `metadata:read` + `pull_requests:write`）。做法见 [docs/agents/reviewer.md](docs/agents/reviewer.md) | 按证据验收 PR 是否达到声明；满足自动合并门槛时可代为合并 PR | 不写代码、不开开发 PR、不发版、不合并触及安全闸门或 `NEEDS_HUMAN` 的 PR |
 
-GitHub App 的 `pull_requests:write` 本身无法单独禁止开发自合；须靠本规则与 GitHub Rulesets（`Protect main` 开启 `Restrict updates`，Bypass list 仅放行 `Repository admin`、`GitHub Actions` 与 `cozyting-reviewer`，**不放行 `cozyting-developer` / `cozyting-triage`**）在平台层锁住开发角色不可直推或自合 `main`。
+GitHub App 的 `pull_requests:write` 本身无法单独禁止开发自合；因个人仓库 Ruleset Bypass 不支持直接添加 GitHub App，平台层锁死方式为：`Protect main` 开启 `Require a pull request before merging`（`required_approving_review_count: 1`），Bypass list 仅放行 `Repository admin` 与 `release.yml` 专用的 `Deploy Key`。这样 `cozyting-developer` 既不能直推 `main` 也不能批准自己的 PR；`cozyting-reviewer` 验收 `PASS` 后通过先 `Approve` 再 `Merge` 合并 PR；维护者本人凭 `Repository admin` 绕过不受影响。
 
 ### 仓管政策
 
