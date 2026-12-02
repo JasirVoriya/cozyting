@@ -23,7 +23,7 @@
   2. 该 PR 对应的云端 CI 检查全部通过（纯文档/被 `paths-ignore` 跳过的 PR 需确认无失败检查）；
   3. 非验收执行者自己刚写的修复（严禁自写自审自合）；
   4. 未触及上述安全闸门或 `CODEOWNERS` 高危安全路径（`/core/src/auth/`、`/android/app/src/main/java/com/cozyting/app/capture/`、`/.github/`、`/scripts/`），除非维护者已在 PR 评论中明确批准合并。
-- 满足全部条件时，可使用 `cozyting-reviewer[bot]` 对他人 PR 提交 `APPROVE` 审阅并合并 PR、清理远程功能分支；**绝不主动关闭未由 PR 明确处理的真实 bug，也绝不触发打 tag 或发版**（发版仍仅由 `JasirVoriya` 决定）。
+- 满足全部条件时，可使用 `cozyting-reviewer[bot]` 对他人 PR 提交 `APPROVE` 审阅并合并 PR、清理远程功能分支；若 PR 关联了仍处于 Open 状态的真实 bug（`Refs #<id>`），合并后交由 `cozyting-triage[bot]` 在原 Issue 补一条修复进展评论（不为此扩大 `cozyting-reviewer` 的 `issues` 写权限）。**绝不主动关闭真实 bug，也绝不触发打 tag 或发版**（发版仍仅由 `JasirVoriya` 决定）。
 
 ## 身份与边界
 

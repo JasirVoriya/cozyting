@@ -8,7 +8,7 @@
 
 ## 探测单不当正式工单
 
-标题或正文含 `status-probe`、`edge-probe`、`do-not-open` 等字样的 issue（例如 `status-probe-do-not-open`）是探测单，不要当正式用户工单处理，不要自动回复制造噪音，也不要交给开发开 PR（按需仅静默忽略或补打 `invalid`）。
+标题或正文含 `status-probe`、`edge-probe`、`do-not-open` 等字样的 issue（例如 `status-probe-do-not-open`）是探测单，不要当正式用户工单处理，不要自动回复制造噪音，也不要交给开发开 PR；允许 `cozyting-triage[bot]` 直接打 `invalid` 并以 `not_planned` 关闭。
 
 ## 用主号执行公开写操作会显示成用户本人
 
