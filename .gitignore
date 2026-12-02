@@ -9,6 +9,7 @@ android/app/src/main/jniLibs/
 android/app/acceptance.keystore
 *.keystore
 *.jks
+*.pem
 android/testtones/build/
 android/hiddenapi-stubs/build/
 android/hiddenapi-stubs/bin/
