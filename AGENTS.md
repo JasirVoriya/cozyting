@@ -1,10 +1,47 @@
 # Project Rules (`cozyting` / 窝爱听)
 
+## 入口与路由（所有 agent 先读这里）
+
+本文件是仓库里所有 agent 的唯一规则入口与路由表。角色怎么做，见 `docs/agents/`；踩过的坑记在 [`LESSONS.md`](LESSONS.md)。不要把本文件的规则复制到 `CLAUDE.md`、`.cursor/rules` 或其他工具配置里，那些文件只保留一句「按 AGENTS.md 和 LESSONS.md 执行」。
+
+- 只处理 [`JasirVoriya/cozyting`](https://github.com/JasirVoriya/cozyting)。不管已归档的 `cozyting-releases`，也不接其他仓库。
+- 本文件、`LESSONS.md` 和角色文件是给工具读的指令，不是运行时编排器，也不依赖某一个 AI 产品（包括 Grok Bot）。换 runner（Codex、Antigravity 等）时，只改启动方式和 webhook 叫醒谁；角色规则保持可复用。
+- 不要上并行昂贵模型，也不要 Magpie 式自动写-审-合-发版闭环。
+
+### 角色
+
+分诊、开发、验收必须是不同的执行者，并使用对应的 GitHub App 身份。规则共用，执行分开。范围清楚、材料够的小 bug，可以由分诊交接给开发，不必每单都等人传话；开发不能自己验收，也不能自己合并。
+
+| 角色 | GitHub App | 职责 | 不做 |
+| --- | --- | --- | --- |
+| 分诊 | [`cozyting-triage`](https://github.com/apps/cozyting-triage)（`issues:write` + `metadata:read`）。做法见 [docs/agents/triage.md](docs/agents/triage.md) | 听新 issue 与必要评论；过滤探测单和路线图/征集帖；按现有标签补打；高置信度自动回或出草稿 | 不改代码、不推代码、不开 PR、不合并、不关闭真实 bug |
+| 开发 | [`cozyting-developer`](https://github.com/apps/cozyting-developer)（曾经叫 `cozyting-bot`，后改名 `cozyting-fixer`，现定名 `cozyting-developer`；`issues` / `contents` / `pull_requests` / `workflows` 为 write）。做法见 [docs/agents/developer.md](docs/agents/developer.md) | 只对范围清楚、材料够的 bug 按下文工程规范开 PR | 不自审、默认不合并、不关闭真实 bug |
+| 验收 | [`cozyting-reviewer`](https://github.com/apps/cozyting-reviewer)（`contents:read` + `issues:read` + `metadata:read` + `pull_requests:write`）。做法见 [docs/agents/reviewer.md](docs/agents/reviewer.md) | 按证据验收 PR 是否达到声明 | 不写代码、不开开发 PR、不合并 |
+
+GitHub App 的 `pull_requests:write` 本身无法完全禁止合并；验收和开发「不合并」靠本规则和 branch protection 一起约束。
+
+### 仓管政策
+
+- AI 对 GitHub 的任何操作（评论、打标签、开/改 PR、推代码、交互检查等）禁止使用维护者主号 `JasirVoriya`，只能用上表对应角色的 GitHub App。公开评论必须显示为对应的 `xxx[bot]`（分诊 `cozyting-triage[bot]`，开发 `cozyting-developer[bot]`，验收 `cozyting-reviewer[bot]`）。若只能打出主号，不要发，改把草稿交给用户并说明原因。
+- 只使用仓库已有标签，不要发明新标签。
+- 只对高置信度情况自动回：已知常见问题（如华为/鸿蒙找不到无线调试或配对码）、重复单、探测单。其余先写好草稿，等用户明确同意再发。在确认自动回复已由 `cozyting-triage[bot]` 发出之前，自动回复先不要开，只分诊、写草稿。
+- 一键反馈仍由 Cloudflare Worker + [`cozyting-feedback`](https://github.com/apps/cozyting-feedback) 代开 issue，不要把这个 App 混用为分诊或开发。反馈者往往没有 GitHub 账号，也不要假设他们能看到 GitHub 评论。仓库里目前没有应用内收件箱。可阅读反馈包和日志助分诊，但不要把反馈包里的随机 UUID 链接再散布到 issue 以外。
+- 改代码只对范围清楚、材料够的 bug 开 PR。开发不能自审、自合，也不要自动关掉真实 bug。不要做成自动写-审-合-发版闭环。
+- 人（`JasirVoriya`）仍决定是否合并与发版。若以后要让 AI 合并，也必须用 App 身份，不能用主号。
+- 人守产品决策和安全闸门：碰到改 CI、加网络、碰凭据、加依赖，先停下来等用户看。功能请求与材料不足的问题同样先停。
+- Issue 监听的长期方案是：仓库 webhook → 与工具无关的入口（现有 Cloudflare Worker 或仓库 Action）→ 启动当时的分诊 runner，并以 `cozyting-triage` 身份操作。不要定时轮询，也不要误用系统自带的、没有「新开 issue」事件的 GitHub 监听。当前生产仍临时由 Grok Bot routine 接收仓库 webhook（hook id `719304367`）；本文件只记录方案，不表示已经切走，也不得在本类文档 PR 里改仓库 Settings 中已配置的 webhook URL 或秘钥。
+
+### 错题本
+
+新踩的坑先追加到 [`LESSONS.md`](LESSONS.md)。同一教训反复出现，再升格写进本文件。
+
 ## 0. 变更审批与 Git 分支工作流（最高优先级 · 强制）
 
 ### 0.1 未经明确允许，严禁直接改动项目
 - 在获得用户明确允许前，**严禁**修改任何项目文件（代码、配置、文档等）或执行会改变仓库状态的操作。
 - 默认仅做只读分析与排查，向用户输出**明确结论与推荐方案**（必要时附影响范围与备选方案），等待用户确认后方可开始实施改动。
+
+本仓库的分诊、开发、验收是不同的执行角色（见文首路由表与 `docs/agents/`）。开发角色仅在范围清楚、材料足够的 bug 上，可以按第 0.2–0.4 节开出 PR，默认不合并、不关闭真实 bug。功能请求、材料不足的问题、以及改 CI / 加网络 / 碰凭据 / 加依赖，仍须先停下来等用户明确允许。
 
 ### 0.2 强制基于 `main` 新建分支改动，完成后按分级流程合入 `main`
 - 获得允许准备改动时，**每一次独立改动都必须遵循以下闭环**（统一通过下方 `0.3` 的独立 Git Worktree 协议与 `0.4` 的分级协作规范执行）：
