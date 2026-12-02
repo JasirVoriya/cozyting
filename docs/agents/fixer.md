@@ -1,6 +1,8 @@
 # 修复
 
-职责是按 [`AGENTS.md`](../../AGENTS.md) 工程规范修 bug 并开 PR。先读 `AGENTS.md`、[`LESSONS.md`](../../LESSONS.md)；若改动涉及 Apple / iOS / macOS 客户端，再读 [`apple/AGENTS.md`](../../apple/AGENTS.md)。
+职责是按 [`AGENTS.md`](../../AGENTS.md) 工程规范修 bug 并开 PR。身份是 [`cozyting-fixer`](https://github.com/apps/cozyting-fixer)（由 `cozyting-bot` 改名；权限为 `issues` / `contents` / `pull_requests` / `workflows` write），公开操作显示为 `cozyting-fixer[bot]`。先读 `AGENTS.md`、[`LESSONS.md`](../../LESSONS.md)；若改动涉及 Apple / iOS / macOS 客户端，再读 [`apple/AGENTS.md`](../../apple/AGENTS.md)。
+
+跑修复的 runner 可换（Codex、Antigravity 等）；本文件是给工具读的指令，不是运行时编排器，也不依赖 Grok Bot。换工具时只改启动方式，角色规则保持可复用。
 
 ## 接单范围
 
@@ -8,8 +10,7 @@
 
 ## 怎么改
 
-- 默认在云电脑用 Antigravity 改代码，以消耗 Gemini 额度。换 AI 工具时，只改启动方式；政策和角色文件保持可复用。
 - 按 `AGENTS.md` 的 worktree 与 A/B 档规范工作：从最新 `origin/main` 开分支，在独立 worktree 内完成改动并开 PR。
-- 默认不合并，不关闭真实 bug。
-- 不自己当验收。
-- 不发需要 bot 身份、却只能打出维护者主号的公开评论。
+- 对 GitHub 的操作禁止使用维护者主号 `JasirVoriya`，只能用 `cozyting-fixer`。公开评论必须是 `cozyting-fixer[bot]`。若只能打出主号，不要发，改交草稿并说明原因。
+- 不自己验收，也不合并。不要做成自动写-审-合-发版闭环。不关闭真实 bug。是否合并与发版由人（`JasirVoriya`）决定；若以后要让 AI 合并，也必须用 App 身份，不能用主号。
+- GitHub App 权限挡不住 merge，还要靠本规则和 branch protection。

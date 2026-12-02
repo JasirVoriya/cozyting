@@ -10,9 +10,9 @@
 
 标题或正文含 `status-probe`、`edge-probe`、`do-not-open` 等字样的 issue（例如 status-probe-do-not-open）是探测单，不要当正式用户工单处理，也不要交给修复开 PR。
 
-## 用主号评论会显示成用户本人
+## 用主号操作 GitHub 会显示成用户本人
 
-公开评论必须用 GitHub App 的 bot 身份。走维护者主号 `JasirVoriya` 发出去，会看起来像用户本人在说话。只能打出主号时，不要发，改交草稿并说明原因。
+AI 对 GitHub 的任何操作（评论、打标签、开/改 PR、推代码、交互检查等）禁止使用维护者主号 `JasirVoriya`，只能用对应角色的 GitHub App。走主号发出去，会看起来像用户本人在操作。只能打出主号时，不要发，改交草稿并说明原因。
 
 ## 一键反馈用户往往看不到 GitHub 评论
 
