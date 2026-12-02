@@ -50,6 +50,12 @@
 | **Mac (Apple Silicon / macOS)** | macOS Sonoma / Sequoia+ | macOS 14.2+ | ⏳ | ⏳ | `aarch64-apple-darwin` 静态库、`CozyTingAudioKit` 多格式 AAC 单测与 `ProcessTapAudioEngine` 离线编译通过；真机系统音频录制授权（TCC）与实箱投送待人工交互验收 |
 | **iPhone / iPad (iOS / iPadOS)** | iOS / iPadOS | iOS 16+（规划） | ⏳ | ⏳ | L1 Rust C ABI / XCFramework 与 `design/` 规范已就绪，SwiftUI 客户端开发中 |
 
+### 2.1 华为 / 鸿蒙找不到无线调试或 6 位配对码
+
+- 窝爱听的**「无感模式（内置无线调试）」**依赖 **Android 13+（API 33+）** 的标准 AOSP 无线调试（6 位配对码配对）与 `com.android.shell` 音频路由特权，并非全机型必选项。
+- 部分华为 / 荣耀（EMUI / HarmonyOS 2–4）设备底层仍基于 Android 10–12（API 29–31），或系统开发者选项未开放标准 AOSP 无线调试 6 位配对码入口，因此在系统设置里找不到「无线调试」或配对码属于**系统层能力差异**，并非 App 故障。
+- **使用建议**：这类设备无需折腾无线调试，直接使用窝爱听默认的**「标准投屏模式」**（基于标准 `AudioPlaybackCapture`，最低支持 Android 10 / API 29）即可正常进行局域网单 App 音频投送。
+
 ---
 
 ## 三、第三方音源 App 说明
