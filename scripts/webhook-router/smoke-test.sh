@@ -80,10 +80,10 @@ resp_1=$(send_webhook "ping" "smoke-${run_id}-1" "sha256=00000000000000000000000
 code_1=$(printf '%s\n' "$resp_1" | tail -n 1)
 body_1=$(printf '%s\n' "$resp_1" | sed '$d')
 if [ "$code_1" = "401" ]; then
-  echo "[1/9] PASS: invalid signature rejected with HTTP 401 (${body_1})"
+  echo "[1/10] PASS: invalid signature rejected with HTTP 401 (${body_1})"
   PASS_COUNT=$((PASS_COUNT + 1))
 else
-  echo "[1/9] FAIL: expected HTTP 401, got ${code_1} (${body_1})"
+  echo "[1/10] FAIL: expected HTTP 401, got ${code_1} (${body_1})"
   FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 
@@ -94,10 +94,10 @@ resp_2=$(send_webhook "issue_comment" "smoke-${run_id}-2" "$sig_2" "$payload_2")
 code_2=$(printf '%s\n' "$resp_2" | tail -n 1)
 body_2=$(printf '%s\n' "$resp_2" | sed '$d')
 if [ "$code_2" = "200" ] && printf '%s' "$body_2" | jq -e '.status == "ignored" and .reason == "sender_not_whitelisted"' >/dev/null; then
-  echo "[2/9] PASS: non-whitelisted @cozyting-developer blocked (${body_2})"
+  echo "[2/10] PASS: non-whitelisted @cozyting-developer blocked (${body_2})"
   PASS_COUNT=$((PASS_COUNT + 1))
 else
-  echo "[2/9] FAIL: unexpected response HTTP ${code_2} (${body_2})"
+  echo "[2/10] FAIL: unexpected response HTTP ${code_2} (${body_2})"
   FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 
@@ -109,10 +109,10 @@ resp_3=$(send_webhook "issue_comment" "$delivery_3" "$sig_3" "$payload_3")
 code_3=$(printf '%s\n' "$resp_3" | tail -n 1)
 body_3=$(printf '%s\n' "$resp_3" | sed '$d')
 if [ "$code_3" = "200" ] && printf '%s' "$body_3" | jq -e '.status == "dispatched" and .route == "chatops_developer" and .role == "developer"' >/dev/null; then
-  echo "[3/9] PASS: whitelisted @cozyting-developer routed to developer (${body_3})"
+  echo "[3/10] PASS: whitelisted @cozyting-developer routed to developer (${body_3})"
   PASS_COUNT=$((PASS_COUNT + 1))
 else
-  echo "[3/9] FAIL: unexpected response HTTP ${code_3} (${body_3})"
+  echo "[3/10] FAIL: unexpected response HTTP ${code_3} (${body_3})"
   FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 
@@ -121,10 +121,10 @@ resp_4=$(send_webhook "issue_comment" "$delivery_3" "$sig_3" "$payload_3")
 code_4=$(printf '%s\n' "$resp_4" | tail -n 1)
 body_4=$(printf '%s\n' "$resp_4" | sed '$d')
 if [ "$code_4" = "200" ] && printf '%s' "$body_4" | jq -e '.status == "duplicate"' >/dev/null; then
-  echo "[4/9] PASS: duplicate X-GitHub-Delivery deduplicated (${body_4})"
+  echo "[4/10] PASS: duplicate X-GitHub-Delivery deduplicated (${body_4})"
   PASS_COUNT=$((PASS_COUNT + 1))
 else
-  echo "[4/9] FAIL: unexpected response HTTP ${code_4} (${body_4})"
+  echo "[4/10] FAIL: unexpected response HTTP ${code_4} (${body_4})"
   FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 
@@ -135,10 +135,10 @@ resp_5=$(send_webhook "pull_request" "smoke-${run_id}-5" "$sig_5" "$payload_5")
 code_5=$(printf '%s\n' "$resp_5" | tail -n 1)
 body_5=$(printf '%s\n' "$resp_5" | sed '$d')
 if [ "$code_5" = "200" ] && printf '%s' "$body_5" | jq -e '.status == "dispatched" and .route == "pr_merged_writeback" and .role == "triage" and (.meta.refs_issues | index(123) != null)' >/dev/null; then
-  echo "[5/9] PASS: merged PR with Refs #123 routed to writeback (${body_5})"
+  echo "[5/10] PASS: merged PR with Refs #123 routed to writeback (${body_5})"
   PASS_COUNT=$((PASS_COUNT + 1))
 else
-  echo "[5/9] FAIL: unexpected response HTTP ${code_5} (${body_5})"
+  echo "[5/10] FAIL: unexpected response HTTP ${code_5} (${body_5})"
   FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 
@@ -154,10 +154,10 @@ for role in triage developer reviewer; do
   fi
 done
 if [ "$roles_ok" = true ]; then
-  echo "[6/9] PASS: GitHub App token exchange verified (${role_results[*]})"
+  echo "[6/10] PASS: GitHub App token exchange verified (${role_results[*]})"
   PASS_COUNT=$((PASS_COUNT + 1))
 else
-  echo "[6/9] FAIL: GitHub App token exchange failed (${role_results[*]})"
+  echo "[6/10] FAIL: GitHub App token exchange failed (${role_results[*]})"
   FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 
@@ -171,18 +171,18 @@ code_7=$(printf '%s\n' "$resp_7" | tail -n 1)
 body_7=$(printf '%s\n' "$resp_7" | sed '$d')
 if [ "$TRIAGE_ENABLED" = "true" ]; then
   if [ "$code_7" = "200" ] && printf '%s' "$body_7" | jq -e '.status == "dispatched" and .route == "issue_triage" and .role == "triage"' >/dev/null; then
-    echo "[7/9] PASS: issues.opened routed to triage (${body_7})"
+    echo "[7/10] PASS: issues.opened routed to triage (${body_7})"
     PASS_COUNT=$((PASS_COUNT + 1))
   else
-    echo "[7/9] FAIL: unexpected response HTTP ${code_7} (${body_7})"
+    echo "[7/10] FAIL: unexpected response HTTP ${code_7} (${body_7})"
     FAIL_COUNT=$((FAIL_COUNT + 1))
   fi
 else
   if [ "$code_7" = "200" ] && printf '%s' "$body_7" | jq -e '.status == "ignored" and .reason == "issue_triage_disabled"' >/dev/null; then
-    echo "[7/9] PASS: issues.opened ignored while triage disabled (${body_7})"
+    echo "[7/10] PASS: issues.opened ignored while triage disabled (${body_7})"
     PASS_COUNT=$((PASS_COUNT + 1))
   else
-    echo "[7/9] FAIL: unexpected response HTTP ${code_7} (${body_7})"
+    echo "[7/10] FAIL: unexpected response HTTP ${code_7} (${body_7})"
     FAIL_COUNT=$((FAIL_COUNT + 1))
   fi
 fi
@@ -195,18 +195,18 @@ code_8=$(printf '%s\n' "$resp_8" | tail -n 1)
 body_8=$(printf '%s\n' "$resp_8" | sed '$d')
 if [ "$TRIAGE_ENABLED" = "true" ]; then
   if [ "$code_8" = "200" ] && printf '%s' "$body_8" | jq -e '.status == "dispatched" and .route == "issue_comment_triage" and .role == "triage" and .meta.issue_state == "closed"' >/dev/null; then
-    echo "[8/9] PASS: community issue comment routed to triage (${body_8})"
+    echo "[8/10] PASS: community issue comment routed to triage (${body_8})"
     PASS_COUNT=$((PASS_COUNT + 1))
   else
-    echo "[8/9] FAIL: unexpected response HTTP ${code_8} (${body_8})"
+    echo "[8/10] FAIL: unexpected response HTTP ${code_8} (${body_8})"
     FAIL_COUNT=$((FAIL_COUNT + 1))
   fi
 else
   if [ "$code_8" = "200" ] && printf '%s' "$body_8" | jq -e '.status == "ignored" and .reason == "issue_triage_disabled"' >/dev/null; then
-    echo "[8/9] PASS: community issue comment ignored while triage disabled (${body_8})"
+    echo "[8/10] PASS: community issue comment ignored while triage disabled (${body_8})"
     PASS_COUNT=$((PASS_COUNT + 1))
   else
-    echo "[8/9] FAIL: unexpected response HTTP ${code_8} (${body_8})"
+    echo "[8/10] FAIL: unexpected response HTTP ${code_8} (${body_8})"
     FAIL_COUNT=$((FAIL_COUNT + 1))
   fi
 fi
@@ -223,10 +223,46 @@ else
   expected_reason_9="issue_triage_disabled"
 fi
 if [ "$code_9" = "200" ] && printf '%s' "$body_9" | jq -e --arg reason "$expected_reason_9" '.status == "ignored" and .reason == $reason' >/dev/null; then
-  echo "[9/9] PASS: bot comment blocked to prevent loop (${body_9})"
+  echo "[9/10] PASS: bot comment blocked to prevent loop (${body_9})"
   PASS_COUNT=$((PASS_COUNT + 1))
 else
-  echo "[9/9] FAIL: unexpected response HTTP ${code_9} (${body_9})"
+  echo "[9/10] FAIL: unexpected response HTTP ${code_9} (${body_9})"
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+fi
+
+# 10. Validate /healthz exposes auto_developer_handoff_enabled and handoff validator guards
+if printf '%s' "$health_resp" | jq -e 'has("auto_developer_handoff_enabled")' >/dev/null && \
+   python3 - "$SCRIPT_DIR/server.py" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("srv", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+ok, out = mod.validate_triage_handoff({
+    "action": "dispatch_developer",
+    "issue_number": 72,
+    "category": "product_ux",
+    "summary": "Sync quick-switch highlight when global media is enabled",
+    "scope_paths": ["android/app/src/main/java/com/cozyting/app/MainActivity.kt"],
+    "acceptance_criteria": ["Single-app chip switches scope back to SINGLE_APP"],
+    "touches_dev_forbidden_gate": False,
+}, 72)
+assert ok and isinstance(out, dict) and out["category"] == "product_ux", (ok, out)
+ok_bad, reason_bad = mod.validate_triage_handoff({
+    "action": "dispatch_developer",
+    "issue_number": 72,
+    "category": "bug",
+    "summary": "Attempt CI edit",
+    "scope_paths": [".github/workflows/ci.yml"],
+    "acceptance_criteria": ["nope"],
+    "touches_dev_forbidden_gate": False,
+}, 72)
+assert not ok_bad and "forbidden_scope_prefix" in str(reason_bad), (ok_bad, reason_bad)
+PY
+then
+  echo "[10/10] PASS: auto_developer_handoff_enabled healthz & deterministic handoff guards verified"
+  PASS_COUNT=$((PASS_COUNT + 1))
+else
+  echo "[10/10] FAIL: handoff healthz or validator guard check failed"
   FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 
