@@ -50,7 +50,7 @@ RUN_TS="$(date +%Y%m%d-%H%M%S)"
 RUN_LOG="$LOG_DIR/run-${ROLE}-${RUN_TS}-$$.log"
 
 # Keep only the 50 most recent per-run logs
-ls -1t "$LOG_DIR"/run-*.log 2>/dev/null | tail -n +51 | xargs -r rm -f
+(ls -1t "$LOG_DIR"/run-*.log 2>/dev/null || true) | tail -n +51 | xargs -r rm -f
 
 for bin_path in "$AGY_BIN" "$GH_BIN"; do
   case "$bin_path" in
@@ -129,13 +129,12 @@ cd "$REPO_DIR"
 # ==============================================================================
 {
   echo "=== [$(date -Is)] Starting role=${ROLE} payload=${PAYLOAD_JSON} ==="
-  printf '%s\n' "$PROMPT_TEXT" | "$AGY_BIN" \
-    --print \
-    --mode auto \
+  "$AGY_BIN" \
     --dangerously-skip-permissions \
     --disable-slash-commands \
     --print-timeout "${RUNNER_TIMEOUT_SECONDS}s" \
-    --output-format text
+    --output-format text \
+    --print="$PROMPT_TEXT"
   echo "=== [$(date -Is)] Finished role=${ROLE} ==="
 } 2>&1 | redact_stream > "$RUN_LOG"
 rc=${PIPESTATUS[0]}
