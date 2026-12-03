@@ -131,7 +131,7 @@
     <string name="wireless_dialog_unsupported_title">当前系统不支持无感采集</string>
     <string name="wireless_dialog_switch_standard_cast">切回标准模式投送</string>
     <string name="wireless_dialog_need_pair_title">首次使用无感模式需配对</string>
-    <string name="wireless_dialog_need_pair_footnote">仅需首次按向导自动识别一次 6 位配对码（也支持悬浮键盘与通知栏长按输入）；配置完成后即可免投屏弹窗、免「正在投屏」横幅直接投送。</string>
+    <string name="wireless_dialog_need_pair_footnote">仅需首次按向导自动识别一次 6 位配对码（也支持悬浮键盘与通知栏长按输入），完成后即可免投屏弹窗直接投送。注意：离开 Wi-Fi、切换网络或重启后系统会关闭无线调试，届时重开开关即可（无需重配）；若经常离家换网，也可改用兼容模式（旧机投屏）。</string>
     <string name="wireless_dialog_open_5step_guide">打开 5 步配对引导</string>
     <string name="wireless_dialog_use_standard_first">先用标准模式投送</string>
     <string name="wireless_dialog_api30_title">Android 11–12 仅支持全局媒体</string>
@@ -140,9 +140,9 @@
     <string name="wireless_dialog_not_ready_title">无感采集未就绪</string>
     <string name="wireless_dialog_open_guide">打开配置向导</string>
     <string name="wireless_dialog_recovery_title">无感采集需要检查无线调试</string>
-    <string name="wireless_dialog_recovery_footnote">提示：手机重启后 Android 会自动关闭「无线调试」，只需重新点开开关即可恢复，无需重新输入 6 位配对码。</string>
+    <string name="wireless_dialog_recovery_footnote">提示：离开 Wi-Fi、切换网络或手机重启后，Android 会自动关闭「无线调试」，只需重新点开开关即可恢复，无需重新输入 6 位配对码。若经常离家换网，可在下方切回兼容模式（旧机投屏）。</string>
     <string name="wireless_dialog_open_wireless_debug">去开启无线调试</string>
-    <string name="wireless_dialog_switch_standard">切回标准模式</string>
+    <string name="wireless_dialog_switch_standard">切回兼容模式（旧机投屏）</string>
 
     <!-- Protocol & Capture Engine -->
     <string name="protocol_desc_supported">协议 %1$s</string>
@@ -168,7 +168,7 @@
 
     <string name="settings_section_cast">投送与系统权限</string>
     <string name="settings_capture_engine_title">采集引擎</string>
-    <string name="settings_capture_engine_sub">优先使用无感模式；仅当手机过旧或不支持时，再改用兼容模式（旧机投屏）。</string>
+    <string name="settings_capture_engine_sub">优先使用无感模式（免投屏弹窗）；但离开 Wi-Fi、切换网络或重启后系统会关闭无线调试。若经常离家换网或手机不支持，可改用兼容模式（旧机投屏）。</string>
     <string name="settings_wireless_unsupported_hint">当前系统不支持无感采集，请切换到「兼容模式（旧机投屏）」。</string>
     <string name="settings_capture_scope_title">捕获范围</string>
     <string name="settings_scope_api30_hint">提示：Android 11–12 不支持 shell 单 App 隔离（Fail-Closed 会拒绝启动），请选择「全局媒体（显式）」或改用「兼容模式（旧机投屏）」。</string>
@@ -411,7 +411,7 @@
     <string name="guide_tips_title">常见问题与重启恢复说明</string>
     <string name="guide_tip_1">• 为什么推荐无障碍而非悬浮窗：Android 12+ / HyperOS 会在系统「无线调试」与配对码页面自动屏蔽第三方普通悬浮窗；开启「窝爱听 · 无线调试自动配对助手」无障碍服务后，无需悬浮窗权限即可在 PIN 码页同屏显示顶部数字键盘，并自动读取屏幕上的 6 位配对码完成秒配。</string>
     <string name="guide_tip_2">• 通知栏长按兜底：若未开启无障碍，点开系统「使用配对码配对设备」后，请下拉通知栏找到窝爱听通知并点「输入 6 位配对码」；若系统折叠了输入按钮，请直接【长按本条通知】（或单指下滑该通知）展开输入框。</string>
-    <string name="guide_tip_3">• 手机重启后：Android 会自动关闭「无线调试」，只需重新点开「无线调试」开关即可恢复，无需重新输入 6 位配对码。</string>
+    <string name="guide_tip_3">• 离开 Wi-Fi、换网或重启后：Android 会自动关闭「无线调试」，只需重新点开「无线调试」开关即可恢复，无需重新输入 6 位配对码；若经常离家换网，也可在设置中改用「兼容模式（旧机投屏）」。</string>
     <string name="guide_tip_4">• 音箱听歌 + 手机刷视频互不打断：Android 13+ 独立单 App 无感投送会自动开启双区音频焦点隔离（仅投送期间生效，停止即自动还原），刷短视频不会暂停音箱音乐。</string>
     <string name="guide_tip_5">• 必须连接 Wi-Fi：无线调试与小米音箱局域网投送均需在同一 Wi-Fi 下使用。</string>
     <string name="guide_tip_6">• 状态栏小绿点：无感模式会彻底消除投屏弹窗与「正在投屏」横幅；部分 Android 12+ 机型右上角仍可能显示极小的系统录音隐私绿点，属系统隐私机制。</string>
@@ -446,7 +446,7 @@
     <string name="onboard_step3_action_reenable">改为开启无障碍</string>
     <string name="onboard_step4_title_a11y">开启「无线调试」并点开配对码弹窗</string>
     <string name="onboard_step4_title_notif">开启「无线调试」并在通知栏输入 6 位配对码</string>
-    <string name="onboard_step4_detail_done">已保存本机 TLS 配对证书；以后无需重复输入配对码（重启手机后只需重新打开无线调试开关）</string>
+    <string name="onboard_step4_detail_done">已保存本机 TLS 配对证书；以后无需重复输入配对码（离开 Wi-Fi、切换网络或重启后只需重新打开无线调试开关）</string>
     <string name="onboard_step4_detail_a11y">① 点击下方前往「开发者选项 → 无线调试」并打开开关\n② 点「使用配对码配对设备」弹出 6 位数字弹窗（保持弹窗不关闭）\n③ 顶部悬浮框将自动识别 6 位码并秒配跳回本页（也可直接点悬浮数字键盘或长按通知栏输入）</string>
     <string name="onboard_step4_detail_notif">① 点击下方前往「开发者选项 → 无线调试」并打开开关\n② 点「使用配对码配对设备」保持 6 位码弹窗不关闭\n③ 下拉通知栏点「输入 6 位配对码」（若未看到输入框，请【长按本条通知】展开）</string>
     <string name="onboard_step4_action_repair">重新配对</string>
