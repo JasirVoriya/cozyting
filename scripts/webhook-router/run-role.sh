@@ -42,6 +42,8 @@ AGY_BIN="${AGY_BIN:-agy}"
 GH_BIN="${GH_BIN:-gh}"
 GH_APP_TOKEN_SCRIPT="${GH_APP_TOKEN_SCRIPT:-$SCRIPT_DIR/gh-app-token.sh}"
 RUNNER_TIMEOUT_SECONDS="${RUNNER_TIMEOUT_SECONDS:-1800}"
+APP_BRIDGE_SOCKET="${APP_BRIDGE_SOCKET:-}"
+APP_BRIDGE_MODEL="${APP_BRIDGE_MODEL:-}"
 LOG_DIR="$STATE_ROOT/logs"
 mkdir -p "$LOG_DIR"
 chmod 700 "$LOG_DIR"
@@ -146,19 +148,120 @@ redact_stream() {
 
 cd "$REPO_DIR"
 
+# Optional desktop App Sidecar bridge (returns: 0=done, 10=unavailable->fallback CLI, 124=started_but_timed_out)
+try_run_via_app_bridge() {
+  if [ -z "$APP_BRIDGE_SOCKET" ]; then
+    return 10
+  fi
+  if [ ! -S "$APP_BRIDGE_SOCKET" ]; then
+    echo "App bridge socket not present (${APP_BRIDGE_SOCKET}); falling back to CLI"
+    return 10
+  fi
+  COZYTING_PROMPT_TEXT="$PROMPT_TEXT" python3 - "$APP_BRIDGE_SOCKET" "$ROLE" "$PAYLOAD_JSON" "$RUNNER_TIMEOUT_SECONDS" "$APP_BRIDGE_MODEL" <<'PY'
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+
+sock_path, role, payload_path, timeout_raw, model = sys.argv[1:6]
+timeout_seconds = int(timeout_raw)
+prompt = os.environ.get("COZYTING_PROMPT_TEXT", "")
+
+title = f"[webhook/{role}]"
+try:
+    envelope = json.loads(Path(payload_path).read_text(encoding="utf-8"))
+    meta = envelope.get("router_meta") or {}
+    if isinstance(meta.get("pr_number"), int):
+        title = f"[webhook/{role}] PR #{meta['pr_number']}"
+    elif isinstance(meta.get("issue_number"), int):
+        title = f"[webhook/{role}] Issue #{meta['issue_number']}"
+    elif meta.get("route"):
+        title = f"[webhook/{role}] {meta['route']}"
+except Exception:
+    pass
+
+req = {
+    "action": "run",
+    "title": title,
+    "tags": ["webhook", role],
+    "prompt": prompt,
+    "wait": True,
+    "timeout_seconds": timeout_seconds,
+}
+if model:
+    req["model"] = model
+
+try:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(15.0)
+    s.connect(sock_path)
+    s.sendall((json.dumps(req, ensure_ascii=False) + "\n").encode("utf-8"))
+    s.settimeout(timeout_seconds + 60.0)
+    chunks = []
+    while True:
+        data = s.recv(65536)
+        if not data:
+            break
+        chunks.append(data)
+        if b"\n" in data:
+            break
+    s.close()
+except OSError as exc:
+    print(f"App bridge unavailable ({exc}); falling back to CLI")
+    sys.exit(10)
+
+raw = b"".join(chunks).decode("utf-8", errors="replace").strip()
+try:
+    resp = json.loads(raw)
+except json.JSONDecodeError:
+    print(f"App bridge returned invalid JSON ({raw[:200]}); falling back to CLI")
+    sys.exit(10)
+
+if not resp.get("ok"):
+    print(f"App bridge refused/failed before launch ({resp}); falling back to CLI")
+    sys.exit(10)
+
+conv_id = resp.get("conversation_id") or ""
+wait_status = resp.get("wait_status") or ""
+print(f"Dispatched to Antigravity App conversation_id={conv_id} wait_status={wait_status}")
+if wait_status == "timeout":
+    sys.exit(124)
+sys.exit(0)
+PY
+}
+
 # ==============================================================================
-# Runner backend invocation (default: Antigravity CLI `agy` headless print mode)
+# Runner backend invocation:
+# 1) If APP_BRIDGE_SOCKET is configured & reachable (desktop App online), launch
+#    an interactive App conversation so the run is visible in the App sidebar.
+# 2) Otherwise fall back to headless Antigravity CLI `agy --print`.
 # Swap this block to switch to Codex / Claude Code / Cursor / Grok Bot.
 # ==============================================================================
 {
   echo "=== [$(date -Is)] Starting role=${ROLE} payload=${PAYLOAD_JSON} ==="
-  "$AGY_BIN" \
-    --dangerously-skip-permissions \
-    --disable-slash-commands \
-    --print-timeout "${RUNNER_TIMEOUT_SECONDS}s" \
-    --output-format text \
-    --print="$PROMPT_TEXT"
-  echo "=== [$(date -Is)] Finished role=${ROLE} ==="
+  bridge_rc=10
+  if [ -n "$APP_BRIDGE_SOCKET" ]; then
+    set +e
+    try_run_via_app_bridge
+    bridge_rc=$?
+    set -e
+  fi
+
+  if [ "$bridge_rc" -eq 0 ]; then
+    echo "=== [$(date -Is)] Finished role=${ROLE} via app-bridge ==="
+  elif [ "$bridge_rc" -eq 10 ]; then
+    "$AGY_BIN" \
+      --dangerously-skip-permissions \
+      --disable-slash-commands \
+      --print-timeout "${RUNNER_TIMEOUT_SECONDS}s" \
+      --output-format text \
+      --print="$PROMPT_TEXT"
+    echo "=== [$(date -Is)] Finished role=${ROLE} via cli ==="
+  else
+    echo "=== [$(date -Is)] App bridge finished with rc=${bridge_rc} (not re-running CLI) ==="
+    exit "$bridge_rc"
+  fi
 } 2>&1 | redact_stream > "$RUN_LOG"
 rc=${PIPESTATUS[0]}
 chmod 600 "$RUN_LOG" || true
