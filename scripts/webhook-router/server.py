@@ -20,6 +20,7 @@ import json
 import logging
 import logging.handlers
 import os
+import posixpath
 import re
 import shutil
 import sqlite3
@@ -335,9 +336,14 @@ def validate_triage_handoff(
         for item in raw_scope:
             if not isinstance(item, str):
                 continue
-            norm = item.strip().lstrip("/")
-            if not norm:
+            raw_norm = item.strip().replace("\\", "/")
+            if not raw_norm:
                 continue
+            if ".." in raw_norm.split("/"):
+                return False, f"forbidden_scope_traversal:{raw_norm}"
+            norm = posixpath.normpath(raw_norm).lstrip("/")
+            if not norm or norm in (".", "..") or norm.startswith("../"):
+                return False, f"forbidden_scope_traversal:{raw_norm}"
             name = Path(norm).name
             lower = norm.lower()
             if any(norm.startswith(p) for p in DEV_HANDOFF_FORBIDDEN_PREFIXES):
@@ -813,6 +819,12 @@ def execute_dispatched_job(
         except Exception as exc:  # noqa: BLE001
             logger.exception("Unhandled error in worker for route=%s: %s", route, exc)
         finally:
+            handoff_out = meta.get("handoff_output_path")
+            if handoff_out:
+                try:
+                    Path(str(handoff_out)).unlink(missing_ok=True)
+                except OSError:
+                    pass
             fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
 
     if next_dev_job is not None:

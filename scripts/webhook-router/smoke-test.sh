@@ -257,6 +257,17 @@ ok_bad, reason_bad = mod.validate_triage_handoff({
     "touches_dev_forbidden_gate": False,
 }, 72)
 assert not ok_bad and "forbidden_scope_prefix" in str(reason_bad), (ok_bad, reason_bad)
+for tricky in ("./scripts/webhook-router/server.py", "a/../.github/workflows/ci.yml", "..\\scripts\\x.sh"):
+    ok_t, reason_t = mod.validate_triage_handoff({
+        "action": "dispatch_developer",
+        "issue_number": 72,
+        "category": "bug",
+        "summary": "Tricky path",
+        "scope_paths": [tricky],
+        "acceptance_criteria": ["nope"],
+        "touches_dev_forbidden_gate": False,
+    }, 72)
+    assert not ok_t, (tricky, ok_t, reason_t)
 PY
 then
   echo "[10/10] PASS: auto_developer_handoff_enabled healthz & deterministic handoff guards verified"
