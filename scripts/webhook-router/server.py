@@ -20,6 +20,7 @@ import json
 import logging
 import logging.handlers
 import os
+import posixpath
 import re
 import shutil
 import sqlite3
@@ -77,6 +78,15 @@ SAFETY_GATE_SUBSTRINGS = (
     "credential",
 )
 
+# Paths forbidden from autonomous triage->developer handoff (must wait for maintainer)
+DEV_HANDOFF_FORBIDDEN_PREFIXES = (
+    ".github/",
+    "core/src/auth/",
+    "scripts/",
+)
+DEV_HANDOFF_FORBIDDEN_FILENAMES = SAFETY_GATE_FILENAMES
+MAX_HANDOFF_BYTES = 64 * 1024
+
 
 def load_env_file(path: Path) -> None:
     if not path.is_file():
@@ -121,6 +131,7 @@ class RouterConfig:
         self.state_dir = state_root / "state"
         self.locks_dir = self.state_dir / "locks"
         self.payloads_dir = self.state_dir / "payloads"
+        self.handoffs_dir = self.state_dir / "handoffs"
         self.logs_dir = state_root / "logs"
         self.deliveries_db = self.state_dir / "deliveries.db"
 
@@ -131,6 +142,13 @@ class RouterConfig:
         self.enable_issue_triage = (
             os.environ.get("ENABLE_ISSUE_TRIAGE", "false").strip().lower()
             in ("1", "true", "yes", "on")
+        )
+        self.enable_auto_developer_handoff = (
+            os.environ.get("ENABLE_AUTO_DEVELOPER_HANDOFF", "false").strip().lower()
+            in ("1", "true", "yes", "on")
+        )
+        self.handoff_cooldown_seconds = int(
+            os.environ.get("HANDOFF_COOLDOWN_SECONDS", "86400")
         )
         self.gh_app_token_script = Path(
             os.environ.get("GH_APP_TOKEN_SCRIPT", str(DEFAULT_TOKEN_SCRIPT))
@@ -187,6 +205,16 @@ class DeliveryStore:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS handoffs (
+                    issue_number INTEGER PRIMARY KEY,
+                    category TEXT NOT NULL,
+                    dispatched_at INTEGER NOT NULL,
+                    delivery_id TEXT NOT NULL
+                )
+                """
+            )
             conn.commit()
         try:
             os.chmod(self._db_path, 0o600)
@@ -206,6 +234,36 @@ class DeliveryStore:
                 conn.execute("DELETE FROM deliveries WHERE received_at < ?", (cutoff,))
                 conn.commit()
         return is_new
+
+    def try_claim_handoff(
+        self,
+        issue_number: int,
+        category: str,
+        delivery_id: str,
+        cooldown_seconds: int,
+    ) -> bool:
+        now = int(time.time())
+        with self._lock:
+            with sqlite3.connect(self._db_path) as conn:
+                row = conn.execute(
+                    "SELECT dispatched_at FROM handoffs WHERE issue_number = ?",
+                    (issue_number,),
+                ).fetchone()
+                if row is not None and (now - int(row[0])) < cooldown_seconds:
+                    return False
+                conn.execute(
+                    """
+                    INSERT INTO handoffs (issue_number, category, dispatched_at, delivery_id)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(issue_number) DO UPDATE SET
+                        category = excluded.category,
+                        dispatched_at = excluded.dispatched_at,
+                        delivery_id = excluded.delivery_id
+                    """,
+                    (issue_number, category, now, delivery_id),
+                )
+                conn.commit()
+        return True
 
 
 def verify_signature(secret: str, body: bytes, signature_header: str) -> bool:
@@ -230,6 +288,115 @@ def evaluate_safety_gate(changed_files: list[str]) -> tuple[bool, list[str]]:
         elif any(sub in lower for sub in SAFETY_GATE_SUBSTRINGS):
             reasons.append(f"credential_or_entitlement:{norm}")
     return (len(reasons) > 0, reasons)
+
+
+def validate_triage_handoff(
+    raw: Any, expected_issue_number: int
+) -> tuple[bool, dict[str, Any] | str]:
+    """Deterministically validate a structured triage->developer handoff payload."""
+    if not isinstance(raw, dict):
+        return False, "handoff_not_object"
+    action = str(raw.get("action") or "").strip()
+    if action != "dispatch_developer":
+        return False, f"handoff_action_{action or 'empty'}"
+
+    issue_num = raw.get("issue_number")
+    if isinstance(issue_num, bool) or not isinstance(issue_num, int):
+        return False, "invalid_issue_number"
+    if issue_num != expected_issue_number:
+        return False, "issue_number_mismatch"
+
+    category = str(raw.get("category") or "").strip()
+    if category not in ("bug", "product_ux"):
+        return False, f"unsupported_category_{category or 'empty'}"
+
+    if raw.get("touches_dev_forbidden_gate") is not False:
+        return False, "touches_dev_forbidden_gate"
+
+    summary = str(raw.get("summary") or "").strip()
+    if not summary:
+        return False, "empty_summary"
+
+    raw_criteria = raw.get("acceptance_criteria")
+    criteria: list[str] = []
+    if isinstance(raw_criteria, str) and raw_criteria.strip():
+        criteria = [raw_criteria.strip()[:300]]
+    elif isinstance(raw_criteria, list):
+        criteria = [
+            str(item).strip()[:300]
+            for item in raw_criteria
+            if isinstance(item, str) and item.strip()
+        ]
+    if not criteria:
+        return False, "empty_acceptance_criteria"
+
+    raw_scope = raw.get("scope_paths")
+    scope_paths: list[str] = []
+    if isinstance(raw_scope, list):
+        for item in raw_scope:
+            if not isinstance(item, str):
+                continue
+            raw_norm = item.strip().replace("\\", "/")
+            if not raw_norm:
+                continue
+            if ".." in raw_norm.split("/"):
+                return False, f"forbidden_scope_traversal:{raw_norm}"
+            norm = posixpath.normpath(raw_norm).lstrip("/")
+            if not norm or norm in (".", "..") or norm.startswith("../"):
+                return False, f"forbidden_scope_traversal:{raw_norm}"
+            name = Path(norm).name
+            lower = norm.lower()
+            if any(norm.startswith(p) for p in DEV_HANDOFF_FORBIDDEN_PREFIXES):
+                return False, f"forbidden_scope_prefix:{norm}"
+            if name in DEV_HANDOFF_FORBIDDEN_FILENAMES:
+                return False, f"forbidden_scope_file:{norm}"
+            if any(sub in lower for sub in SAFETY_GATE_SUBSTRINGS):
+                return False, f"forbidden_scope_credential:{norm}"
+            scope_paths.append(norm[:200])
+
+    return True, {
+        "action": "dispatch_developer",
+        "issue_number": issue_num,
+        "category": category,
+        "summary": summary[:500],
+        "scope_paths": scope_paths[:20],
+        "acceptance_criteria": criteria[:10],
+        "touches_dev_forbidden_gate": False,
+    }
+
+
+def find_open_pr_for_issue(
+    cfg: RouterConfig, issue_number: int, logger: logging.Logger
+) -> int | None:
+    res = run_gh_as_role(
+        cfg,
+        "developer",
+        ["api", f"repos/{cfg.github_repo}/pulls?state=open&per_page=100"],
+    )
+    if res.returncode != 0:
+        logger.warning(
+            "Failed to query open PRs before handoff for #%s (rc=%s)",
+            issue_number,
+            res.returncode,
+        )
+        return None
+    try:
+        prs = json.loads(res.stdout)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(prs, list):
+        return None
+    ref_re = re.compile(rf"(?i)(?:\b(?:refs|fixes|closes|resolves)\s+#{issue_number}\b|#{issue_number}\b)")
+    for pr in prs:
+        if not isinstance(pr, dict):
+            continue
+        title = pr.get("title") or ""
+        body = pr.get("body") or ""
+        if ref_re.search(title) or ref_re.search(body):
+            num = pr.get("number")
+            if isinstance(num, int):
+                return num
+    return None
 
 
 def run_gh_as_role(
@@ -418,8 +585,117 @@ def handle_pr_merged_writeback(
             )
 
 
+def prepare_triage_handoff_dispatch(
+    cfg: RouterConfig,
+    deliveries: DeliveryStore,
+    logger: logging.Logger,
+    expected_issue_number: int,
+    delivery_id: str,
+    handoff_path: Path,
+    triage_payload_path: Path,
+) -> tuple[str, Path, dict[str, Any]] | None:
+    if not cfg.enable_auto_developer_handoff:
+        return None
+    if not handoff_path.is_file():
+        return None
+    try:
+        size = handoff_path.stat().st_size
+        if size <= 0 or size > MAX_HANDOFF_BYTES:
+            logger.warning(
+                "Ignoring triage handoff %s with invalid size=%s",
+                handoff_path.name,
+                size,
+            )
+            return None
+        raw = json.loads(handoff_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        logger.warning("Failed to read triage handoff %s: %s", handoff_path.name, exc)
+        return None
+    finally:
+        try:
+            handoff_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    ok, result = validate_triage_handoff(raw, expected_issue_number)
+    if not ok or not isinstance(result, dict):
+        logger.info(
+            "Skipped triage handoff for issue #%s (reason=%s)",
+            expected_issue_number,
+            result,
+        )
+        return None
+
+    open_pr = find_open_pr_for_issue(cfg, expected_issue_number, logger)
+    if open_pr is not None:
+        logger.info(
+            "Skipped triage handoff for issue #%s: open PR #%s already exists",
+            expected_issue_number,
+            open_pr,
+        )
+        return None
+
+    claimed = deliveries.try_claim_handoff(
+        expected_issue_number,
+        result["category"],
+        delivery_id,
+        cfg.handoff_cooldown_seconds,
+    )
+    if not claimed:
+        logger.info(
+            "Skipped triage handoff for issue #%s: within %ss cooldown window",
+            expected_issue_number,
+            cfg.handoff_cooldown_seconds,
+        )
+        return None
+
+    try:
+        triage_envelope = json.loads(triage_payload_path.read_text(encoding="utf-8"))
+        untrusted_payload = triage_envelope.get("untrusted_github_payload") or {}
+    except (OSError, json.JSONDecodeError):
+        untrusted_payload = {}
+
+    safe_delivery = re.sub(r"[^a-zA-Z0-9._-]", "_", delivery_id)
+    dev_payload_path = (
+        cfg.payloads_dir / f"{int(time.time())}-{safe_delivery}-handoff-dev.json"
+    )
+    dev_meta = {
+        "issue_number": expected_issue_number,
+        "is_pr": False,
+        "handoff_source": "triage_auto_handoff",
+        "handoff": result,
+    }
+    dev_envelope = {
+        "router_meta": {
+            "delivery_id": f"{delivery_id}-handoff-dev",
+            "event": "triage_handoff",
+            "route": "triage_handoff_developer",
+            "role": "developer",
+            "lock_key": f"issue-{expected_issue_number}",
+            "repo": cfg.github_repo,
+            **dev_meta,
+        },
+        "untrusted_github_payload": untrusted_payload,
+    }
+    dev_payload_path.write_text(
+        json.dumps(dev_envelope, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    try:
+        os.chmod(dev_payload_path, 0o600)
+    except OSError:
+        pass
+
+    logger.info(
+        "Validated triage handoff for issue #%s (category=%s) -> dispatching developer",
+        expected_issue_number,
+        result["category"],
+    )
+    return (f"issue-{expected_issue_number}", dev_payload_path, dev_meta)
+
+
 def execute_dispatched_job(
     cfg: RouterConfig,
+    deliveries: DeliveryStore,
     logger: logging.Logger,
     route: str,
     role: str,
@@ -430,6 +706,7 @@ def execute_dispatched_job(
     cfg.locks_dir.mkdir(parents=True, exist_ok=True)
     safe_lock_name = re.sub(r"[^a-zA-Z0-9._-]", "_", lock_key)
     lock_file = cfg.locks_dir / f"{safe_lock_name}.lock"
+    next_dev_job: tuple[str, Path, dict[str, Any]] | None = None
 
     with lock_file.open("a+", encoding="utf-8") as lock_fh:
         logger.info("Acquiring lock %s for route=%s role=%s", lock_key, route, role)
@@ -521,12 +798,53 @@ def execute_dispatched_job(
                 route,
                 res.returncode,
             )
+            if (
+                res.returncode == 0
+                and role == "triage"
+                and route in ("issue_triage", "issue_comment_triage")
+                and meta.get("handoff_output_path")
+                and isinstance(meta.get("issue_number"), int)
+            ):
+                next_dev_job = prepare_triage_handoff_dispatch(
+                    cfg=cfg,
+                    deliveries=deliveries,
+                    logger=logger,
+                    expected_issue_number=int(meta["issue_number"]),
+                    delivery_id=str(meta.get("delivery_id") or payload_path.stem),
+                    handoff_path=Path(str(meta["handoff_output_path"])),
+                    triage_payload_path=payload_path,
+                )
         except subprocess.TimeoutExpired:
             logger.error("Runner timed out for route=%s role=%s", route, role)
         except Exception as exc:  # noqa: BLE001
             logger.exception("Unhandled error in worker for route=%s: %s", route, exc)
         finally:
+            handoff_out = meta.get("handoff_output_path")
+            if handoff_out:
+                try:
+                    Path(str(handoff_out)).unlink(missing_ok=True)
+                except OSError:
+                    pass
             fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+
+    if next_dev_job is not None:
+        dev_lock_key, dev_payload_path, dev_meta = next_dev_job
+        dev_worker = threading.Thread(
+            target=execute_dispatched_job,
+            args=(
+                cfg,
+                deliveries,
+                logger,
+                "triage_handoff_developer",
+                "developer",
+                dev_lock_key,
+                dev_payload_path,
+                dev_meta,
+            ),
+            name=f"worker-handoff-{dev_lock_key}",
+            daemon=True,
+        )
+        dev_worker.start()
 
 
 def classify_event(
@@ -694,6 +1012,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
                     "service": "cozyting-webhook-router",
                     "repo": self.server.cfg.github_repo,
                     "issue_triage_enabled": self.server.cfg.enable_issue_triage,
+                    "auto_developer_handoff_enabled": self.server.cfg.enable_auto_developer_handoff,
                 },
             )
             return
@@ -803,6 +1122,22 @@ class WebhookHandler(BaseHTTPRequestHandler):
         self.server.cfg.payloads_dir.mkdir(parents=True, exist_ok=True)
         safe_delivery = re.sub(r"[^a-zA-Z0-9._-]", "_", delivery_id)
         payload_path = self.server.cfg.payloads_dir / f"{int(time.time())}-{safe_delivery}.json"
+        worker_meta = dict(meta)
+        worker_meta["delivery_id"] = delivery_id
+        if (
+            role == "triage"
+            and route in ("issue_triage", "issue_comment_triage")
+            and self.server.cfg.enable_auto_developer_handoff
+        ):
+            self.server.cfg.handoffs_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                os.chmod(self.server.cfg.handoffs_dir, 0o700)
+            except OSError:
+                pass
+            handoff_path = self.server.cfg.handoffs_dir / f"{int(time.time())}-{safe_delivery}.json"
+            worker_meta["handoff_output_path"] = str(handoff_path)
+            worker_meta["auto_developer_handoff_enabled"] = True
+
         envelope = {
             "router_meta": {
                 "delivery_id": delivery_id,
@@ -811,7 +1146,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
                 "role": role,
                 "lock_key": lock_key,
                 "repo": self.server.cfg.github_repo,
-                **meta,
+                **worker_meta,
             },
             "untrusted_github_payload": payload,
         }
@@ -827,12 +1162,13 @@ class WebhookHandler(BaseHTTPRequestHandler):
             target=execute_dispatched_job,
             args=(
                 self.server.cfg,
+                self.server.deliveries,
                 self.server.logger,
                 route,
                 role,
                 lock_key,
                 payload_path,
-                meta,
+                worker_meta,
             ),
             name=f"worker-{lock_key}",
             daemon=True,
@@ -866,11 +1202,12 @@ def main() -> None:
     deliveries = DeliveryStore(cfg.deliveries_db)
     server = WebhookServer((cfg.listen_host, cfg.listen_port), cfg, deliveries, logger)
     logger.info(
-        "CozyTing webhook router listening on http://%s:%s (repo=%s, issue_triage=%s)",
+        "CozyTing webhook router listening on http://%s:%s (repo=%s, issue_triage=%s, auto_dev_handoff=%s)",
         cfg.listen_host,
         cfg.listen_port,
         cfg.github_repo,
         cfg.enable_issue_triage,
+        cfg.enable_auto_developer_handoff,
     )
     try:
         server.serve_forever()
