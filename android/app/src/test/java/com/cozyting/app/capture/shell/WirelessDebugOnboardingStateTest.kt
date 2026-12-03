@@ -104,6 +104,9 @@ class WirelessDebugOnboardingStateTest {
         assertNull(done.activeStep)
         assertEquals(5, done.completedCount)
         assertTrue(done.steps.all { it.status == StepStatus.DONE })
+        assertTrue(done.steps[3].detailZh.contains("离开 Wi-Fi"))
+        assertTrue(done.steps[3].detailZh.contains("切换网络"))
+        assertTrue(done.steps[3].detailZh.contains("重启"))
         assertTrue(done.steps[4].detailZh.contains("39812"))
     }
 
