@@ -30,7 +30,7 @@ GitHub App 的 `pull_requests:write` 本身无法单独禁止开发自合；因�
 - 改代码只对范围清楚、材料够的 bug 走 A 档开 PR（禁止 B 档直合 `main`）。开发不能自审、自合，也不要主动关闭真实 bug（PR 描述默认用 `Refs #<id>` 关联；仅对纯文档或纯单测可 100% 证实、无需真机/发版验证的小修，维护者或验收可确认改用 `Fixes #<id>` 随 PR 合并自动关单）。PR 合并后若原 Issue 仍处于 Open 状态，由 `cozyting-triage[bot]` 在原 Issue 补一条简短修复进展评论（供其他检索用户参考），最终由维护者在发版或真机验收后统一关单。
 - 仅 `cozyting-reviewer` 在**同时满足** `PASS` 验收结论、云端 CI 全绿、非自写 PR 且不触及安全闸门（见 [docs/agents/reviewer.md](docs/agents/reviewer.md)）时，可以 `cozyting-reviewer[bot]` 身份自动合并 PR；**发版（打 tag / Release）与产品决策/安全闸门仍仅由人（`JasirVoriya`）决定**，不做自动发版闭环。
 - 人守产品决策和安全闸门：碰到改 CI、加网络、碰凭据、加依赖，先停下来等用户看。功能请求与材料不足的问题同样先停。
-- 自动化放量节奏：先跑顺 `cozyting-triage[bot]` 标签与评论再放开高置信度自动回 → 优先接入 `PR` 打开自动触发 `cozyting-reviewer[bot]` 验收 → 最后按需接入「分诊 → 开发」自动派单。Issue 监听的长期方案是：仓库 webhook → 与工具无关的入口（现有 Cloudflare Worker 或仓库 Action）→ 启动当时的分诊 runner，并以 `cozyting-triage` 身份操作。不要定时轮询，也不要误用系统自带的、没有「新开 issue」事件的 GitHub 监听。在迁移至长期方案之前，不要改动仓库 Settings 中已配置的过渡 webhook URL 或秘钥（具体过渡运维细节记录在 `.local/`，不写入公开仓库）。
+- 自动化放量节奏：先跑顺 `cozyting-triage[bot]` 标签与评论再放开高置信度自动回 → 优先接入 `PR` 打开自动触发 `cozyting-reviewer[bot]` 验收 → 最后按需接入「分诊 → 开发」自动派单。事件监听方案为：仓库 webhook（订阅 `issues`、`issue_comment`、`pull_request`）→ 与工具无关的自建路由入口（[`scripts/webhook-router/`](scripts/webhook-router/README.md)）→ 启动对应角色 runner，并以对应 GitHub App 身份操作；不要定时轮询，也不要误用系统自带的、没有「新开 issue」事件的 GitHub 监听（具体宿主机、公网入口、Webhook ID 与凭据路径记录在 `.local/`，绝不写入公开仓库）。
 
 ### 错题本
 

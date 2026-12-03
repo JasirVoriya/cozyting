@@ -544,31 +544,30 @@ def classify_event(
             return {"action": "ignore", "reason": f"comment_action_{payload.get('action')}"}
         comment = payload.get("comment") or {}
         issue = payload.get("issue") or {}
-        sender = (comment.get("user") or {}).get("login") or ""
+        comment_user = comment.get("user") or {}
+        sender = comment_user.get("login") or ""
+        sender_type = comment_user.get("type") or ""
         body = comment.get("body") or ""
         number = issue.get("number")
         is_pr = "pull_request" in issue
 
         wants_dev = bool(DEV_MENTION_RE.search(body))
         wants_rev = bool(REV_MENTION_RE.search(body))
-        if not wants_dev and not wants_rev:
-            return {"action": "ignore", "reason": "no_chatops_mention"}
+        if wants_dev or wants_rev:
+            if sender not in cfg.chatops_allowed_users:
+                return {"action": "ignore", "reason": "sender_not_whitelisted"}
 
-        if sender not in cfg.chatops_allowed_users:
-            return {"action": "ignore", "reason": "sender_not_whitelisted"}
+            if wants_rev:
+                if not is_pr:
+                    return {"action": "ignore", "reason": "reviewer_requires_pr"}
+                return {
+                    "action": "dispatch",
+                    "route": "chatops_reviewer",
+                    "role": "reviewer",
+                    "lock_key": f"pr-{number}",
+                    "meta": {"pr_number": number, "is_pr": True, "sender": sender},
+                }
 
-        if wants_rev:
-            if not is_pr:
-                return {"action": "ignore", "reason": "reviewer_requires_pr"}
-            return {
-                "action": "dispatch",
-                "route": "chatops_reviewer",
-                "role": "reviewer",
-                "lock_key": f"pr-{number}",
-                "meta": {"pr_number": number, "is_pr": True, "sender": sender},
-            }
-
-        if wants_dev:
             return {
                 "action": "dispatch",
                 "route": "chatops_developer",
@@ -576,6 +575,26 @@ def classify_event(
                 "lock_key": f"{'pr' if is_pr else 'issue'}-{number}",
                 "meta": {"issue_number": number, "is_pr": is_pr, "sender": sender},
             }
+
+        if is_pr:
+            return {"action": "ignore", "reason": "no_chatops_mention"}
+        if not cfg.enable_issue_triage:
+            return {"action": "ignore", "reason": "issue_triage_disabled"}
+        if sender_type == "Bot" or sender.endswith("[bot]"):
+            return {"action": "ignore", "reason": "bot_comment_ignored"}
+        if sender in cfg.chatops_allowed_users:
+            return {"action": "ignore", "reason": "maintainer_comment_ignored"}
+        return {
+            "action": "dispatch",
+            "route": "issue_comment_triage",
+            "role": "triage",
+            "lock_key": f"issue-{number}",
+            "meta": {
+                "issue_number": number,
+                "issue_state": issue.get("state") or "",
+                "sender": sender,
+            },
+        }
 
     if event == "pull_request":
         pr_action = payload.get("action") or ""

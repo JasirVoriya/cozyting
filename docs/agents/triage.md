@@ -6,9 +6,9 @@
 
 ## 监听
 
-长期方案是：仓库 webhook → 与工具无关的入口（现有 Cloudflare Worker 或仓库 Action）→ 启动当时的分诊 runner，并以 `cozyting-triage` 身份操作。不要定时轮询，也不要误用系统自带的、没有「新开 issue」事件的 GitHub 监听。
+仓库 webhook（订阅 `issues`、`issue_comment`、`pull_request`）→ 与工具无关的自建路由入口（[`scripts/webhook-router/`](../../scripts/webhook-router/README.md)）→ 启动分诊 runner，并以 `cozyting-triage` 身份操作。不要定时轮询，也不要误用系统自带的、没有「新开 issue」事件的 GitHub 监听。
 
-在迁移至长期方案之前，不要改动仓库 Settings 中已配置的过渡 webhook URL 或秘钥（具体过渡运维细节记录在 `.local/`，不写入公开仓库）。
+具体宿主机、公网入口、Webhook ID 与秘钥管理细节记录在 `.local/`，不写入公开仓库。
 
 ## 安全边界（不可信输入）
 
