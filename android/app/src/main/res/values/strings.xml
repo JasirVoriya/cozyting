@@ -115,7 +115,7 @@
     <string name="main_err_select_app_first">请先选择要投送的音频 App</string>
     <string name="main_err_cannot_cast">无法投送：%1$s</string>
     <string name="main_err_discover_failed">扫描失败，请点击刷新重试</string>
-    <string name="main_err_no_speakers_found">未扫描到在线音箱（可点击刷新或去设置手动添加 IP）</string>
+    <string name="main_err_no_speakers_found">未扫描到在线音箱：请确认同一 Wi-Fi 且音箱支持小米妙播（如 Play / mini 等不支持），可点击刷新或去设置手动添加 IP</string>
     <string name="main_status_projection_cancelled">播放捕获授权已取消 · 已切回本机播放</string>
     <string name="main_status_switching_source">正在切换投送音源为 %1$s…</string>
     <string name="main_status_switched_standard">已切回标准投屏模式，点击音箱即可投送</string>

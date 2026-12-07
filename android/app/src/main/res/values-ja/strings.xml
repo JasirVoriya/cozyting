@@ -115,7 +115,7 @@
     <string name="main_err_select_app_first">先にキャストする音源アプリを選択してください</string>
     <string name="main_err_cannot_cast">キャストできません：%1$s</string>
     <string name="main_err_discover_failed">スキャンに失敗しました。更新をタップして再試行してください。</string>
-    <string name="main_err_no_speakers_found">オンラインのスピーカーが見つかりません（更新または設定で IP を手動追加）</string>
+    <string name="main_err_no_speakers_found">スピーカーが見つかりません：同一 Wi-Fi と MiPlay 対応（Play / mini 等は非対応）を確認し、更新または設定で IP を手動追加</string>
     <string name="main_status_projection_cancelled">キャプチャ許可がキャンセルされました · 本機再生に戻しました</string>
     <string name="main_status_switching_source">音源を %1$s に切り替えています…</string>
     <string name="main_status_switched_standard">標準キャストモードに切り替えました。スピーカーをタップして開始できます。</string>

@@ -115,7 +115,7 @@
     <string name="main_err_select_app_first">Please choose an audio app to cast first</string>
     <string name="main_err_cannot_cast">Cannot cast: %1$s</string>
     <string name="main_err_discover_failed">Scan failed. Tap refresh to retry.</string>
-    <string name="main_err_no_speakers_found">No online speakers found (refresh or add IP manually in Settings)</string>
+    <string name="main_err_no_speakers_found">No MiPlay speakers found. Check same Wi-Fi and MiPlay support (Play/mini unsupported), or refresh / add IP in Settings.</string>
     <string name="main_status_projection_cancelled">Capture permission cancelled · Switched to This device</string>
     <string name="main_status_switching_source">Switching audio source to %1$s…</string>
     <string name="main_status_switched_standard">Switched to Standard Cast mode. Tap a speaker to cast.</string>
