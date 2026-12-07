@@ -29,7 +29,8 @@
 | **小米音箱 `L17A`** | Legacy / Auto | ✅ | ✅ | ⏳ | `0.9.4` MAR-AL00 真机 UI 静音投送验收通过（`streaming`、行内延迟显示、停止后 `inspect` 回读 `state=0`）；多箱双机真实音乐听感待补测 |
 | **小爱音箱 Pro (`LX06`)** | Legacy / Safety | ✅ | ⚠️ | ❌ | 已知晚加入扩组 / 反向 RTSP 仍存在协议差异，见 [LX06_V8_POSTMORTEM.md](LX06_V8_POSTMORTEM.md)（**不宣称已修好**） |
 | **Xiaomi Sound / Sound Pro** | Auto / Safety | ⏳ | ⏳ | ⏳ | 等待社区实测上报 |
-| **小爱音箱 Art / Play 系列** | Auto / Legacy | ⏳ | ⏳ | ⏳ | 等待社区实测上报 |
+| **小爱音箱 Art 系列** | Auto / Legacy | ⏳ | ⏳ | ⏳ | 等待社区实测上报（官方妙播适配状态未确认，见 [MIPLAY_SPEAKERS.md](MIPLAY_SPEAKERS.md)） |
+| **小爱音箱 Play 系列**（Play / 增强版 / 2019 / Redmi Play） | — | ❌ | ❌ | ❌ | 官方不支持 MiPlay（硬件限制，不提供局域网妙播接收能力），详见 [MIPLAY_SPEAKERS.md](MIPLAY_SPEAKERS.md) |
 | **小米电视（声明 MiPlay 能力）** | Auto | ✅ | ⏳ | ⏳ | 路由层已支持作为合法 MiPlay sink 勾选并展示协议徽标；实机音画/声道行为待社区回报 |
 
 ---
