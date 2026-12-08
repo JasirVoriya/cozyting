@@ -131,7 +131,7 @@
     <string name="wireless_dialog_unsupported_title">Silent Capture Unsupported</string>
     <string name="wireless_dialog_switch_standard_cast">Use Standard Cast</string>
     <string name="wireless_dialog_need_pair_title">First-Time Wireless Pairing Required</string>
-    <string name="wireless_dialog_need_pair_footnote">Complete a one-time 6-digit pairing code setup (auto-read, floating keypad, or notification input). Once paired, cast directly with no screen-cast prompts.</string>
+    <string name="wireless_dialog_need_pair_footnote">Complete a one-time 6-digit pairing code setup (auto-read, floating keypad, or notification input) to cast with no screen-cast prompts. Note: Android turns off Wireless Debugging when leaving Wi-Fi, switching networks, or rebooting (just toggle it back on—no re-pairing); if you switch networks often, consider Compatibility (Older phones).</string>
     <string name="wireless_dialog_open_5step_guide">Open 5-Step Setup Guide</string>
     <string name="wireless_dialog_use_standard_first">Use Standard Cast for Now</string>
     <string name="wireless_dialog_api30_title">Android 11–12 Supports Global Media Only</string>
@@ -140,9 +140,9 @@
     <string name="wireless_dialog_not_ready_title">Silent Capture Not Ready</string>
     <string name="wireless_dialog_open_guide">Open Setup Guide</string>
     <string name="wireless_dialog_recovery_title">Check Wireless Debugging</string>
-    <string name="wireless_dialog_recovery_footnote">Tip: Android turns off Wireless Debugging after a reboot. Simply toggle it back on—no need to re-pair the 6-digit code.</string>
+    <string name="wireless_dialog_recovery_footnote">Tip: Android turns off Wireless Debugging when leaving Wi-Fi, switching networks, or rebooting. Simply toggle it back on—no need to re-pair the 6-digit code. If you switch networks often, switch to Compatibility (Older phones) below.</string>
     <string name="wireless_dialog_open_wireless_debug">Open Wireless Debugging</string>
-    <string name="wireless_dialog_switch_standard">Switch to Standard Mode</string>
+    <string name="wireless_dialog_switch_standard">Switch to Compatibility (Older phones)</string>
 
     <!-- Protocol & Capture Engine -->
     <string name="protocol_desc_supported">%1$s protocol</string>
@@ -168,7 +168,7 @@
 
     <string name="settings_section_cast">Casting &amp; Permissions</string>
     <string name="settings_capture_engine_title">Capture Engine</string>
-    <string name="settings_capture_engine_sub">Prefer Seamless. Use Compatibility only on older phones that cannot run Seamless.</string>
+    <string name="settings_capture_engine_sub">Prefer Seamless (no cast prompts). Note that Android turns off Wireless Debugging when you leave Wi-Fi, switch networks, or reboot; use Compatibility (Older phones) if you switch networks often or your device lacks support.</string>
     <string name="settings_wireless_unsupported_hint">Seamless capture is not supported on this Android version. Switch to Compatibility (Older phones).</string>
     <string name="settings_capture_scope_title">Capture Scope</string>
     <string name="settings_scope_api30_hint">Note: Android 11–12 does not support shell single-app isolation (Fail-Closed). Choose Global Media or Compatibility (Older phones).</string>
@@ -411,7 +411,7 @@
     <string name="guide_tips_title">FAQ &amp; Reboot Recovery</string>
     <string name="guide_tip_1">• Why Accessibility instead of Overlay: Android 12+ / HyperOS hides regular overlays on Wireless Debugging screens. Enabling the CozyTing Pairing Helper shows a top keypad without overlay permission and auto-reads the 6-digit code.</string>
     <string name="guide_tip_2">• Notification Fallback: Without Accessibility, open \"Pair device with pairing code\", pull down the shade, and tap \"Enter 6-digit code\" (long-press or swipe down the notification if collapsed).</string>
-    <string name="guide_tip_3">• After Reboot: Android turns off Wireless Debugging automatically. Just toggle Wireless Debugging back on—no re-pairing required.</string>
+    <string name="guide_tip_3">• Leaving Wi-Fi, Switching Networks, or Rebooting: Android turns off Wireless Debugging automatically. Just toggle Wireless Debugging back on—no re-pairing required. If you switch networks often, use Compatibility (Older phones) in Settings.</string>
     <string name="guide_tip_4">• Watch Videos Without Interrupting Music: Android 13+ Single-App Silent Cast enables dual-zone audio focus isolation during casting, so short videos will not pause your speaker music.</string>
     <string name="guide_tip_5">• Wi-Fi Required: Both Wireless Debugging and LAN speaker casting require the same Wi-Fi network.</string>
     <string name="guide_tip_6">• Privacy Dot: Silent Mode removes cast prompts and banners; Android 12+ may still show a tiny system green audio privacy dot.</string>
@@ -446,7 +446,7 @@
     <string name="onboard_step3_action_reenable">Enable Auto-Pairing</string>
     <string name="onboard_step4_title_a11y">Turn On Wireless Debugging &amp; Open Code Dialog</string>
     <string name="onboard_step4_title_notif">Turn On Wireless Debugging &amp; Enter 6-Digit Code</string>
-    <string name="onboard_step4_detail_done">Local TLS certificate saved. No re-pairing needed (after reboot, just toggle Wireless Debugging on)</string>
+    <string name="onboard_step4_detail_done">Local TLS certificate saved. No re-pairing needed (after leaving Wi-Fi, switching networks, or rebooting, just toggle Wireless Debugging back on)</string>
     <string name="onboard_step4_detail_a11y">1. Open Developer Options → Wireless Debugging and turn it ON\n2. Tap \"Pair device with pairing code\" and keep the dialog open\n3. The top helper auto-reads the 6-digit code and returns here (or tap the keypad)</string>
     <string name="onboard_step4_detail_notif">1. Open Developer Options → Wireless Debugging and turn it ON\n2. Tap \"Pair device with pairing code\" and keep the dialog open\n3. Pull down notifications and tap \"Enter 6-digit code\" (long-press if collapsed)</string>
     <string name="onboard_step4_action_repair">Pair Again</string>

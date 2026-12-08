@@ -131,7 +131,7 @@
     <string name="wireless_dialog_unsupported_title">サイレントキャプチャ非対応</string>
     <string name="wireless_dialog_switch_standard_cast">標準キャストで開始</string>
     <string name="wireless_dialog_need_pair_title">初回ワイヤレスペアリングが必要です</string>
-    <string name="wireless_dialog_need_pair_footnote">初回のみガイドに沿って 6 桁のペアリングコードを設定します（自動読取・パッド入力・通知欄入力に対応）。完了後は画面共有ダイアログなしで直接キャストできます。</string>
+    <string name="wireless_dialog_need_pair_footnote">初回のみガイドに沿って 6 桁のペアリングコードを設定（自動読取・パッド・通知欄入力に対応）すると、画面共有ダイアログなしで直接キャストできます。なお Wi-Fi 切断・ネットワーク切替・再起動でワイヤレスデバッグはオフになります（スイッチをオンに戻すだけで再ペアリング不要）。外出や回線切替が多い場合は互換モード（旧機）も選べます。</string>
     <string name="wireless_dialog_open_5step_guide">5 ステップ設定ガイドを開く</string>
     <string name="wireless_dialog_use_standard_first">ひとまず標準キャストを使う</string>
     <string name="wireless_dialog_api30_title">Android 11–12 は全体メディアのみ対応</string>
@@ -140,9 +140,9 @@
     <string name="wireless_dialog_not_ready_title">サイレントキャプチャ未準備</string>
     <string name="wireless_dialog_open_guide">設定ガイドを開く</string>
     <string name="wireless_dialog_recovery_title">ワイヤレスデバッグを確認してください</string>
-    <string name="wireless_dialog_recovery_footnote">ヒント：端末を再起動すると Android の仕様で「ワイヤレスデバッグ」がオフになります。スイッチを再度オンにするだけで復旧し、再ペアリングは不要です。</string>
+    <string name="wireless_dialog_recovery_footnote">ヒント：Wi-Fi から離れる・ネットワークを切り替える・端末を再起動すると Android の仕様で「ワイヤレスデバッグ」がオフになります。スイッチをオンに戻すだけで復旧し、再ペアリングは不要です。回線切替が多い場合は下のボタンから互換モード（旧機）へ切り替えられます。</string>
     <string name="wireless_dialog_open_wireless_debug">ワイヤレスデバッグを開く</string>
-    <string name="wireless_dialog_switch_standard">標準モードに切替</string>
+    <string name="wireless_dialog_switch_standard">互換モード（旧機）に切替</string>
 
     <!-- Protocol & Capture Engine -->
     <string name="protocol_desc_supported">%1$s プロトコル</string>
@@ -168,7 +168,7 @@
 
     <string name="settings_section_cast">キャストとシステム権限</string>
     <string name="settings_capture_engine_title">キャプチャエンジン</string>
-    <string name="settings_capture_engine_sub">まずはサイレントを推奨。古い端末や非対応機のみ互換モード（旧機）を使ってください。</string>
+    <string name="settings_capture_engine_sub">確認ダイアログのないサイレントを推奨します。ただし Wi-Fi 切断・ネットワーク切替・再起動でワイヤレスデバッグは自動オフになるため、外出や回線切替が多い場合や非対応機では互換モード（旧機）をご利用ください。</string>
     <string name="settings_wireless_unsupported_hint">この Android バージョンはサイレント収集に非対応です。「互換モード（旧機）」に切り替えてください。</string>
     <string name="settings_capture_scope_title">キャプチャ範囲</string>
     <string name="settings_scope_api30_hint">注意：Android 11–12 は shell 単一アプリ分離に非対応です（Fail-Closed）。「全体メディア」または「互換モード（旧機）」を選択してください。</string>
@@ -411,7 +411,7 @@
     <string name="guide_tips_title">よくある質問と再起動後の復旧</string>
     <string name="guide_tip_1">• オーバーレイではなくユーザー補助を推奨する理由：Android 12+ / HyperOS ではワイヤレスデバッグ画面上で通常のオーバーレイがブロックされます。「CozyTing · 自動ペアリング補助」を有効にするとオーバーレイ権限なしで入力パッドを表示し、6 桁コードを自動読取できます。</string>
     <string name="guide_tip_2">• 通知欄からのフォールバック入力：ユーザー補助がオフでも、「ペア設定コードによるデバイスのペア設定」を開いた後、通知シェードから「6 桁コードを入力」で入力できます（折り畳まれている場合は通知を長押し）。</string>
-    <string name="guide_tip_3">• 端末再起動後：Android によりワイヤレスデバッグは自動オフになります。スイッチを再度オンにするだけで復旧し、再ペアリングは不要です。</string>
+    <string name="guide_tip_3">• Wi-Fi 切断・回線切替・再起動後：Android によりワイヤレスデバッグは自動オフになります。スイッチをオンに戻すだけで復旧し、再ペアリングは不要です。外出や回線切替が多い場合は設定から「互換モード（旧機）」も利用できます。</string>
     <string name="guide_tip_4">• 音楽と動画視聴を両立：Android 13+ の単一アプリ・サイレントキャストでは再生中のみデュアルゾーン・オーディオフォーカス分離が有効になり、スマホで動画を再生してもスピーカーの音楽が止まりません。</string>
     <string name="guide_tip_5">• Wi-Fi 接続が必要：ワイヤレスデバッグと Xiaomi スピーカーへの LAN キャストは同じ Wi-Fi 接続が必要です。</string>
     <string name="guide_tip_6">• ステータスバーの緑点：サイレントモードでは録画確認ダイアログとバナーが消えますが、Android 12+ のプライバシー仕様で小さな緑点が表示される場合があります。</string>
@@ -446,7 +446,7 @@
     <string name="onboard_step3_action_reenable">自動ペアリングを有効化</string>
     <string name="onboard_step4_title_a11y">「ワイヤレスデバッグ」をオンにしてコードを表示</string>
     <string name="onboard_step4_title_notif">「ワイヤレスデバッグ」をオンにして通知欄で入力</string>
-    <string name="onboard_step4_detail_done">ローカル TLS 証明書を保存済です（再起動後はワイヤレスデバッグをオンにするだけで復旧します）</string>
+    <string name="onboard_step4_detail_done">ローカル TLS 証明書を保存済です（Wi-Fi 切断・回線切替・再起動後はワイヤレスデバッグをオンに戻すだけで復旧します）</string>
     <string name="onboard_step4_detail_a11y">① 下から「開発者向けオプション → ワイヤレスデバッグ」をオンにする\n② 「ペア設定コードによるデバイスのペア設定」をタップしてダイアログを開いたままにする\n③ 上部パネルが 6 桁コードを自動読取して戻ります（パッド入力も可能）</string>
     <string name="onboard_step4_detail_notif">① 下から「開発者向けオプション → ワイヤレスデバッグ」をオンにする\n② 「ペア設定コードによるデバイスのペア設定」をタップして開いたままにする\n③ 通知欄から「6 桁コードを入力」をタップ（隠れている場合は通知を長押し）</string>
     <string name="onboard_step4_action_repair">再ペアリング</string>

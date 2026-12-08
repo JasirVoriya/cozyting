@@ -82,4 +82,55 @@ class AppLocaleAndI18nContractTest {
         assertNotEquals(AppLanguage.ZH_CN.nativeLabel, AppLanguage.JA.nativeLabel)
         AppLocaleManager.saveSelectedLanguage(app, AppLanguage.SYSTEM)
     }
+
+    @Test
+    fun wirelessDebuggingWifiSwitchCopyAndCompatibilityLabelAlignAcrossZhEnJa() {
+        val app = RuntimeEnvironment.getApplication()
+        val langs = listOf(AppLanguage.ZH_CN, AppLanguage.EN, AppLanguage.JA)
+        val keysToCheck = listOf(
+            R.string.settings_capture_engine_sub,
+            R.string.wireless_dialog_need_pair_footnote,
+            R.string.wireless_dialog_recovery_footnote,
+            R.string.guide_tip_3,
+            R.string.onboard_step4_detail_done,
+            R.string.wireless_dialog_switch_standard,
+        )
+
+        for (key in keysToCheck) {
+            val localized = langs.map { lang ->
+                AppLocaleManager.saveSelectedLanguage(app, lang)
+                AppLocaleManager.localizedContext(app).getString(key)
+            }.toSet()
+            assertEquals("Expected 3 distinct translations for key=$key", 3, localized.size)
+        }
+
+        AppLocaleManager.saveSelectedLanguage(app, AppLanguage.ZH_CN)
+        val zhCtx = AppLocaleManager.localizedContext(app)
+        assertEquals(
+            WirelessDebugOnboardingState.Strings.DEFAULT_ZH.step4DetailDone,
+            WirelessDebugOnboardingState.Strings.fromContext(zhCtx).step4DetailDone,
+        )
+        assertTrue(zhCtx.getString(R.string.wireless_dialog_switch_standard).contains(zhCtx.getString(R.string.engine_standard)))
+        assertTrue(zhCtx.getString(R.string.settings_capture_engine_sub).contains("Wi-Fi"))
+        assertTrue(zhCtx.getString(R.string.wireless_dialog_recovery_footnote).contains("Wi-Fi"))
+        assertTrue(zhCtx.getString(R.string.guide_tip_3).contains("Wi-Fi"))
+
+        AppLocaleManager.saveSelectedLanguage(app, AppLanguage.EN)
+        val enCtx = AppLocaleManager.localizedContext(app)
+        assertTrue(enCtx.getString(R.string.wireless_dialog_switch_standard).contains(enCtx.getString(R.string.engine_standard)))
+        assertTrue(enCtx.getString(R.string.settings_capture_engine_sub).contains("Wi-Fi"))
+        assertTrue(enCtx.getString(R.string.wireless_dialog_recovery_footnote).contains("Wi-Fi"))
+        assertTrue(enCtx.getString(R.string.guide_tip_3).contains("Wi-Fi"))
+        assertTrue(enCtx.getString(R.string.onboard_step4_detail_done).contains("Wi-Fi"))
+
+        AppLocaleManager.saveSelectedLanguage(app, AppLanguage.JA)
+        val jaCtx = AppLocaleManager.localizedContext(app)
+        assertTrue(jaCtx.getString(R.string.wireless_dialog_switch_standard).contains(jaCtx.getString(R.string.engine_standard)))
+        assertTrue(jaCtx.getString(R.string.settings_capture_engine_sub).contains("Wi-Fi"))
+        assertTrue(jaCtx.getString(R.string.wireless_dialog_recovery_footnote).contains("Wi-Fi"))
+        assertTrue(jaCtx.getString(R.string.guide_tip_3).contains("Wi-Fi"))
+        assertTrue(jaCtx.getString(R.string.onboard_step4_detail_done).contains("Wi-Fi"))
+
+        AppLocaleManager.saveSelectedLanguage(app, AppLanguage.SYSTEM)
+    }
 }

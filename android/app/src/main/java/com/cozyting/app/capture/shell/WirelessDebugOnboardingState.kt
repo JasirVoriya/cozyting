@@ -124,7 +124,7 @@ data class WirelessDebugOnboardingState(
                 step3ActionReenable = "改为开启无障碍",
                 step4TitleA11y = "开启「无线调试」并点开配对码弹窗",
                 step4TitleNotif = "开启「无线调试」并在通知栏输入 6 位配对码",
-                step4DetailDone = "已保存本机 TLS 配对证书；以后无需重复输入配对码（重启手机后只需重新打开无线调试开关）",
+                step4DetailDone = "已保存本机 TLS 配对证书；以后无需重复输入配对码（离开 Wi-Fi、切换网络或重启后只需重新打开无线调试开关）",
                 step4DetailA11y = "① 点击下方前往「开发者选项 → 无线调试」并打开开关\n② 点「使用配对码配对设备」弹出 6 位数字弹窗（保持弹窗不关闭）\n③ 顶部悬浮框将自动识别 6 位码并秒配跳回本页（也可直接点悬浮数字键盘或长按通知栏输入）",
                 step4DetailNotif = "① 点击下方前往「开发者选项 → 无线调试」并打开开关\n② 点「使用配对码配对设备」保持 6 位码弹窗不关闭\n③ 下拉通知栏点「输入 6 位配对码」（若未看到输入框，请【长按本条通知】展开）",
                 step4ActionRepair = "重新配对",
