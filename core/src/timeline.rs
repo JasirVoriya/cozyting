@@ -41,20 +41,35 @@ impl Default for SharedTimeline {
 impl SharedTimeline {
     /// `output_now_us`：该 AU 实际交付发送的时刻（clock::now_us）。
     pub fn stamp(&mut self, au_index: u64, output_now_us: i64) -> OutputTimestamp {
+        self.stamp_with_correction(au_index, output_now_us).0
+    }
+
+    /// 同 [`Self::stamp`]，并额外返回本次新增的前向时间线修正量（µs；未触发修正时为 0）。
+    pub fn stamp_with_correction(&mut self, au_index: u64, output_now_us: i64) -> (OutputTimestamp, i64) {
         debug_assert!(self.last_index.map_or(au_index == 0, |l| au_index == l + 1));
         let first = *self.first_output_us.get_or_insert(output_now_us);
         let mut pts = encoder_pts_us(au_index) + self.correction_us;
         let behind = (output_now_us - first) - pts;
+        let mut delta_us = 0;
         if behind > FIX_THRESHOLD_US {
             self.correction_us += behind;
             pts += behind;
             self.corrections += 1;
+            delta_us = behind;
         }
         self.last_index = Some(au_index);
-        OutputTimestamp {
-            pts_90khz: (pts.max(0) as u64) * 90 / 1000,
-            pcr_27mhz: (output_now_us.max(0) as u64 * 27) % ((1u64 << 33) * 300),
-        }
+        (
+            OutputTimestamp {
+                pts_90khz: (pts.max(0) as u64) * 90 / 1000,
+                pcr_27mhz: (output_now_us.max(0) as u64 * 27) % ((1u64 << 33) * 300),
+            },
+            delta_us,
+        )
+    }
+
+    /// 已累计的前向时间线修正量（µs，单调非递减）。
+    pub fn correction_us(&self) -> i64 {
+        self.correction_us
     }
 
     /// 下一个 AU（序号 idx）的输出 PTS（µs，含已累计的前向修正）。
@@ -141,5 +156,33 @@ mod tests {
         let a = t.stamp(100, resume_at);
         assert_eq!(a.pts_90khz as i64, next * 90 / 1000);
         assert_eq!(t.corrections, 0);
+    }
+
+    #[test]
+    fn stamp_with_correction_reports_exact_delta_and_cumulative_correction() {
+        let mut t = SharedTimeline::default();
+        let (_, d0) = t.stamp_with_correction(0, 1_000_000);
+        assert_eq!(d0, 0);
+        assert_eq!(t.correction_us(), 0);
+
+        let (_, d1) = t.stamp_with_correction(1, 1_000_000 + encoder_pts_us(1));
+        assert_eq!(d1, 0);
+        assert_eq!(t.correction_us(), 0);
+
+        // 模拟 3s 停顿
+        let stall_us = 3_000_000;
+        let now2 = 1_000_000 + encoder_pts_us(2) + stall_us;
+        let (ts2, d2) = t.stamp_with_correction(2, now2);
+        assert_eq!(d2, stall_us);
+        assert_eq!(t.correction_us(), stall_us);
+        assert_eq!(t.corrections, 1);
+
+        // 停顿后恢复正常节拍：不再触发额外修正，PTS 保持单调递增
+        let now3 = now2 + (encoder_pts_us(3) - encoder_pts_us(2));
+        let (ts3, d3) = t.stamp_with_correction(3, now3);
+        assert_eq!(d3, 0);
+        assert_eq!(t.correction_us(), stall_us);
+        assert_eq!(t.corrections, 1);
+        assert!(ts3.pts_90khz > ts2.pts_90khz);
     }
 }

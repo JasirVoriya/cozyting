@@ -55,6 +55,22 @@ const STARTUP_DUE_MS: [f64; 19] = [
     111.306, 128.829, 148.735, 170.391, 202.805, 211.654,
 ];
 const AU_MS: f64 = 1024.0 / 48_000.0 * 1000.0;
+/// 触发发送节拍器重锚的最小单次前向时间线修正阈值（10ms）：
+/// 过滤 0.5–5ms 级别的系统 sleep 定时器抖动，防止静音源稳态微漂移；
+/// 超过阈值或下一帧截止时刻已落后于当前时刻时，同步前移节拍锚点，避免在 `correction_us` 之上突发冲刷积压帧。
+const PACER_REANCHOR_MIN_CORRECTION_US: i64 = 10_000;
+/// 触发停顿恢复积压清理的最小单次前向时间线修正阈值（150ms）：
+/// 显著高于日常音频回调抖动，命中即表明发生过进程/调度停顿，清空队列中陈旧积压 AU。
+const STALL_FLUSH_CORRECTION_THRESHOLD_US: i64 = 150_000;
+/// 稳态流式通道允许保留的最大积压帧数（8 AU ≈ 171ms），足以吸收常规编码/调度抖动且不误触发；
+/// 超过上限（如停顿恢复后上游音频缓冲突发灌入）时裁剪至 `LIVE_BACKLOG_KEEP_AUS`。
+const MAX_LIVE_BACKLOG_AUS: usize = 8;
+/// 触发稳态积压裁剪后保留的最新 AU 数（2 AU ≈ 43ms），兼顾低延迟与抗瞬时欠载缓冲。
+const LIVE_BACKLOG_KEEP_AUS: usize = 2;
+/// 通道内单帧最大允许排队龄（250ms）：当队列中存在更新鲜的 AU 时，丢弃超过该龄期的陈旧帧。
+const STALE_AU_MAX_AGE_US: i64 = 250_000;
+/// 单次轮询从流式通道非阻塞排空的安全上限，避免异常源导致无限循环。
+const MAX_DRAIN_PER_POLL: usize = 256;
 
 fn due_after_ms(sent: u64) -> f64 {
     if (sent as usize) < STARTUP_DUE_MS.len() {
@@ -62,6 +78,10 @@ fn due_after_ms(sent: u64) -> f64 {
     } else {
         STARTUP_DUE_MS[STARTUP_DUE_MS.len() - 1] + (sent - (STARTUP_DUE_MS.len() as u64 - 1)) as f64 * AU_MS
     }
+}
+
+fn due_after_us(sent: u64) -> u64 {
+    (due_after_ms(sent) * 1000.0).round() as u64
 }
 
 /// 带捕获墙钟戳的 AAC AU（µs）。用于端到端延迟估计，不是协议字段。
@@ -90,6 +110,8 @@ pub trait AuSource: Send {
             None => PollAu::Ended,
         }
     }
+    /// 非阻塞读取一条已就绪的积压 AU（不等待）；默认返回 `None`（仅流式通道源如 `ChannelSource` 实现）。
+    fn try_next_au(&mut self) -> Option<CapturedAu> { None }
     /// 丢掉积压 AU；返回丢弃条数（连接期 backlog / 暂停前缓冲）。
     fn flush(&mut self) -> usize { 0 }
 }
@@ -122,6 +144,9 @@ impl AuSource for ChannelSource {
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => PollAu::Pending,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => PollAu::Ended,
         }
+    }
+    fn try_next_au(&mut self) -> Option<CapturedAu> {
+        self.0.try_recv().ok()
     }
     fn flush(&mut self) -> usize {
         let mut n = 0;
@@ -424,8 +449,7 @@ impl OffsetBarrier {
             let mut m = media.lock().unwrap();
             // 可证伪降延迟：丢掉连接期间 AudioPlaybackCapture 灌入的积压，
             // 否则 TIME_OFFSET 会对着数秒前的内容，表现为「几秒」端到端延迟。
-            let flushed = m.source.flush();
-            m.runway.clear();
+            let flushed = m.flush_all();
             if flushed > 0 {
                 m.flushed_at_start = m.flushed_at_start.saturating_add(flushed as u64);
                 log::info!(
@@ -479,16 +503,161 @@ impl OffsetBarrier {
 
 struct MediaState {
     source: Box<dyn AuSource>,
+    /// 起播预热 runway（冷启动期间按顺序消费，不参与稳态积压裁剪）。
     runway: VecDeque<CapturedAu>,
+    /// 从流式通道非阻塞排空出的待发送缓冲，用于在不阻塞生产者的前提下检测并裁剪陈旧积压。
+    buffered: VecDeque<CapturedAu>,
     /// TIME_OFFSET 屏障处冲刷掉的连接期积压 AU 数（诊断 / stats）。
     flushed_at_start: u64,
 }
 
-/// 媒体时钟：共享时间线 + 已发送 AU 数 + 发送节奏原点。暂停/恢复时由控制线程重新锚定。
+impl MediaState {
+    fn new(source: Box<dyn AuSource>) -> Self {
+        Self {
+            source,
+            runway: VecDeque::new(),
+            buffered: VecDeque::new(),
+            flushed_at_start: 0,
+        }
+    }
+
+    /// 清空起播 runway、内部缓冲与底层音源积压，返回丢弃总帧数。
+    fn flush_all(&mut self) -> usize {
+        let dropped = self.runway.len() + self.buffered.len();
+        self.runway.clear();
+        self.buffered.clear();
+        dropped + self.source.flush()
+    }
+
+    fn drain_ready_from_source(&mut self) {
+        for _ in 0..MAX_DRAIN_PER_POLL {
+            match self.source.try_next_au() {
+                Some(au) => self.buffered.push_back(au),
+                None => break,
+            }
+        }
+    }
+
+    /// 稳态读取下一帧 AU：
+    /// - 优先消费冷启动 `runway`；
+    /// - 之后从流式音源读取并在积压超过 `MAX_LIVE_BACKLOG_AUS` 或队首帧超过 `STALE_AU_MAX_AGE_US`
+    ///   （且后续存在更新帧）时丢弃陈旧帧，防止停顿恢复或上游突发灌入把延迟永久顶高。
+    /// 返回 `(PollAu, dropped_stale_aus)`。
+    fn poll_next_au<F>(&mut self, timeout: Duration, now_fn: F) -> (PollAu, usize)
+    where
+        F: Fn() -> i64,
+    {
+        if let Some(au) = self.runway.pop_front() {
+            return (PollAu::Au(au), 0);
+        }
+        self.drain_ready_from_source();
+        if self.buffered.is_empty() {
+            match self.source.poll_au(timeout) {
+                PollAu::Au(au) => {
+                    self.buffered.push_back(au);
+                    self.drain_ready_from_source();
+                }
+                other => return (other, 0),
+            }
+        }
+        let mut dropped = 0usize;
+        if self.buffered.len() > MAX_LIVE_BACKLOG_AUS {
+            let excess = self.buffered.len() - LIVE_BACKLOG_KEEP_AUS;
+            self.buffered.drain(..excess);
+            dropped += excess;
+        }
+        let now = now_fn();
+        while self.buffered.len() > 1 {
+            let stale = self
+                .buffered
+                .front()
+                .map(|au| au.capture_us > 0 && now.saturating_sub(au.capture_us) > STALE_AU_MAX_AGE_US)
+                .unwrap_or(false);
+            if stale {
+                self.buffered.pop_front();
+                dropped += 1;
+            } else {
+                break;
+            }
+        }
+        match self.buffered.pop_front() {
+            Some(au) => (PollAu::Au(au), dropped),
+            None => (PollAu::Pending, dropped),
+        }
+    }
+}
+
+/// 单帧打戳与节拍推进结果。
+struct PacedStamp {
+    ts: OutputTimestamp,
+    pts_us: i64,
+    correction_delta_us: i64,
+    corrections: u64,
+    sent: u64,
+    next_due: Instant,
+}
+
+/// 媒体时钟：共享时间线 + 已发送 AU 数 + 发送节奏锚点。暂停/恢复或显著停顿修正时重新锚定。
 struct MediaClock {
     timeline: SharedTimeline,
     sent: u64,
     started: Instant,
+    /// 锚点时刻对应的 `due_after_us` 偏移（µs）；避免在刚开机系统上用 `Instant::checked_sub` 减大时长下溢。
+    anchor_due_us: u64,
+}
+
+impl MediaClock {
+    fn new(started: Instant) -> Self {
+        Self {
+            timeline: SharedTimeline::default(),
+            sent: 0,
+            started,
+            anchor_due_us: 0,
+        }
+    }
+
+    fn due_at(&self, sent: u64) -> Instant {
+        self.started + Duration::from_micros(due_after_us(sent).saturating_sub(self.anchor_due_us))
+    }
+
+    /// 将节拍锚点重置到 `(sent, now_inst)`，使 `due_at(sent) == now_inst`、`due_at(sent + 1) == now_inst + AU_MS`。
+    fn reanchor_pacer(&mut self, sent: u64, now_inst: Instant) {
+        self.started = now_inst;
+        self.anchor_due_us = due_after_us(sent);
+    }
+
+    /// 为当前 AU（`self.sent`）生成共享时间戳并计算下一帧发送截止时刻。
+    ///
+    /// 当 `SharedTimeline` 发生前向修正时，若修正量达到 `PACER_REANCHOR_MIN_CORRECTION_US`
+    /// 或下一帧原截止时刻已落后于 `now_inst`，则同步前移节拍锚点（仅单向前移、不回退），
+    /// 防止停顿恢复后不等待连续冲刷积压帧把 `encoder_pts_us` 与 `correction_us` 双倍叠加。
+    fn stamp_and_pace(&mut self, output_now_us: i64, now_inst: Instant) -> PacedStamp {
+        let idx = self.sent;
+        let (ts, correction_delta_us) = self.timeline.stamp_with_correction(idx, output_now_us);
+        let pts_us = self.timeline.next_pts_us(idx);
+        let next_sent = idx + 1;
+        let raw_next_due = self.due_at(next_sent);
+        if correction_delta_us > 0
+            && (correction_delta_us >= PACER_REANCHOR_MIN_CORRECTION_US || raw_next_due < now_inst)
+            && now_inst > self.due_at(idx)
+        {
+            self.reanchor_pacer(idx, now_inst);
+        }
+        self.sent = next_sent;
+        let next_due = self.due_at(self.sent);
+        PacedStamp {
+            ts,
+            pts_us,
+            correction_delta_us,
+            corrections: self.timeline.corrections,
+            sent: self.sent,
+            next_due,
+        }
+    }
+
+    fn should_flush_backlog_after_correction(correction_delta_us: i64) -> bool {
+        correction_delta_us >= STALL_FLUSH_CORRECTION_THRESHOLD_US
+    }
 }
 
 /// 会话内部共享状态（媒体线程、监督线程、JNI 调用方共用）。
@@ -1052,7 +1221,7 @@ impl CastSession {
     /// 并行连接所有音箱，成功 ≥1 台即开始推流。
     pub fn start(ips: &[Ipv4Addr], source: Box<dyn AuSource>, cfg: CastConfig) -> Result<(Self, Vec<ReceiverStats>)> {
         if ips.is_empty() || ips.len() > MAX_RECEIVERS { return Err(Error::Protocol("bad receiver count".into())) }
-        let media = Arc::new(Mutex::new(MediaState { source, runway: VecDeque::new(), flushed_at_start: 0 }));
+        let media = Arc::new(Mutex::new(MediaState::new(source)));
         let barrier = Arc::new(OffsetBarrier::new(ips.len()));
         let mut joins = vec![];
         for &ip in ips {
@@ -1108,7 +1277,7 @@ impl CastSession {
             offset: AtomicI64::new(barrier.current().unwrap_or(0)),
             playback_delay_us: AtomicI64::new(initial_delay_us),
             media,
-            clock: Mutex::new(MediaClock { timeline: SharedTimeline::default(), sent: 0, started: Instant::now() }),
+            clock: Mutex::new(MediaClock::new(Instant::now())),
             aus_sent: AtomicU64::new(0),
             timeline_corrections: AtomicU64::new(0),
             removed: Mutex::new(vec![]),
@@ -1119,16 +1288,19 @@ impl CastSession {
         });
         let i2 = inner.clone();
         let media_thread = std::thread::Builder::new().name("media-clock".into()).spawn(move || {
-            i2.clock.lock().unwrap().started = Instant::now();
+            i2.clock.lock().unwrap().reanchor_pacer(0, Instant::now());
             while !i2.stop.load(Ordering::Relaxed) {
                 if i2.paused.load(Ordering::SeqCst) { std::thread::sleep(Duration::from_millis(5)); continue }
-                let poll = {
+                let (poll, dropped_stale) = {
                     let mut m = i2.media.lock().unwrap();
-                    match m.runway.pop_front() {
-                        Some(a) => PollAu::Au(a),
-                        None => m.source.poll_au(Duration::from_millis(50)),
-                    }
+                    m.poll_next_au(Duration::from_millis(50), now_us)
                 };
+                if dropped_stale > 0 {
+                    log::warn!(
+                        "latency: dropped {dropped_stale} stale queued AUs (~{:.0}ms backlog trimmed)",
+                        dropped_stale as f64 * latency::AU_DURATION_MS
+                    );
+                }
                 let CapturedAu { capture_us, aac } = match poll {
                     PollAu::Au(au) => au,
                     PollAu::Pending => continue,
@@ -1136,13 +1308,16 @@ impl CastSession {
                 };
                 // 取 AU 期间可能被暂停（ChannelSource 阻塞）：暂停中取到的 AU 属于暂停前，丢弃
                 if i2.paused.load(Ordering::SeqCst) { continue }
-                let due = {
+                let (due, correction_delta_us, corrections) = {
                     let mut ck = i2.clock.lock().unwrap();
-                    let idx = ck.sent;
-                    let ts = ck.timeline.stamp(idx, now_us());
-                    let pts_us = ck.timeline.next_pts_us(idx);
-                    i2.timeline_corrections.store(ck.timeline.corrections, Ordering::Relaxed);
-                    let shared = Arc::new(SharedAu { ts, pts_us, capture_us, aac });
+                    let stamped = ck.stamp_and_pace(now_us(), Instant::now());
+                    i2.timeline_corrections.store(stamped.corrections, Ordering::Relaxed);
+                    let shared = Arc::new(SharedAu {
+                        ts: stamped.ts,
+                        pts_us: stamped.pts_us,
+                        capture_us,
+                        aac,
+                    });
                     for r in i2.receivers.lock().unwrap().iter() {
                         if !r.alive.load(Ordering::Relaxed) { continue }
                         match r.media_tx.try_send(shared.clone()) {
@@ -1155,10 +1330,16 @@ impl CastSession {
                             Err(TrySendError::Disconnected(_)) => r.alive.store(false, Ordering::Relaxed),
                         }
                     }
-                    ck.sent += 1;
-                    i2.aus_sent.store(ck.sent, Ordering::Relaxed);
-                    ck.started + Duration::from_micros((due_after_ms(ck.sent) * 1000.0) as u64)
+                    i2.aus_sent.store(stamped.sent, Ordering::Relaxed);
+                    (stamped.next_due, stamped.correction_delta_us, stamped.corrections)
                 };
+                if MediaClock::should_flush_backlog_after_correction(correction_delta_us) {
+                    let flushed = i2.media.lock().unwrap().flush_all();
+                    log::warn!(
+                        "latency: timeline stalled by {}ms (corrections={corrections}); reanchored pacer and flushed {flushed} queued AUs",
+                        correction_delta_us / 1000
+                    );
+                }
                 let now = Instant::now();
                 if due > now { std::thread::sleep(due - now) }
             }
@@ -1294,9 +1475,7 @@ impl CastSession {
         let _g = self.inner.control_lock.lock().unwrap();
         if self.inner.paused.load(Ordering::SeqCst) {
             // 暂停中切歌：只清缓冲，恢复时自然重锚
-            let mut m = self.inner.media.lock().unwrap();
-            m.runway.clear();
-            m.source.flush();
+            self.inner.media.lock().unwrap().flush_all();
             return Ok(self.inner.offset.load(Ordering::SeqCst));
         }
         Ok(self.rebase_and_broadcast("switch_source"))
@@ -1309,9 +1488,7 @@ impl CastSession {
         let _g = self.inner.control_lock.lock().unwrap();
         self.inner.playback_delay_us.store(clamped, Ordering::SeqCst);
         if self.inner.paused.load(Ordering::SeqCst) {
-            let mut m = self.inner.media.lock().unwrap();
-            m.runway.clear();
-            m.source.flush();
+            self.inner.media.lock().unwrap().flush_all();
             return Ok((clamped, self.inner.offset.load(Ordering::SeqCst)));
         }
         let new_offset = self.rebase_and_broadcast("set_delay");
@@ -1321,9 +1498,7 @@ impl CastSession {
     /// 清缓冲 → newOffset = now − sendPos + playDelay → 时间线重锚、发送节奏重置 → 对所有存活成员发 RTSP TIME_OFFSET。
     fn rebase_and_broadcast(&self, why: &str) -> i64 {
         {
-            let mut m = self.inner.media.lock().unwrap();
-            m.runway.clear();
-            m.source.flush();
+            self.inner.media.lock().unwrap().flush_all();
         }
         let mut ck = self.inner.clock.lock().unwrap();
         let now = now_us();
@@ -1333,8 +1508,7 @@ impl CastSession {
         let idx = ck.sent;
         ck.timeline.reanchor(idx, now);
         // 发送节奏：下一个 AU 立即发，之后按 21.333 ms
-        let due_next = Duration::from_micros((due_after_ms(ck.sent) * 1000.0) as u64);
-        ck.started = Instant::now().checked_sub(due_next).unwrap_or_else(Instant::now);
+        ck.reanchor_pacer(idx, Instant::now());
         self.inner.offset.store(new_offset, Ordering::SeqCst);
         let rs = self.inner.receivers.lock().unwrap();
         for r in rs.iter().filter(|r| r.alive.load(Ordering::Relaxed)) {
@@ -1868,11 +2042,7 @@ mod tests {
     #[test]
     fn offset_barrier_abandon_to_zero_does_not_block_on_channel_source() {
         let (tx, rx) = sync_channel(8);
-        let media = Arc::new(Mutex::new(MediaState {
-            source: Box::new(ChannelSource(rx)),
-            runway: VecDeque::new(),
-            flushed_at_start: 0,
-        }));
+        let media = Arc::new(Mutex::new(MediaState::new(Box::new(ChannelSource(rx)))));
         let barrier = Arc::new(OffsetBarrier::new(1));
         let b2 = barrier.clone();
         let m2 = media.clone();
@@ -1884,11 +2054,7 @@ mod tests {
         assert!(tx.try_send(CapturedAu { capture_us: 1, aac: vec![1, 2, 3] }).is_ok());
 
         let (tx2, rx2) = sync_channel(8);
-        let media2 = Arc::new(Mutex::new(MediaState {
-            source: Box::new(ChannelSource(rx2)),
-            runway: VecDeque::new(),
-            flushed_at_start: 0,
-        }));
+        let media2 = Arc::new(Mutex::new(MediaState::new(Box::new(ChannelSource(rx2)))));
         let barrier2 = Arc::new(OffsetBarrier::new(2));
         barrier2.abandon(&media2, 0);
         barrier2.abandon(&media2, 0);
@@ -1899,11 +2065,7 @@ mod tests {
     #[test]
     fn offset_barrier_one_abandons_one_arrives_fires_normally() {
         // Order 1: abandon first, then arrive
-        let media1 = Arc::new(Mutex::new(MediaState {
-            source: Box::new(SilenceSource { remaining: None }),
-            runway: VecDeque::new(),
-            flushed_at_start: 0,
-        }));
+        let media1 = Arc::new(Mutex::new(MediaState::new(Box::new(SilenceSource { remaining: None }))));
         let barrier1 = Arc::new(OffsetBarrier::new(2));
         barrier1.abandon(&media1, 200_000);
         assert!(barrier1.current().is_none());
@@ -1911,11 +2073,7 @@ mod tests {
         assert_eq!(barrier1.current(), Some(off1));
 
         // Order 2: arrive blocks on condvar first, then abandon fires barrier
-        let media2 = Arc::new(Mutex::new(MediaState {
-            source: Box::new(SilenceSource { remaining: None }),
-            runway: VecDeque::new(),
-            flushed_at_start: 0,
-        }));
+        let media2 = Arc::new(Mutex::new(MediaState::new(Box::new(SilenceSource { remaining: None }))));
         let barrier2 = Arc::new(OffsetBarrier::new(2));
         let b2 = barrier2.clone();
         let m2 = media2.clone();
@@ -1929,11 +2087,7 @@ mod tests {
     #[test]
     fn offset_barrier_prewarm_unblocks_when_channel_source_closes() {
         let (tx, rx) = sync_channel(8);
-        let media = Arc::new(Mutex::new(MediaState {
-            source: Box::new(ChannelSource(rx)),
-            runway: VecDeque::new(),
-            flushed_at_start: 0,
-        }));
+        let media = Arc::new(Mutex::new(MediaState::new(Box::new(ChannelSource(rx)))));
         let barrier = Arc::new(OffsetBarrier::new(1));
         let b2 = barrier.clone();
         let m2 = media.clone();
@@ -1946,5 +2100,274 @@ mod tests {
             other => panic!("expected source ended during prewarm error, got {other:?}"),
         }
         assert!(barrier.current().is_none());
+    }
+
+    #[test]
+    fn stall_with_backlogged_aus_does_not_ratchet_latency_and_keeps_pts_monotonic() {
+        // 复现 #89：playback_delay = 200ms、5 AU runway 稳态运行后发生多次数秒停顿，
+        // 恢复瞬间伴随大量积压 AU 突发到达；验证延迟回落至配置的 playback_delay 附近而不永久叠高到 3–5s。
+        let playback_delay_us: i64 = 200_000;
+        let au_us: i64 = 21_333;
+        let base_us: i64 = 10_000_000;
+        let time_offset_us: i64 = base_us + playback_delay_us;
+        let base_inst = Instant::now();
+
+        let (tx, rx) = sync_channel::<CapturedAu>(256);
+        let mut media = MediaState::new(Box::new(ChannelSource(rx)));
+        for i in 0..5 {
+            media.runway.push_back(CapturedAu {
+                capture_us: base_us - (5 - i) * au_us,
+                aac: vec![i as u8],
+            });
+        }
+        let mut clock = MediaClock::new(base_inst);
+        let mut now_us_sim = base_us;
+        let mut now_inst_sim = base_inst;
+        let mut last_pts_90khz: Option<u64> = None;
+
+        // 1) 冷启动 5 AU runway + 45 帧稳态推流
+        for frame in 0..50u64 {
+            if frame >= 5 {
+                tx.send(CapturedAu { capture_us: now_us_sim, aac: vec![(frame & 0xff) as u8] })
+                    .unwrap();
+            }
+            let (poll, dropped) = media.poll_next_au(Duration::from_millis(5), || now_us_sim);
+            assert_eq!(dropped, 0, "no false flush during startup/steady state");
+            let au = match poll {
+                PollAu::Au(a) => a,
+                other => panic!("expected Au, got {other:?}"),
+            };
+            let st = clock.stamp_and_pace(now_us_sim, now_inst_sim);
+            if let Some(prev) = last_pts_90khz {
+                assert!(st.ts.pts_90khz > prev, "PTS must be strictly monotonic");
+            }
+            last_pts_90khz = Some(st.ts.pts_90khz);
+            let step_us = if frame < 5 {
+                (due_after_us(frame + 1).saturating_sub(due_after_us(frame))) as i64
+            } else {
+                au_us
+            };
+            now_us_sim += step_us;
+            now_inst_sim += Duration::from_micros(step_us as u64);
+            let _ = au;
+        }
+        assert_eq!(clock.timeline.corrections, 0);
+
+        // 2) 连续两次大停顿（3.35s + 2.0s），每次停顿后上游突发灌入 150 帧积压 AU（分两批到达）
+        for (stall_idx, stall_us) in [3_350_000i64, 2_000_000i64].into_iter().enumerate() {
+            let stall_start_us = now_us_sim;
+            now_us_sim += stall_us;
+            now_inst_sim += Duration::from_micros(stall_us as u64);
+
+            // 第一批：停顿期间已在 ChannelSource 积压 90 帧陈旧 AU
+            for k in 0..90i64 {
+                let cap = (stall_start_us + k * au_us).min(now_us_sim);
+                tx.send(CapturedAu { capture_us: cap, aac: vec![0xaa] }).unwrap();
+            }
+
+            let (poll, dropped1) = media.poll_next_au(Duration::from_millis(5), || now_us_sim);
+            assert!(dropped1 >= 80, "stall #{stall_idx}: expected stale backlog trim, dropped={dropped1}");
+            let au = match poll {
+                PollAu::Au(a) => a,
+                other => panic!("expected Au after stall, got {other:?}"),
+            };
+            let st = clock.stamp_and_pace(now_us_sim, now_inst_sim);
+            assert!(
+                st.correction_delta_us > 1_500_000,
+                "stall #{stall_idx}: expected large forward correction, got {}",
+                st.correction_delta_us
+            );
+            assert!(
+                MediaClock::should_flush_backlog_after_correction(st.correction_delta_us),
+                "stall #{stall_idx}: expected post-stall flush trigger"
+            );
+            // 关键：节拍器已前移重锚，next_due 必须落在约 21.333ms 后的未来，绝不能留在数秒前的过去导致突发冲刷
+            assert!(
+                st.next_due >= now_inst_sim + Duration::from_millis(20),
+                "stall #{stall_idx}: next_due fell behind now_inst (would burst-send on top of correction_us)"
+            );
+            if let Some(prev) = last_pts_90khz {
+                assert!(st.ts.pts_90khz > prev, "PTS must stay strictly monotonic across stall");
+            }
+            last_pts_90khz = Some(st.ts.pts_90khz);
+            let _ = media.flush_all();
+
+            // 模拟按 next_due 正常等待 1 帧，等待期间上游又突发补推 60 帧积压 AU（类似 Android 音频缓冲排空）
+            let sleep_dur = st.next_due.saturating_duration_since(now_inst_sim);
+            now_us_sim += sleep_dur.as_micros() as i64;
+            now_inst_sim = st.next_due;
+            for k in 0..60i64 {
+                tx.send(CapturedAu {
+                    capture_us: now_us_sim - (60 - k) * 100,
+                    aac: vec![0xbb],
+                })
+                .unwrap();
+            }
+
+            // 随后恢复正常 1 AU / 21.333ms 实时采集，跑 15 帧后检查稳定延迟
+            let mut latest_pts_us = st.pts_us;
+            let mut latest_cap_us = au.capture_us;
+            for f in 0..15i64 {
+                if f > 0 {
+                    tx.send(CapturedAu { capture_us: now_us_sim, aac: vec![0xcc] }).unwrap();
+                }
+                let (p, _) = media.poll_next_au(Duration::from_millis(5), || now_us_sim);
+                let cur = match p {
+                    PollAu::Au(a) => a,
+                    other => panic!("expected Au during recovery, got {other:?}"),
+                };
+                let step_st = clock.stamp_and_pace(now_us_sim, now_inst_sim);
+                if let Some(prev) = last_pts_90khz {
+                    assert!(step_st.ts.pts_90khz > prev, "PTS must remain strictly monotonic");
+                }
+                last_pts_90khz = Some(step_st.ts.pts_90khz);
+                latest_pts_us = step_st.pts_us;
+                latest_cap_us = cur.capture_us;
+
+                let wait = step_st.next_due.saturating_duration_since(now_inst_sim);
+                assert!(wait >= Duration::from_millis(19) && wait <= Duration::from_millis(23));
+                now_us_sim += wait.as_micros() as i64;
+                now_inst_sim = step_st.next_due;
+            }
+
+            let ahead_ms = latency::schedule_ahead_ms(time_offset_us, latest_pts_us, now_us_sim - au_us).unwrap();
+            let e2e_ms = latency::capture_to_play_est_ms(time_offset_us, latest_pts_us, latest_cap_us).unwrap();
+            assert!(
+                (150..=300).contains(&ahead_ms),
+                "stall #{stall_idx}: schedule_ahead_ms should return near 200ms playback_delay, got {ahead_ms}ms"
+            );
+            assert!(
+                (150..=320).contains(&e2e_ms),
+                "stall #{stall_idx}: capture_to_play_est_ms should return near 200ms playback_delay, got {e2e_ms}ms"
+            );
+        }
+    }
+
+    #[test]
+    fn normal_jitter_and_startup_runway_do_not_false_flush_or_drift() {
+        let base_us: i64 = 5_000_000;
+        let au_us: i64 = 21_333;
+        let base_inst = Instant::now();
+
+        // 1) 14 AU 冷启动 runway（标准 800ms 档）绝不因超过 MAX_LIVE_BACKLOG_AUS 而误删
+        let (tx, rx) = sync_channel::<CapturedAu>(64);
+        let mut media = MediaState::new(Box::new(ChannelSource(rx)));
+        for i in 0..STARTUP_RUNWAY_AUS {
+            media.runway.push_back(CapturedAu {
+                capture_us: base_us - ((STARTUP_RUNWAY_AUS - i) as i64) * au_us,
+                aac: vec![i as u8],
+            });
+        }
+        for i in 0..STARTUP_RUNWAY_AUS {
+            let (poll, dropped) = media.poll_next_au(Duration::from_millis(5), || base_us);
+            assert_eq!(dropped, 0);
+            match poll {
+                PollAu::Au(au) => assert_eq!(au.aac, vec![i as u8]),
+                other => panic!("expected runway Au #{i}, got {other:?}"),
+            }
+        }
+
+        // 2) 稳态下常规 6 AU（≈128ms）回调批处理抖动不触发误丢帧
+        let mut now_us_sim = base_us;
+        for i in 0..6u8 {
+            tx.send(CapturedAu {
+                capture_us: now_us_sim - (6 - i as i64) * au_us,
+                aac: vec![100 + i],
+            })
+            .unwrap();
+        }
+        for i in 0..6u8 {
+            let (poll, dropped) = media.poll_next_au(Duration::from_millis(5), || now_us_sim);
+            assert_eq!(dropped, 0, "normal 6-AU jitter burst must not flush");
+            match poll {
+                PollAu::Au(au) => assert_eq!(au.aac, vec![100 + i]),
+                other => panic!("expected jitter Au #{i}, got {other:?}"),
+            }
+            now_us_sim += au_us;
+        }
+
+        // 3) 0.5ms 系统 sleep 超睡抖动在重锚后不会引发逐帧漂移修正
+        let mut clock = MediaClock::new(base_inst);
+        let mut t_us = base_us;
+        let mut t_inst = base_inst;
+        for _ in 0..20 {
+            let st = clock.stamp_and_pace(t_us, t_inst);
+            let wait = st.next_due.saturating_duration_since(t_inst);
+            t_us += wait.as_micros() as i64;
+            t_inst = st.next_due;
+        }
+        // 模拟一次 rebase_and_broadcast（behind 从 0 起步）
+        let idx = clock.sent;
+        clock.timeline.reanchor(idx, t_us);
+        clock.reanchor_pacer(idx, t_inst);
+        let corrections_before = clock.timeline.corrections;
+        for _ in 0..30 {
+            let st = clock.stamp_and_pace(t_us, t_inst);
+            // 每帧模拟 OS sleep 固定晚醒 500µs
+            let oversleep = Duration::from_micros(500);
+            let wait = st.next_due.saturating_duration_since(t_inst) + oversleep;
+            t_us += wait.as_micros() as i64;
+            t_inst += wait;
+        }
+        // 仅允许首次高水位吸收 1 次微小修正，之后自稳定（绝不出现 30 次逐帧递增）
+        assert!(
+            clock.timeline.corrections <= corrections_before + 1,
+            "tiny sleep oversleep caused runaway corrections: {} -> {}",
+            corrections_before,
+            clock.timeline.corrections
+        );
+    }
+
+    #[test]
+    fn media_state_drops_stale_age_aus_when_fresher_au_exists() {
+        let now = 20_000_000i64;
+        let (tx, rx) = sync_channel::<CapturedAu>(16);
+        // 仅 4 帧（低于 MAX_LIVE_BACKLOG_AUS），但前 3 帧龄期超过 250ms，第 4 帧为新鲜帧
+        tx.send(CapturedAu { capture_us: now - 900_000, aac: vec![1] }).unwrap();
+        tx.send(CapturedAu { capture_us: now - 600_000, aac: vec![2] }).unwrap();
+        tx.send(CapturedAu { capture_us: now - 300_000, aac: vec![3] }).unwrap();
+        tx.send(CapturedAu { capture_us: now - 15_000, aac: vec![4] }).unwrap();
+
+        let mut media = MediaState::new(Box::new(ChannelSource(rx)));
+        let (poll, dropped) = media.poll_next_au(Duration::from_millis(5), || now);
+        assert_eq!(dropped, 3);
+        match poll {
+            PollAu::Au(au) => assert_eq!(au.aac, vec![4]),
+            other => panic!("expected freshest Au, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn reanchor_pacer_after_prior_stall_does_not_sleep_for_old_correction_or_underflow() {
+        // 模拟已发送 100_000 帧（≈35 分钟）且累计过 3s correction_us 后触发 rebase_and_broadcast：
+        // 锚点偏移机制必须不依赖 Instant::checked_sub，且下一帧间隔严格维持 ~21.333ms。
+        let now_inst = Instant::now();
+        let mut clock = MediaClock::new(now_inst);
+        let base_us = 1_000_000i64;
+        let mut t_us = base_us;
+        for i in 0..25u64 {
+            let _ = clock.stamp_and_pace(t_us, now_inst + Duration::from_micros(due_after_us(i)));
+            t_us += 21_333;
+        }
+        // 触发 3s 停顿修正
+        let stall_us = 3_000_000i64;
+        t_us += stall_us;
+        let after_stall_inst = now_inst + Duration::from_micros(due_after_us(25) + stall_us as u64);
+        let st_stall = clock.stamp_and_pace(t_us, after_stall_inst);
+        assert!(st_stall.correction_delta_us > 2_500_000);
+        assert!(clock.timeline.correction_us() > 2_500_000);
+
+        // 模拟高帧号下执行 rebase（如暂停恢复/切换延迟档位），验证无下溢、无残留 3s 等待
+        clock.sent = 100_000;
+        let rebase_inst = Instant::now();
+        clock.reanchor_pacer(clock.sent, rebase_inst);
+        let due_cur = clock.due_at(clock.sent);
+        let due_next = clock.due_at(clock.sent + 1);
+        assert_eq!(due_cur, rebase_inst);
+        let gap = due_next.saturating_duration_since(rebase_inst);
+        assert!(
+            gap >= Duration::from_millis(21) && gap <= Duration::from_millis(22),
+            "expected ~21.333ms pacing gap after rebase, got {gap:?}"
+        );
     }
 }
