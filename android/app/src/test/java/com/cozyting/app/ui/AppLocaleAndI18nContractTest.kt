@@ -82,4 +82,38 @@ class AppLocaleAndI18nContractTest {
         assertNotEquals(AppLanguage.ZH_CN.nativeLabel, AppLanguage.JA.nativeLabel)
         AppLocaleManager.saveSelectedLanguage(app, AppLanguage.SYSTEM)
     }
+
+    @Test
+    fun noSpeakersFoundHintClarifiesWifiAndMiPlaySupportAcrossAllThreeLanguages() {
+        val app = RuntimeEnvironment.getApplication()
+        try {
+            AppLocaleManager.saveSelectedLanguage(app, AppLanguage.ZH_CN)
+            val zh = AppLocaleManager.wrapContext(app).getString(R.string.main_err_no_speakers_found)
+            assertTrue(zh.contains("Wi-Fi"))
+            assertTrue(zh.contains("小米妙播"))
+            assertTrue(zh.contains("Play") && zh.contains("mini"))
+            assertTrue(zh.contains("刷新") && zh.contains("IP"))
+            assertTrue("zh banner hint should stay concise: $zh", zh.length <= 80)
+
+            AppLocaleManager.saveSelectedLanguage(app, AppLanguage.EN)
+            val en = AppLocaleManager.wrapContext(app).getString(R.string.main_err_no_speakers_found)
+            assertTrue(en.contains("Wi-Fi"))
+            assertTrue(en.contains("MiPlay"))
+            assertTrue(en.contains("Play") && en.contains("mini"))
+            assertTrue(en.contains("refresh", ignoreCase = true) && en.contains("IP"))
+            assertTrue("en banner hint should stay concise: $en", en.length <= 150)
+
+            AppLocaleManager.saveSelectedLanguage(app, AppLanguage.JA)
+            val ja = AppLocaleManager.wrapContext(app).getString(R.string.main_err_no_speakers_found)
+            assertTrue(ja.contains("Wi-Fi"))
+            assertTrue(ja.contains("MiPlay"))
+            assertTrue(ja.contains("Play") && ja.contains("mini"))
+            assertTrue(ja.contains("更新") && ja.contains("IP"))
+            assertTrue("ja banner hint should stay concise: $ja", ja.length <= 90)
+
+            assertEquals("Expected distinct zh/en/ja empty-speaker hints", 3, setOf(zh, en, ja).size)
+        } finally {
+            AppLocaleManager.saveSelectedLanguage(app, AppLanguage.SYSTEM)
+        }
+    }
 }
