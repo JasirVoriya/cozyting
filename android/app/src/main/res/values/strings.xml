@@ -320,7 +320,9 @@
     <string name="picker_title">常用音源与选择</string>
     <string name="picker_info_desc">音源与自动识别说明</string>
     <string name="picker_info_title">常用音源与自动识别说明</string>
-    <string name="picker_info_message">1. 「常用音源」支持自由添加、移除以及长按拖动排序，排序结果会实时同步至主界面快捷切换栏。\n\n2. 自动识别仅会从「常用音源」且已开启「自动识别」开关的 App 中跟随；即使旧软件未关闭，投送途中切到另一个常用音乐 App 播放也会自动热切换，名单外或关闭开关的应用不会被自动切入。\n\n3. 无论自动识别还是手动点选，开始投送与热切换前都会实时校验独立 UID 与签名，绝不退化为全系统捕获。</string>
+    <string name="picker_info_message">1. 「常用音源」支持自由添加、移除以及长按拖动排序，排序结果会实时同步至主界面快捷切换栏。\n\n2. 自动识别仅会从「常用音源」且已开启「自动识别」开关的 App 中跟随；即使旧软件未关闭，投送途中切到另一个常用音乐 App 播放也会自动热切换，名单外或关闭开关的应用不会被自动切入。\n\n3. 无论自动识别还是手动点选，开始投送与热切换前都会实时校验独立 UID 与签名，绝不退化为全系统捕获。\n\n4. 应用列表仅展示当前 Android 环境或同一用户空间内已安装的可启动应用，无法跨鸿蒙原生侧或其他隔离容器读取与捕获；如在兼容容器内运行，请将所需 Android 版音乐软件安装在同一容器中。</string>
+    <string name="picker_compat_container_title">检测到 Android 兼容容器环境</string>
+    <string name="picker_compat_container_body">当前似乎运行在卓易通等 Android 兼容容器内，受容器隔离限制，无法读取或捕获鸿蒙原生侧的音乐软件。请在同一容器内安装 Android 版音乐软件后重新打开本页；若无线调试不可用，可在「设置 → 采集引擎」改用兼容模式尝试。</string>
     <string name="picker_search_hint">搜索应用名称或包名…</string>
     <string name="picker_clear_search_desc">清空搜索</string>
     <string name="picker_loading_apps">正在加载可启动应用…</string>
