@@ -320,7 +320,9 @@
     <string name="picker_title">よく使う音源と選択</string>
     <string name="picker_info_desc">よく使う音源と自動検出の説明</string>
     <string name="picker_info_title">よく使う音源と自動検出について</string>
-    <string name="picker_info_message">1. 「よく使う音源」は自由に追加・削除でき、長押しドラッグで並び替えるとメイン画面のクイック切替バーへ即時反映されます。\n\n2. 自動検出は「よく使う音源」に登録され、かつ自動検出スイッチがオンのアプリのみ対象です。キャスト中に別の登録済み音楽アプリを再生するとシームレスに切り替わります。\n\n3. 自動・手動のいずれでも、開始や切替前に単独 UID と署名証明書を検証し、端末全体キャプチャへのサイレントフォールバックは行いません。</string>
+    <string name="picker_info_message">1. 「よく使う音源」は自由に追加・削除でき、長押しドラッグで並び替えるとメイン画面のクイック切替バーへ即時反映されます。\n\n2. 自動検出は「よく使う音源」に登録され、かつ自動検出スイッチがオンのアプリのみ対象です。キャスト中に別の登録済み音楽アプリを再生するとシームレスに切り替わります。\n\n3. 自動・手動のいずれでも、開始や切替前に単独 UID と署名証明書を検証し、端末全体キャプチャへのサイレントフォールバックは行いません。\n\n4. 一覧には現在の Android 環境または同一ユーザー空間内にインストールされた起動可能アプリのみが表示され、HarmonyOS ネイティブ側や別の隔離コンテナをまたいだ取得・キャプチャはできません。互換コンテナで利用する場合は、同じコンテナ内に Android 版音楽アプリをインストールしてください。</string>
+    <string name="picker_compat_container_title">Android 互換コンテナ環境を検出</string>
+    <string name="picker_compat_container_body">卓易通などの Android 互換コンテナ内で動作しているようです。コンテナ隔離のため、HarmonyOS ネイティブ側の音楽アプリは一覧表示・キャプチャできません。同じコンテナ内に Android 版の音楽アプリをインストールしてから本画面を開き直してください。ワイヤレスデバッグが使えない場合は「設定 → キャプチャエンジン」で互換モードをお試しください。</string>
     <string name="picker_search_hint">アプリ名またはパッケージ名を検索…</string>
     <string name="picker_clear_search_desc">検索をクリア</string>
     <string name="picker_loading_apps">起動可能なアプリを読み込み中…</string>

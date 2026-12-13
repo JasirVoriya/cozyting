@@ -43,6 +43,7 @@ import com.cozyting.app.ui.ThemeMode
 import com.cozyting.app.ui.UiComponents
 import com.cozyting.app.ui.UiIconCache
 import com.cozyting.app.ui.UiPalette
+import java.util.Locale
 
 /**
  * 常用音源管理与选择页：
@@ -55,6 +56,22 @@ class AppPickerActivity : Activity() {
         const val EXTRA_PACKAGE = "package"
         const val EXTRA_LABEL = "label"
         const val EXTRA_CERT = "cert"
+
+        internal const val TAG_COMPAT_CONTAINER_CARD = "compat_container_notice"
+
+        private val ANDROID_COMPAT_CONTAINER_PACKAGES = setOf(
+            "com.zhuoyi.appstore.lite",
+            "com.zhuoyi.browser",
+        )
+
+        /**
+         * 纯函数辅助检测：根据已枚举的可启动应用包名判断是否运行在卓易通等 Android 兼容容器内。
+         * 仅做只读包名集合匹配，不新增权限或依赖，也不影响 capture/ 单 UID 隔离校验路径。
+         */
+        internal fun isAndroidCompatContainerEnvironment(apps: List<LaunchableApp>): Boolean =
+            apps.any { app ->
+                app.packageName.trim().lowercase(Locale.ROOT) in ANDROID_COMPAT_CONTAINER_PACKAGES
+            }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -303,11 +320,12 @@ class AppPickerActivity : Activity() {
         }
         val currentPkg = activeCastPkg ?: store.loadSelection()?.packageName.orEmpty()
         val favByPkg = favorites.associateBy { it.packageName }
-        val q = filter.text?.toString()?.trim().orEmpty().lowercase()
+        val inCompatContainer = isAndroidCompatContainerEnvironment(all)
+        val q = filter.text?.toString()?.trim().orEmpty().lowercase(Locale.ROOT)
 
         if (q.isNotEmpty()) {
             val shown = LaunchableAppCatalog.filterLaunchable(all, selfPackage = packageName).filter {
-                it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+                it.label.lowercase(Locale.ROOT).contains(q) || it.packageName.lowercase(Locale.ROOT).contains(q)
             }
             if (shown.isEmpty()) {
                 list.addView(
@@ -318,6 +336,9 @@ class AppPickerActivity : Activity() {
                         setPadding(dp(4), dp(18), 0, dp(12))
                     },
                 )
+                if (inCompatContainer) {
+                    list.addView(androidCompatContainerNoticeCard())
+                }
                 return
             }
             list.addView(UiComponents.sectionTitle(this, palette, getString(R.string.picker_search_results, shown.size)))
@@ -330,6 +351,10 @@ class AppPickerActivity : Activity() {
                 }
             }
             return
+        }
+
+        if (inCompatContainer) {
+            list.addView(androidCompatContainerNoticeCard())
         }
 
         val cat = LaunchableAppCatalog.categorizeWithFavorites(
@@ -454,6 +479,74 @@ class AppPickerActivity : Activity() {
                 }
             }
         }
+    }
+
+    /** Android 兼容容器（如纯血鸿蒙卓易通）非阻塞提示卡片：说明跨容器隔离原因与同容器安装变通方案。 */
+    private fun androidCompatContainerNoticeCard(): View {
+        val warningColor = palette.statusWarning
+        val fillColor = Color.argb(
+            if (palette.isDark) 28 else 22,
+            Color.red(warningColor),
+            Color.green(warningColor),
+            Color.blue(warningColor),
+        )
+        val borderColor = Color.argb(
+            if (palette.isDark) 104 else 88,
+            Color.red(warningColor),
+            Color.green(warningColor),
+            Color.blue(warningColor),
+        )
+        val card = LinearLayout(this).apply {
+            tag = TAG_COMPAT_CONTAINER_CARD
+            orientation = LinearLayout.VERTICAL
+            background = UiComponents.roundedDrawable(
+                fillColor = fillColor,
+                radiusPx = UiComponents.dpf(this@AppPickerActivity, UiPalette.RADIUS_CARD_DP.toFloat()),
+                strokeColor = borderColor,
+                strokeWidthPx = dp(1).coerceAtLeast(1),
+            )
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(6)
+                bottomMargin = dp(8)
+            }
+        }
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleRow.addView(
+            ImageView(this).apply {
+                setImageResource(R.drawable.ic_ui_info)
+                setColorFilter(warningColor)
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply {
+                    marginEnd = dp(6)
+                }
+            },
+        )
+        titleRow.addView(
+            TextView(this).apply {
+                text = getString(R.string.picker_compat_container_title)
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(palette.textPrimary)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            },
+        )
+        card.addView(titleRow)
+        card.addView(
+            TextView(this).apply {
+                text = getString(R.string.picker_compat_container_body)
+                textSize = 12f
+                setTextColor(palette.textSecondary)
+                setLineSpacing(dp(2).toFloat(), 1f)
+                setPadding(0, dp(6), 0, 0)
+            },
+        )
+        return card
     }
 
     private fun applyFavoriteCardBackground(card: View, isSelected: Boolean, dragging: Boolean) {
