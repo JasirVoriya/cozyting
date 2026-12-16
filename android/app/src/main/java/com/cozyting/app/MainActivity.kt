@@ -2140,7 +2140,7 @@ class MainActivity : Activity() {
                     castRequested = false
                     stopRequested = true
                     pendingStart = null
-                    stopCast()
+                    stopCast(CastService.STOP_SOURCE_MAIN_UI)
                     updateLatencyAndSubtitleIndicators(null)
                     updateHeaderStatusPill()
                     clearStatusBanner()
@@ -2952,7 +2952,7 @@ class MainActivity : Activity() {
             castRequested = false
             stopRequested = true
             pendingStart = null
-            stopCast()
+            stopCast(CastService.STOP_SOURCE_AUTOMATION)
             routeState = CastRouteSelection.selectThisDevice(routeState).state
             renderDevices()
             clearStatusBanner()
@@ -3083,7 +3083,9 @@ class MainActivity : Activity() {
         startService(Intent(this, CastService::class.java).setAction(action).apply(extra))
     }
 
-    private fun stopCast() = service(CastService.ACTION_STOP)
+    private fun stopCast(source: String = CastService.STOP_SOURCE_MAIN_UI) = service(CastService.ACTION_STOP) {
+        putExtra(CastService.EXTRA_STOP_SOURCE, source)
+    }
 
     private fun setVolume(ip: String, v: Int, confirmed: Boolean = false) = service(CastService.ACTION_VOLUME) {
         putExtra(CastService.EXTRA_VOLUME, v)

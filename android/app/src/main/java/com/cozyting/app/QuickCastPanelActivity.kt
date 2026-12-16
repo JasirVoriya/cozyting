@@ -1166,7 +1166,11 @@ class QuickCastPanelActivity : Activity() {
         castRequested = false
         stopRequested = true
         pendingStart = null
-        startService(Intent(this, CastService::class.java).setAction(CastService.ACTION_STOP))
+        startService(
+            Intent(this, CastService::class.java)
+                .setAction(CastService.ACTION_STOP)
+                .putExtra(CastService.EXTRA_STOP_SOURCE, CastService.STOP_SOURCE_QUICK_PANEL),
+        )
         QuickSettingsTileCompat.requestListeningState(this)
     }
 
