@@ -37,7 +37,9 @@ import com.cozyting.app.capture.shell.ShellCaptureBackend
 import com.cozyting.app.cast.ActiveMediaSessionSelector
 import com.cozyting.app.cast.AndroidStreamMusicVolume
 import com.cozyting.app.cast.CastNotificationFormatter
+import com.cozyting.app.cast.CastStopDiagnostics
 import com.cozyting.app.cast.LocalOutputMute
+import com.cozyting.app.cast.MediaProjectionLifecycleGuard
 import com.cozyting.app.cast.NowPlayingTracker
 import com.cozyting.app.cast.PrefsDiscoveredDeviceStore
 import com.cozyting.app.compat.AcceptanceAudioDefaults
@@ -99,6 +101,12 @@ class CastService : Service() {
         const val EXTRA_LOCAL_MUTE_POLICY = "local_mute_policy"
         const val EXTRA_CAPTURE_ENGINE = "capture_engine" // "standard" | "wireless_debug"
         const val EXTRA_CAPTURE_SCOPE = "capture_scope" // "single_app" | "global_media"
+        const val EXTRA_STOP_SOURCE = "stop_source"
+        const val STOP_SOURCE_MAIN_UI = CastStopDiagnostics.SOURCE_MAIN_UI
+        const val STOP_SOURCE_QUICK_PANEL = CastStopDiagnostics.SOURCE_QUICK_PANEL
+        const val STOP_SOURCE_NOTIFICATION = CastStopDiagnostics.SOURCE_NOTIFICATION
+        const val STOP_SOURCE_AUTOMATION = CastStopDiagnostics.SOURCE_AUTOMATION
+        const val STOP_SOURCE_UNSPECIFIED = CastStopDiagnostics.SOURCE_UNSPECIFIED
         private const val CHANNEL = "cast"
         private const val NOTIF_ID = 1
         private const val MAX_RECENT_EVENTS = 80
@@ -289,6 +297,8 @@ class CastService : Service() {
     }
 
     private var projection: MediaProjection? = null
+    private var projectionCallback: MediaProjection.Callback? = null
+    private val projectionLifecycleGuard = MediaProjectionLifecycleGuard()
     private var captureBackend: AudioCaptureBackend? = null
     private var encoder: AacEncoder? = null
     private val captureLock = Any()
@@ -361,7 +371,15 @@ class CastService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val h = handle
         when (intent?.action) {
-            ACTION_STOP -> { stopCast(); stopSelf(); return START_NOT_STICKY }
+            ACTION_STOP -> {
+                val stopSource = CastStopDiagnostics.normalizeActionStopSource(
+                    intent.getStringExtra(EXTRA_STOP_SOURCE),
+                )
+                event(CastStopDiagnostics.actionStopEvent(stopSource, running.get()))
+                stopCast(CastStopDiagnostics.actionStopTriggerLabel(stopSource))
+                stopSelf()
+                return START_NOT_STICKY
+            }
             ACTION_VOLUME -> {
                 val v = intent.getIntExtra(EXTRA_VOLUME, 0).coerceIn(0, 100)
                 val confirmed = intent.getBooleanExtra(EXTRA_VOLUME_CONFIRMED, false)
@@ -559,21 +577,14 @@ class CastService : Service() {
                 }
                 activeGrantSession = grantSession
                 // FGS 已启动 → 现在才 getMediaProjection
-                projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data)
-                if (projection == null) {
+                val createdProjection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data)
+                if (createdProjection == null) {
                     event("getMediaProjection 返回 null")
                     lastFailMessage = AppLocaleManager.localizedContext(this).getString(R.string.cast_err_projection_null)
                     abortEarlyStart()
                     return START_NOT_STICKY
                 }
-                projection?.registerCallback(object : MediaProjection.Callback() {
-                    override fun onStop() {
-                        event("MediaProjection 已停止/撤销，正在清理")
-                        lastFailMessage = AppLocaleManager.localizedContext(this@CastService).getString(R.string.cast_err_projection_revoked)
-                        stopCast()
-                        stopSelf()
-                    }
-                }, main)
+                registerProjectionCallback(createdProjection)
             }
         }
 
@@ -606,7 +617,7 @@ class CastService : Service() {
                 val started = synchronized(captureLock) { startCaptureLocked(captureUid, reuseEncoder = false) }
                 if (!started) {
                     if (handle == sessionHandle) {
-                        stopCast()
+                        stopCast(CastStopDiagnostics.TRIGGER_CAPTURE_START_FAILED)
                         stopSelf()
                     }
                     return@bg
@@ -631,7 +642,7 @@ class CastService : Service() {
             }
             event("connect 返回：$st")
             if (st.contains("\"error\"") && !st.contains("\"receivers\"")) {
-                stopCast(); stopSelf(); return@bg
+                stopCast(CastStopDiagnostics.TRIGGER_CONNECT_FAILED); stopSelf(); return@bg
             }
             speakerVolumesMap.forEach { (ip, vol) ->
                 if (vol != premute) {
@@ -649,7 +660,16 @@ class CastService : Service() {
                 publishMute(localMute.skip("silent source"))
             }
             statsLoop()
-            if (secs > 0) main.postDelayed({ event("定时 ${secs}s 到，停止"); stopCast(); stopSelf() }, secs * 1000L)
+            if (secs > 0) {
+                main.postDelayed(
+                    {
+                        event("定时 ${secs}s 到，停止")
+                        stopCast(CastStopDiagnostics.TRIGGER_TIMER_EXPIRED)
+                        stopSelf()
+                    },
+                    secs * 1000L,
+                )
+            }
         }
         return START_NOT_STICKY
     }
@@ -766,6 +786,14 @@ class CastService : Service() {
                 PendingIntent.FLAG_IMMUTABLE,
             )
         }
+        val stopPi = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, CastService::class.java)
+                .setAction(ACTION_STOP)
+                .putExtra(EXTRA_STOP_SOURCE, STOP_SOURCE_NOTIFICATION),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val openQuickPanel = PendingIntent.getActivity(
             this,
             9,
@@ -797,7 +825,7 @@ class CastService : Service() {
                     pi(if (paused) ACTION_RESUME else ACTION_PAUSE, 2),
                 ).build(),
             )
-            .addAction(Notification.Action.Builder(null, locCtx.getString(R.string.cast_action_stop), pi(ACTION_STOP, 1)).build())
+            .addAction(Notification.Action.Builder(null, locCtx.getString(R.string.cast_action_stop), stopPi).build())
             .setOnlyAlertOnce(true)
             .setOngoing(true)
         if (!copy.expandedText.isNullOrBlank()) {
@@ -1016,7 +1044,7 @@ class CastService : Service() {
                         lastFailMessage = locCtx.getString(R.string.cast_hotswitch_stopped, newLabel, switched.messageZh)
                         event(lastFailMessage)
                         main.post {
-                            stopCast()
+                            stopCast(CastStopDiagnostics.TRIGGER_HOT_SWITCH_FAILED)
                             stopSelf()
                             targetChangeListener?.invoke()
                         }
@@ -1083,7 +1111,7 @@ class CastService : Service() {
                 lastFailMessage = reason
                 event(reason)
                 main.post {
-                    stopCast()
+                    stopCast(CastStopDiagnostics.TRIGGER_CAPTURE_FATAL_ERROR)
                     stopSelf()
                     targetChangeListener?.invoke()
                 }
@@ -1139,7 +1167,41 @@ class CastService : Service() {
         enc.encode(buf, len)
     }
 
+    internal fun registerProjectionCallback(createdProjection: MediaProjection): MediaProjection.Callback {
+        val token = projectionLifecycleGuard.registerProjection()
+        val callback = object : MediaProjection.Callback() {
+            override fun onStop() {
+                handleProjectionCallbackStop(token)
+            }
+        }
+        synchronized(captureLock) {
+            projection = createdProjection
+            projectionCallback = callback
+        }
+        createdProjection.registerCallback(callback, main)
+        return callback
+    }
+
+    internal fun handleProjectionCallbackStop(token: Long) {
+        when (val decision = projectionLifecycleGuard.onProjectionCallbackStop(token, running.get())) {
+            is MediaProjectionLifecycleGuard.StopCallbackDecision.Ignore -> {
+                AppLog.i(
+                    TAG,
+                    "MEDIA_PROJECTION_ON_STOP_IGNORED reason=${decision.reason} token=$token running=${running.get()}",
+                )
+            }
+            MediaProjectionLifecycleGuard.StopCallbackDecision.HandleExternalRevocation -> {
+                event(CastStopDiagnostics.externalRevocationEvent())
+                lastFailMessage = AppLocaleManager.localizedContext(this@CastService)
+                    .getString(R.string.cast_err_projection_revoked)
+                stopCast(CastStopDiagnostics.TRIGGER_MEDIA_PROJECTION_REVOKED)
+                stopSelf()
+            }
+        }
+    }
+
     private fun abortEarlyStart() {
+        projectionLifecycleGuard.reset()
         running.set(false)
         lastStats = ""
         activeInitialIps = emptyList()
@@ -1152,9 +1214,10 @@ class CastService : Service() {
         main.post { targetChangeListener?.invoke() }
     }
 
-    private fun stopCast() {
+    internal fun stopCast(trigger: String = CastStopDiagnostics.SOURCE_UNSPECIFIED) {
         if (!running.getAndSet(false)) return
-        event("停止投送并清理资源")
+        projectionLifecycleGuard.beginIntentionalStop()
+        event(CastStopDiagnostics.stopCleanupEvent(trigger))
         switchingToPackage = null
         hotSwitchFeedback.set("")
         main.post { stopAutoSourceMonitor() }
@@ -1173,8 +1236,14 @@ class CastService : Service() {
         synchronized(captureLock) {
             stopCaptureOnlyLocked()
             encoder?.release(); encoder = null
-            runCatching { projection?.stop() }
+            val proj = projection
+            val cb = projectionCallback
             projection = null
+            projectionCallback = null
+            if (proj != null && cb != null) {
+                runCatching { proj.unregisterCallback(cb) }
+            }
+            runCatching { proj?.stop() }
         }
         val h = handle
         handle = 0L
@@ -1200,7 +1269,13 @@ class CastService : Service() {
     }
 
     override fun onDestroy() {
-        stopCast()
+        val wasRunning = running.get()
+        if (wasRunning) {
+            event(CastStopDiagnostics.onDestroyActiveEvent())
+        } else {
+            AppLog.i(TAG, "STOP_TRIGGER trigger=${CastStopDiagnostics.TRIGGER_ON_DESTROY} running=false")
+        }
+        stopCast(CastStopDiagnostics.TRIGGER_ON_DESTROY)
         stopAutoSourceMonitor()
         switchExecutor.shutdownNow()
         super.onDestroy()
