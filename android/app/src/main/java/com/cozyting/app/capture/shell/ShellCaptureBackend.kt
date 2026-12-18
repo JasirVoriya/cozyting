@@ -41,6 +41,26 @@ class ShellCaptureBackend(
 ) : AudioCaptureBackend {
     companion object {
         private const val TAG = "ShellCaptureBackend"
+
+        internal fun formatShellError(
+            context: Context,
+            error: WirelessAdbShellClient.ShellResult.Error,
+        ): String {
+            val locCtx = runCatching { AppLocaleManager.localizedContext(context) }.getOrDefault(context)
+            return when (error.kind) {
+                WirelessAdbShellClient.ErrorKind.CERT_UNTRUSTED ->
+                    locCtx.getString(R.string.shell_err_cert_untrusted)
+                WirelessAdbShellClient.ErrorKind.HANDSHAKE_INCOMPLETE ->
+                    locCtx.getString(R.string.shell_err_adb_handshake_incomplete)
+                WirelessAdbShellClient.ErrorKind.CONNECTION_FAILED -> {
+                    val detail = error.detail?.takeIf { it.isNotBlank() }
+                        ?: error.cause?.message?.takeIf { it.isNotBlank() }
+                        ?: error.cause?.javaClass?.simpleName
+                        ?: error.messageZh
+                    locCtx.getString(R.string.shell_err_adb_connect_failed, detail)
+                }
+            }
+        }
     }
 
     private sealed class CommandOutcome {
@@ -263,8 +283,9 @@ class ShellCaptureBackend(
             Thread({
                 when (val launch = WirelessAdbShellClient.runShellCommand(endpoint.host, endpoint.port, identity, cmd)) {
                     is WirelessAdbShellClient.ShellResult.Error -> {
+                        AppLog.w(TAG, "wireless ADB ignite failed (kind=${launch.kind}): ${launch.detail ?: launch.messageZh}")
                         if (!handshakeDone.get()) {
-                            launchErrRef.compareAndSet(null, launch.messageZh)
+                            launchErrRef.compareAndSet(null, formatShellError(context, launch))
                             runCatching { ctlSrv.close() }
                             runCatching { pcmSrv.close() }
                         }

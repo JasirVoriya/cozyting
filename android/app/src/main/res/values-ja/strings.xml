@@ -141,6 +141,9 @@
     <string name="wireless_dialog_open_guide">設定ガイドを開く</string>
     <string name="wireless_dialog_recovery_title">ワイヤレスデバッグを確認してください</string>
     <string name="wireless_dialog_recovery_footnote">ヒント：端末を再起動すると Android の仕様で「ワイヤレスデバッグ」がオフになります。スイッチを再度オンにするだけで復旧し、再ペアリングは不要です。</string>
+    <string name="wireless_dialog_cert_recovery_title">ワイヤレスデバッグの証明書が無効です</string>
+    <string name="wireless_dialog_cert_recovery_footnote">ヒント：Android の仕様によりワイヤレスデバッグの認証は 7 日間で期限切れになるか、スイッチオフ時に失効することがあり、スイッチをオンに戻すだけでは復旧しません。下の「設定ガイドで再ペアリング」から 6 桁コードを再ペアリングしてください。開発者向けオプションの「adb 認証のタイムアウトを無効にする」を有効にすると再発を防げます。</string>
+    <string name="wireless_dialog_repair_in_guide">設定ガイドで再ペアリング</string>
     <string name="wireless_dialog_open_wireless_debug">ワイヤレスデバッグを開く</string>
     <string name="wireless_dialog_switch_standard">標準モードに切替</string>
 
@@ -562,6 +565,9 @@
     <string name="cast_hotswitch_stopped">%1$s への切替に失敗しキャストを停止しました：%2$s</string>
     <string name="shell_err_not_paired">ワイヤレスデバッグが未ペアリングです。「設定 → キャプチャエンジン」から 6 桁コードでペアリングしてください。</string>
     <string name="shell_err_no_wireless_service">ローカルのワイヤレスデバッグが見つかりません。「開発者向けオプション → ワイヤレスデバッグ」がオンか確認してください。</string>
+    <string name="shell_err_cert_untrusted">ワイヤレスデバッグのペアリング証明書が期限切れか信頼されていません。設定ガイドから再ペアリングしてください。</string>
+    <string name="shell_err_adb_handshake_incomplete">ワイヤレス ADB のハンドシェイクが完了しませんでした。「開発者向けオプション → ワイヤレスデバッグ」がオンか確認してください。</string>
+    <string name="shell_err_adb_connect_failed">ワイヤレス ADB 接続に失敗しました：%1$s</string>
     <string name="shell_err_helper_timeout">サイレントキャプチャ Helper の接続待機がタイムアウトしました。ワイヤレスデバッグの状態を確認するか再ペアリングしてください。</string>
     <string name="shell_err_helper_handshake">サイレントキャプチャ Helper のハンドシェイクに失敗しました</string>
     <string name="shell_err_helper_no_response">サイレントキャプチャ Helper から応答がありません</string>

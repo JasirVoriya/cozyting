@@ -58,6 +58,7 @@ import com.cozyting.app.capture.ManualSourceSwitchPolicy
 import com.cozyting.app.capture.PrefsTargetAppStore
 import com.cozyting.app.capture.TargetAppSelection
 import com.cozyting.app.capture.shell.PairingNotificationGuide
+import com.cozyting.app.capture.shell.WirelessAdbShellClient
 import com.cozyting.app.capture.shell.WirelessDebugGuideActivity
 import com.cozyting.app.cast.ActiveMediaSessionSelector
 import com.cozyting.app.cast.CastProtocol
@@ -98,6 +99,12 @@ import java.util.UUID
  * 配置与调试选项统一收纳至独立 [SettingsActivity]，保持主面板克制清晰。
  */
 class MainActivity : Activity() {
+    internal enum class WirelessRecoveryKind {
+        NONE,
+        REENABLE_WIRELESS_DEBUG,
+        REPAIR_CERT_UNTRUSTED,
+    }
+
     companion object {
         private const val REQ_PERMS = 1
         private const val REQ_PROJECTION = 42
@@ -105,6 +112,34 @@ class MainActivity : Activity() {
         private const val REQ_SETTINGS = 45
         private const val AUTO_DISCOVER_COOLDOWN_MS = 30_000L
         private const val ACTION_ALERT_DURATION_MS = 7_000L
+
+        internal fun classifyWirelessRecovery(failMessage: String): WirelessRecoveryKind {
+            if (failMessage.isBlank()) return WirelessRecoveryKind.NONE
+            if (isWirelessCertUntrustedMessage(failMessage)) {
+                return WirelessRecoveryKind.REPAIR_CERT_UNTRUSTED
+            }
+            val isWirelessError = failMessage.contains("无线调试") ||
+                failMessage.contains("无线 ADB", ignoreCase = true) ||
+                failMessage.contains("无感采集") ||
+                failMessage.contains("Wireless Debugging", ignoreCase = true) ||
+                failMessage.contains("Wireless ADB", ignoreCase = true) ||
+                failMessage.contains("Silent Capture", ignoreCase = true) ||
+                failMessage.contains("ワイヤレスデバッグ") ||
+                failMessage.contains("ワイヤレス ADB", ignoreCase = true) ||
+                failMessage.contains("サイレントキャプチャ")
+            return if (isWirelessError) {
+                WirelessRecoveryKind.REENABLE_WIRELESS_DEBUG
+            } else {
+                WirelessRecoveryKind.NONE
+            }
+        }
+
+        private fun isWirelessCertUntrustedMessage(failMessage: String): Boolean {
+            if (WirelessAdbShellClient.containsCertUntrustedMarker(failMessage)) return true
+            return failMessage.contains("配对证书") ||
+                failMessage.contains("pairing certificate", ignoreCase = true) ||
+                failMessage.contains("ペアリング証明書")
+        }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -2189,6 +2224,7 @@ class MainActivity : Activity() {
         if (speakerIds.isEmpty()) return
         stopRequested = false
         CastService.lastFailMessage = ""
+        lastPromptedWirelessError = ""
         val appMode = settingsStore.sourceMode != "silent"
         val requestedEngine = settingsStore.captureEngineMode
         val requestedScope = settingsStore.captureScopeMode
@@ -2414,47 +2450,89 @@ class MainActivity : Activity() {
         startCastTo(speakerIds)
     }
 
-    private fun maybePromptWirelessRecovery(failMessage: String) {
-        if (isFinishing || isDestroyed || intent?.getBooleanExtra("ui_preview", false) == true) return
+    internal fun openWirelessRecoveryDialogForTest(failMessage: String): Dialog? {
+        runCatching { wirelessPromptDialog?.dismiss() }
+        wirelessPromptDialog = null
+        lastPromptedWirelessError = ""
+        maybePromptWirelessRecovery(failMessage, allowInPreview = true)
+        return wirelessPromptDialog
+    }
+
+    private fun maybePromptWirelessRecovery(
+        failMessage: String,
+        allowInPreview: Boolean = false,
+    ) {
+        if (isFinishing || isDestroyed) return
+        if (!allowInPreview && intent?.getBooleanExtra("ui_preview", false) == true) return
         if (settingsStore.captureEngineMode != CaptureEngineMode.WIRELESS_DEBUG) return
         if (failMessage == lastPromptedWirelessError) return
-        val isWirelessError = failMessage.contains("无线调试") ||
-            failMessage.contains("无感采集") ||
-            failMessage.contains("Wireless Debugging", ignoreCase = true) ||
-            failMessage.contains("ワイヤレスデバッグ")
-        if (!isWirelessError) return
+        val recoveryKind = classifyWirelessRecovery(failMessage)
+        if (recoveryKind == WirelessRecoveryKind.NONE) return
         lastPromptedWirelessError = failMessage
 
         runCatching { wirelessPromptDialog?.dismiss() }
-        wirelessPromptDialog = UiComponents.showStyleBDialog(
-            activity = this,
-            palette = palette,
-            title = getString(R.string.wireless_dialog_recovery_title),
-            message = failMessage,
-            footnote = getString(R.string.wireless_dialog_recovery_footnote),
-            primaryLabel = getString(R.string.wireless_dialog_open_wireless_debug),
-            onPrimary = {
-                CastService.lastFailMessage = ""
-                runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
-                    .onFailure { runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) } }
-            },
-            secondaryLabel = getString(R.string.wireless_dialog_open_guide),
-            onSecondary = {
-                CastService.lastFailMessage = ""
-                startActivity(
-                    Intent(this, WirelessDebugGuideActivity::class.java)
-                        .putExtra(WirelessDebugGuideActivity.EXTRA_AUTO_VERIFY, true),
-                )
-            },
-            tertiaryLabel = getString(R.string.wireless_dialog_switch_standard),
-            onTertiary = {
-                CastService.lastFailMessage = ""
-                settingsStore.captureEngineMode = CaptureEngineMode.STANDARD
-                refreshTargetFromStore()
-                showTransientStatus(getString(R.string.main_status_switched_standard))
-            },
-            onDismissed = { wirelessPromptDialog = null },
-        )
+        wirelessPromptDialog = when (recoveryKind) {
+            WirelessRecoveryKind.REPAIR_CERT_UNTRUSTED -> UiComponents.showStyleBDialog(
+                activity = this,
+                palette = palette,
+                title = getString(R.string.wireless_dialog_cert_recovery_title),
+                message = failMessage,
+                footnote = getString(R.string.wireless_dialog_cert_recovery_footnote),
+                primaryLabel = getString(R.string.wireless_dialog_repair_in_guide),
+                onPrimary = {
+                    CastService.lastFailMessage = ""
+                    startActivity(
+                        Intent(this, WirelessDebugGuideActivity::class.java)
+                            .putExtra(WirelessDebugGuideActivity.EXTRA_AUTO_VERIFY, false)
+                            .putExtra(WirelessDebugGuideActivity.EXTRA_CERT_EXPIRED_HINT, true),
+                    )
+                },
+                secondaryLabel = getString(R.string.wireless_dialog_open_wireless_debug),
+                onSecondary = {
+                    CastService.lastFailMessage = ""
+                    runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
+                        .onFailure { runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) } }
+                },
+                tertiaryLabel = getString(R.string.wireless_dialog_switch_standard),
+                onTertiary = {
+                    CastService.lastFailMessage = ""
+                    settingsStore.captureEngineMode = CaptureEngineMode.STANDARD
+                    refreshTargetFromStore()
+                    showTransientStatus(getString(R.string.main_status_switched_standard))
+                },
+                onDismissed = { wirelessPromptDialog = null },
+            )
+            WirelessRecoveryKind.REENABLE_WIRELESS_DEBUG -> UiComponents.showStyleBDialog(
+                activity = this,
+                palette = palette,
+                title = getString(R.string.wireless_dialog_recovery_title),
+                message = failMessage,
+                footnote = getString(R.string.wireless_dialog_recovery_footnote),
+                primaryLabel = getString(R.string.wireless_dialog_open_wireless_debug),
+                onPrimary = {
+                    CastService.lastFailMessage = ""
+                    runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
+                        .onFailure { runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) } }
+                },
+                secondaryLabel = getString(R.string.wireless_dialog_open_guide),
+                onSecondary = {
+                    CastService.lastFailMessage = ""
+                    startActivity(
+                        Intent(this, WirelessDebugGuideActivity::class.java)
+                            .putExtra(WirelessDebugGuideActivity.EXTRA_AUTO_VERIFY, true),
+                    )
+                },
+                tertiaryLabel = getString(R.string.wireless_dialog_switch_standard),
+                onTertiary = {
+                    CastService.lastFailMessage = ""
+                    settingsStore.captureEngineMode = CaptureEngineMode.STANDARD
+                    refreshTargetFromStore()
+                    showTransientStatus(getString(R.string.main_status_switched_standard))
+                },
+                onDismissed = { wirelessPromptDialog = null },
+            )
+            WirelessRecoveryKind.NONE -> null
+        }
     }
 
     private fun refreshTargetFromStore() {

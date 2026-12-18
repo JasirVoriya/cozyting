@@ -141,6 +141,9 @@
     <string name="wireless_dialog_open_guide">打开配置向导</string>
     <string name="wireless_dialog_recovery_title">无感采集需要检查无线调试</string>
     <string name="wireless_dialog_recovery_footnote">提示：手机重启后 Android 会自动关闭「无线调试」，只需重新点开开关即可恢复，无需重新输入 6 位配对码。</string>
+    <string name="wireless_dialog_cert_recovery_title">无线调试配对证书已失效</string>
+    <string name="wireless_dialog_cert_recovery_footnote">提示：Android 默认 7 天后可能自动过期无线调试授权，部分系统关闭无线调试后也会吊销旧证书，仅重新打开开关无法恢复。请点击下方「去配置向导重新配对」完成 6 位码配对；建议在系统「开发者选项」中开启「停用 adb 授权超时功能」避免反复失效。</string>
+    <string name="wireless_dialog_repair_in_guide">去配置向导重新配对</string>
     <string name="wireless_dialog_open_wireless_debug">去开启无线调试</string>
     <string name="wireless_dialog_switch_standard">切回标准模式</string>
 
@@ -562,6 +565,9 @@
     <string name="cast_hotswitch_stopped">无法热切换音源为 %1$s，已停止投送：%2$s</string>
     <string name="shell_err_not_paired">无线调试尚未配对，请前往「设置 → 采集引擎」完成 6 位配对码首次配对</string>
     <string name="shell_err_no_wireless_service">未检测到本机无线调试服务，请确认系统「开发者选项 → 无线调试」已开启</string>
+    <string name="shell_err_cert_untrusted">无线调试配对证书已失效或未被系统信任，请前往配置向导重新配对</string>
+    <string name="shell_err_adb_handshake_incomplete">无线 ADB 握手未完成，请确认系统「开发者选项 → 无线调试」已开启</string>
+    <string name="shell_err_adb_connect_failed">无线 ADB 连接失败：%1$s</string>
     <string name="shell_err_helper_timeout">等待无感采集 Helper 回连超时，请检查无线调试状态或尝试重新配对</string>
     <string name="shell_err_helper_handshake">无感采集 Helper 握手失败</string>
     <string name="shell_err_helper_no_response">无感采集 Helper 无响应</string>

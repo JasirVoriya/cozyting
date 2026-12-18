@@ -26,6 +26,7 @@ import com.cozyting.app.capture.CaptureEngineMode
 import com.cozyting.app.capture.CaptureScopeMode
 import com.cozyting.app.compat.NotificationPermissionCompat
 import com.cozyting.app.compat.WindowInsetsApplyCompat
+import com.cozyting.app.diag.AppLog
 import com.cozyting.app.ui.AppLocaleManager
 import com.cozyting.app.ui.PrefsCastSettingsStore
 import com.cozyting.app.ui.UiComponents
@@ -46,6 +47,7 @@ class WirelessDebugGuideActivity : Activity() {
     companion object {
         const val EXTRA_AUTO_VERIFY = "auto_verify"
         const val EXTRA_ENABLED_WIRELESS = "enabled_wireless"
+        const val EXTRA_CERT_EXPIRED_HINT = "cert_expired_hint"
         private const val REQ_POST_NOTIF = 61
     }
 
@@ -78,6 +80,11 @@ class WirelessDebugGuideActivity : Activity() {
         actionBar?.hide()
         settingsStore = PrefsCastSettingsStore(this)
         autoCheckPending = intent?.getBooleanExtra(EXTRA_AUTO_VERIFY, false) == true
+        if (intent?.getBooleanExtra(EXTRA_CERT_EXPIRED_HINT, false) == true) {
+            feedbackText = getString(R.string.shell_err_cert_untrusted)
+            feedbackIsError = true
+            autoCheckPending = false
+        }
         renderUi()
     }
 
@@ -90,7 +97,11 @@ class WirelessDebugGuideActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_AUTO_VERIFY, false)) {
+        if (intent.getBooleanExtra(EXTRA_CERT_EXPIRED_HINT, false)) {
+            feedbackText = getString(R.string.shell_err_cert_untrusted)
+            feedbackIsError = true
+            autoCheckPending = false
+        } else if (intent.getBooleanExtra(EXTRA_AUTO_VERIFY, false)) {
             autoCheckPending = true
         }
     }
@@ -104,7 +115,9 @@ class WirelessDebugGuideActivity : Activity() {
         }
         renderUi()
         // 从浮动框配对成功自动返回或从系统设置返回后，若已配对且尚未验证，自动静默验证一次连接
-        if (paired && !connectionVerified && !testingConnection && (autoCheckPending || feedbackText.contains("配对") || feedbackText.contains("浮动"))) {
+        if (paired && !connectionVerified && !testingConnection &&
+            (autoCheckPending || (!feedbackIsError && (feedbackText.contains("配对") || feedbackText.contains("浮动"))))
+        ) {
             autoCheckPending = false
             testConnection(silent = false)
         }
@@ -755,7 +768,8 @@ class WirelessDebugGuideActivity : Activity() {
                     is WirelessAdbShellClient.ShellResult.Error -> {
                         connectionVerified = false
                         connectedPort = 0
-                        feedbackText = res.messageZh
+                        AppLog.w("WirelessDebugGuide", "testConnection failed (kind=${res.kind}): ${res.detail ?: res.messageZh}")
+                        feedbackText = ShellCaptureBackend.formatShellError(this, res)
                         feedbackIsError = true
                     }
                 }
