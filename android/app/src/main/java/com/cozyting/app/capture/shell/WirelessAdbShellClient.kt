@@ -8,6 +8,8 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.cert.CertificateException
+import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
 
 /**
@@ -74,9 +76,104 @@ object WirelessAdbShellClient {
         }
     }
 
+    enum class ErrorKind {
+        CERT_UNTRUSTED,
+        HANDSHAKE_INCOMPLETE,
+        CONNECTION_FAILED,
+    }
+
     sealed class ShellResult {
         data class Ok(val output: String) : ShellResult()
-        data class Error(val messageZh: String, val cause: Throwable? = null) : ShellResult()
+        data class Error(
+            val messageZh: String,
+            val cause: Throwable? = null,
+            val kind: ErrorKind = ErrorKind.CONNECTION_FAILED,
+            val detail: String? = null,
+        ) : ShellResult()
+    }
+
+    private val CERT_UNTRUSTED_ALERT_MARKERS = listOf(
+        "SSLV3_ALERT_CERTIFICATE_UNKNOWN",
+        "CERTIFICATE_UNKNOWN",
+        "SSLV3_ALERT_BAD_CERTIFICATE",
+        "BAD_CERTIFICATE",
+        "TLSV1_ALERT_UNKNOWN_CA",
+        "UNKNOWN_CA",
+        "SSLV3_ALERT_CERTIFICATE_REVOKED",
+        "CERTIFICATE_REVOKED",
+        "CERT_REVOKED",
+        "SSLV3_ALERT_CERTIFICATE_EXPIRED",
+        "CERTIFICATE_EXPIRED",
+        "CERT_EXPIRED",
+        "TLSV13_ALERT_CERTIFICATE_REQUIRED",
+        "CERTIFICATE_REQUIRED",
+        "SSLV3_ALERT_UNSUPPORTED_CERTIFICATE",
+        "UNSUPPORTED_CERTIFICATE",
+    )
+
+    private val CERT_UNTRUSTED_SSL_SPACED_MARKERS = listOf(
+        "certificate unknown",
+        "bad certificate",
+        "unknown ca",
+        "certificate revoked",
+        "certificate expired",
+        "certificate required",
+        "unsupported certificate",
+    )
+
+    internal fun containsCertUntrustedMarker(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        return CERT_UNTRUSTED_ALERT_MARKERS.any { text.contains(it, ignoreCase = true) }
+    }
+
+    internal fun isCertUntrustedException(throwable: Throwable?): Boolean {
+        if (throwable == null) return false
+        val visited = HashSet<Throwable>(8)
+        var hasSslInChain = false
+        var cur: Throwable? = throwable
+        var depth = 0
+        while (cur != null && depth < 16 && visited.add(cur)) {
+            if (cur is SSLException || cur is CertificateException) {
+                hasSslInChain = true
+            }
+            if (containsCertUntrustedMarker(cur.message)) {
+                return true
+            }
+            cur = cur.cause
+            depth++
+        }
+        if (!hasSslInChain) return false
+        visited.clear()
+        cur = throwable
+        depth = 0
+        while (cur != null && depth < 16 && visited.add(cur)) {
+            val msg = cur.message
+            if (!msg.isNullOrBlank() && CERT_UNTRUSTED_SSL_SPACED_MARKERS.any { msg.contains(it, ignoreCase = true) }) {
+                return true
+            }
+            cur = cur.cause
+            depth++
+        }
+        return false
+    }
+
+    internal fun classifyException(e: Throwable): ShellResult.Error {
+        val detail = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+        return if (isCertUntrustedException(e)) {
+            ShellResult.Error(
+                messageZh = "无线调试配对证书已失效或未被系统信任，请前往配置向导重新配对",
+                cause = e,
+                kind = ErrorKind.CERT_UNTRUSTED,
+                detail = detail,
+            )
+        } else {
+            ShellResult.Error(
+                messageZh = "无线 ADB 连接失败：$detail",
+                cause = e,
+                kind = ErrorKind.CONNECTION_FAILED,
+                detail = detail,
+            )
+        }
     }
 
     /**
@@ -137,12 +234,19 @@ object WirelessAdbShellClient {
                         break
                     }
                     A_AUTH -> {
-                        return ShellResult.Error("设备未信任当前配对证书，请在设置中重新配对无线调试")
+                        return ShellResult.Error(
+                            messageZh = "无线调试配对证书已失效或未被系统信任，请前往配置向导重新配对",
+                            kind = ErrorKind.CERT_UNTRUSTED,
+                            detail = "A_AUTH",
+                        )
                     }
                 }
             }
             if (!connected) {
-                return ShellResult.Error("无线 ADB 握手未完成，请确认「无线调试」已开启")
+                return ShellResult.Error(
+                    messageZh = "无线 ADB 握手未完成，请确认「无线调试」已开启",
+                    kind = ErrorKind.HANDSHAKE_INCOMPLETE,
+                )
             }
 
             // 3. 打开 exec:<command>（非 PTY 裸流）或 shell:<command> 流
@@ -176,7 +280,7 @@ object WirelessAdbShellClient {
             }
             ShellResult.Ok(outBuf.toString("UTF-8").trim())
         } catch (e: Exception) {
-            ShellResult.Error("无线 ADB 连接失败：${e.message ?: e.javaClass.simpleName}", e)
+            classifyException(e)
         } finally {
             runCatching { tlsSocket?.close() }
             runCatching { rawSocket?.close() }

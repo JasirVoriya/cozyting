@@ -141,6 +141,9 @@
     <string name="wireless_dialog_open_guide">Open Setup Guide</string>
     <string name="wireless_dialog_recovery_title">Check Wireless Debugging</string>
     <string name="wireless_dialog_recovery_footnote">Tip: Android turns off Wireless Debugging after a reboot. Simply toggle it back on—no need to re-pair the 6-digit code.</string>
+    <string name="wireless_dialog_cert_recovery_title">Wireless Pairing Certificate Expired</string>
+    <string name="wireless_dialog_cert_recovery_footnote">Tip: Android may expire Wireless Debugging authorizations after 7 days (or revoke them when toggled off), so simply turning Wireless Debugging back on won\'t recover it. Tap \"Re-pair in Setup Guide\" below to pair with a 6-digit code again, and consider enabling \"Disable adb authorization timeout\" in Developer Options.</string>
+    <string name="wireless_dialog_repair_in_guide">Re-pair in Setup Guide</string>
     <string name="wireless_dialog_open_wireless_debug">Open Wireless Debugging</string>
     <string name="wireless_dialog_switch_standard">Switch to Standard Mode</string>
 
@@ -562,6 +565,9 @@
     <string name="cast_hotswitch_stopped">Failed to hot-switch to %1$s, casting stopped: %2$s</string>
     <string name="shell_err_not_paired">Wireless Debugging is not paired yet. Open Settings → Capture Engine to pair with a 6-digit code.</string>
     <string name="shell_err_no_wireless_service">Local Wireless Debugging service not found. Make sure Developer Options → Wireless Debugging is ON.</string>
+    <string name="shell_err_cert_untrusted">Wireless Debugging pairing certificate expired or is no longer trusted. Open the setup guide to pair again.</string>
+    <string name="shell_err_adb_handshake_incomplete">Wireless ADB handshake incomplete. Make sure Developer Options → Wireless Debugging is ON.</string>
+    <string name="shell_err_adb_connect_failed">Wireless ADB connection failed: %1$s</string>
     <string name="shell_err_helper_timeout">Timed out waiting for Silent Capture Helper. Check Wireless Debugging status or pair again.</string>
     <string name="shell_err_helper_handshake">Silent Capture Helper handshake failed</string>
     <string name="shell_err_helper_no_response">Silent Capture Helper did not respond</string>
