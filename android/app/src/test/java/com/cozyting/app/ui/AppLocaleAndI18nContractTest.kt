@@ -5,9 +5,13 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import com.cozyting.app.AppPickerActivity
+import com.cozyting.app.MainActivity
 import com.cozyting.app.R
+import com.cozyting.app.capture.CaptureEngineMode
 import com.cozyting.app.capture.CaptureScopeMode
 import com.cozyting.app.capture.LaunchableApp
+import com.cozyting.app.capture.shell.ShellCaptureBackend
+import com.cozyting.app.capture.shell.WirelessAdbShellClient
 import com.cozyting.app.capture.shell.WirelessDebugOnboardingState
 import com.cozyting.app.cast.CastNotificationFormatter
 import org.junit.Assert.assertEquals
@@ -200,6 +204,115 @@ class AppLocaleAndI18nContractTest {
             assertNull("Expected no compat container notice card for normal Android environment", normalCard)
             normalController.pause().stop().destroy()
         } finally {
+            AppLocaleManager.saveSelectedLanguage(app, AppLanguage.SYSTEM)
+        }
+    }
+
+    @Test
+    fun wirelessAdbErrorsAndCertRecoveryDialogLocalizeAndClassifyAcrossZhEnJa() {
+        val app = RuntimeEnvironment.getApplication()
+        val langs = listOf(AppLanguage.ZH_CN, AppLanguage.EN, AppLanguage.JA)
+        val certMessages = mutableMapOf<AppLanguage, String>()
+        val handshakeMessages = mutableMapOf<AppLanguage, String>()
+        val connectMessages = mutableMapOf<AppLanguage, String>()
+        val certDialogTitles = mutableMapOf<AppLanguage, String>()
+        val certDialogFootnotes = mutableMapOf<AppLanguage, String>()
+
+        val certErr = WirelessAdbShellClient.ShellResult.Error(
+            messageZh = "fallback",
+            kind = WirelessAdbShellClient.ErrorKind.CERT_UNTRUSTED,
+            detail = "SSLV3_ALERT_CERTIFICATE_UNKNOWN",
+        )
+        val handshakeErr = WirelessAdbShellClient.ShellResult.Error(
+            messageZh = "fallback",
+            kind = WirelessAdbShellClient.ErrorKind.HANDSHAKE_INCOMPLETE,
+        )
+        val connectErr = WirelessAdbShellClient.ShellResult.Error(
+            messageZh = "fallback",
+            kind = WirelessAdbShellClient.ErrorKind.CONNECTION_FAILED,
+            detail = "Connection refused",
+        )
+
+        val settingsStore = PrefsCastSettingsStore(app)
+        val prevMode = settingsStore.captureEngineMode
+        try {
+            settingsStore.captureEngineMode = CaptureEngineMode.WIRELESS_DEBUG
+            for (lang in langs) {
+                AppLocaleManager.saveSelectedLanguage(app, lang)
+                val ctx = AppLocaleManager.localizedContext(app)
+
+                val certMsg = ShellCaptureBackend.formatShellError(ctx, certErr)
+                val handshakeMsg = ShellCaptureBackend.formatShellError(ctx, handshakeErr)
+                val connectMsg = ShellCaptureBackend.formatShellError(ctx, connectErr)
+
+                assertFalse("Cert message should not leak raw BoringSSL token for $lang", certMsg.contains("SSLV3_ALERT_CERTIFICATE_UNKNOWN"))
+                assertTrue("Connect message should preserve detail for $lang", connectMsg.contains("Connection refused"))
+
+                assertEquals(
+                    MainActivity.WirelessRecoveryKind.REPAIR_CERT_UNTRUSTED,
+                    MainActivity.classifyWirelessRecovery(certMsg),
+                )
+                assertEquals(
+                    MainActivity.WirelessRecoveryKind.REENABLE_WIRELESS_DEBUG,
+                    MainActivity.classifyWirelessRecovery(handshakeMsg),
+                )
+                assertEquals(
+                    MainActivity.WirelessRecoveryKind.REENABLE_WIRELESS_DEBUG,
+                    MainActivity.classifyWirelessRecovery(connectMsg),
+                )
+
+                certMessages[lang] = certMsg
+                handshakeMessages[lang] = handshakeMsg
+                connectMessages[lang] = connectMsg
+
+                val controller = Robolectric.buildActivity(
+                    MainActivity::class.java,
+                    Intent().putExtra("ui_preview", true),
+                ).setup()
+                val activity = controller.get()
+                try {
+                    val certDialog = activity.openWirelessRecoveryDialogForTest(certMsg)
+                    assertNotNull("Expected dedicated cert recovery dialog for $lang", certDialog)
+                    val certTexts = collectTexts(certDialog!!.window!!.decorView)
+                    val expectedTitle = ctx.getString(R.string.wireless_dialog_cert_recovery_title)
+                    val expectedFootnote = ctx.getString(R.string.wireless_dialog_cert_recovery_footnote)
+                    val expectedPrimary = ctx.getString(R.string.wireless_dialog_repair_in_guide)
+                    assertTrue("Expected cert recovery title for $lang", certTexts.any { it == expectedTitle })
+                    assertTrue("Expected cert recovery footnote for $lang", certTexts.any { it == expectedFootnote })
+                    assertTrue("Expected re-pair button for $lang", certTexts.any { it == expectedPrimary })
+                    certDialogTitles[lang] = expectedTitle
+                    certDialogFootnotes[lang] = expectedFootnote
+                    certDialog.dismiss()
+
+                    val connDialog = activity.openWirelessRecoveryDialogForTest(connectMsg)
+                    assertNotNull("Expected standard wireless recovery dialog for $lang", connDialog)
+                    val connTexts = collectTexts(connDialog!!.window!!.decorView)
+                    assertTrue(
+                        "Expected standard wireless recovery title for $lang",
+                        connTexts.any { it == ctx.getString(R.string.wireless_dialog_recovery_title) },
+                    )
+                    connDialog.dismiss()
+
+                    assertNull(
+                        "Expected no wireless recovery dialog for non-wireless error ($lang)",
+                        activity.openWirelessRecoveryDialogForTest("Speaker 192.0.2.10 unreachable"),
+                    )
+                } finally {
+                    controller.pause().stop().destroy()
+                }
+            }
+
+            assertEquals("Expected 3 distinct cert messages", 3, certMessages.values.toSet().size)
+            assertEquals("Expected 3 distinct handshake messages", 3, handshakeMessages.values.toSet().size)
+            assertEquals("Expected 3 distinct connect messages", 3, connectMessages.values.toSet().size)
+            assertEquals("Expected 3 distinct cert dialog titles", 3, certDialogTitles.values.toSet().size)
+            assertEquals("Expected 3 distinct cert dialog footnotes", 3, certDialogFootnotes.values.toSet().size)
+
+            assertTrue(certDialogFootnotes.getValue(AppLanguage.ZH_CN).contains("停用 adb 授权超时功能"))
+            assertTrue(certDialogFootnotes.getValue(AppLanguage.EN).contains("Disable adb authorization timeout"))
+            assertTrue(certDialogFootnotes.getValue(AppLanguage.JA).contains("adb 認証のタイムアウトを無効にする"))
+        } finally {
+            settingsStore.captureEngineMode = prevMode
             AppLocaleManager.saveSelectedLanguage(app, AppLanguage.SYSTEM)
         }
     }
