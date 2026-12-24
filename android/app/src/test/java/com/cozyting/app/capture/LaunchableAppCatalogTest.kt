@@ -60,6 +60,17 @@ class LaunchableAppCatalogTest {
     }
 
     @Test
+    fun defaultFavoriteSources_recognizesBothFanqieEditionsByPackage() {
+        val packages = setOf("com.dragon.read", "com.dragon.read.oversea.gp")
+        val apps = (packages + "com.example.reader").map {
+            LaunchableApp(packageName = it, label = "Books", hasMainLauncher = true)
+        }
+        val sources = LaunchableAppCatalog.defaultFavoriteSources(apps)
+        assertEquals(packages, sources.map { it.packageName }.toSet())
+        assertTrue(sources.all { it.autoDetectEnabled })
+    }
+
+    @Test
     fun quickSwitchCandidates_prioritizesCurrentThenRecentThenRecommended() {
         val apps = listOf(
             LaunchableApp(packageName = "com.netease.cloudmusic", label = "网易云音乐", hasMainLauncher = true),

@@ -21,6 +21,7 @@ object LaunchableAppCatalog {
         "com.ruguoapp.jike.podcast",
         "fm.qingting.qtradior",
         "com.dragon.read",
+        "com.dragon.read.oversea.gp",
         "tv.danmaku.bili",
         "com.danmaku.bili",
         "com.google.android.apps.youtube.music",
