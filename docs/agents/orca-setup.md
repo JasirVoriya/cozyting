@@ -124,18 +124,12 @@ GitHub Webhook（issues / issue_comment / pull_request）
 
 ---
 
-## 三、零中断切换清单
+## 三、切换与验证清单
 
-1. 先保持旧的 `cozyting-webhook-router.service` 运行；
-2. 确认 `https://cozyting.pages.dev/health` 返回的 `routes` 已包含 `POST /v1/github-webhook`；
-3. 在 GitHub 仓库 Settings → Webhooks 新增（或切换）Webhook：
+1. 确认 `https://cozyting.pages.dev/health` 返回的 `routes` 已包含 `POST /v1/github-webhook`；
+2. 在 GitHub 仓库 Settings → Webhooks 配置 Webhook：
    - Payload URL：`https://cozyting.pages.dev/v1/github-webhook`
    - Content type：`application/json`
    - Secret：与 `GITHUB_WEBHOOK_SECRET` 一致
    - Events：`issues`、`issue_comment`、`pull_request`
-4. 用 GitHub Webhook 的 **Redeliver** 或新建一条探测单验证：CF 返回 `202` → `cozyting-triage` 收到事件并在 Orca UI 新建会话；
-5. 验证 PR 自动验收与合并回写正常后，再停用旧服务与旧隧道：
-   ```bash
-   systemctl --user disable --now cozyting-webhook-router.service
-   ```
-   并在 GitHub Webhooks 中停用旧的 Tailscale Funnel Webhook。
+3. 使用 GitHub Webhook 的 `ping` 或 **Redeliver** 验证 CF 返回 `200`/`202`，并确认对应 Orca Bot 在 UI 中收到事件且能正常调用 `scripts/webhook-router/orca-role-helper.py` 与 `gh-app-token.sh`。

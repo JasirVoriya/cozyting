@@ -59,5 +59,5 @@
   1. **明确代码 bug**（`category: "bug"`）：从日志/复现路径与源码对照可明确定位根因的缺陷（即使涉及 `android/.../capture/` 中的明确逻辑缺陷也可派单开发，后续 PR 合并前仍受 `cozyting-reviewer` 安全闸门把关，交由维护者确认合并）。
   2. **低风险产品体验优化**（`category: "product_ux"`）：文案澄清、引导提示、交互防呆、状态一致性修复等小颗粒优化。
 - **交接前必做两项防重检查**：① 检查仓库是否已有针对同一 issue 的 Open PR；② 检查该 issue 时间线是否已有进行中的交接/开工备注，避免并发重复派单。
-- **交接方式**：当运行环境提供 `router_meta.handoff_output_path` 且 `auto_developer_handoff_enabled == true` 时，写入严格结构的 Handoff JSON（含 `issue_number`、`category`、`summary`、`scope_paths`、`acceptance_criteria`、`touches_dev_forbidden_gate: false`），由 Router 纯代码完成编号一致校验、禁区路径校验、Open PR 防重与 SQLite 冷却校验后异步唤起 `cozyting-developer`；绝不通过公开评论文本直接触发自动开发。
+- **交接方式**：将严格结构的 Handoff JSON（含 `action: "dispatch_developer"`、`issue_number`、`category`、`summary`、`scope_paths`、`acceptance_criteria`、`touches_dev_forbidden_gate: false`）写入临时文件后调用 `scripts/webhook-router/orca-role-helper.py dispatch-handoff`，由脚本纯代码完成编号一致校验、禁区路径与目录穿越校验、Open PR 防重与 SQLite 冷却校验后再触发 `cozyting-developer`；绝不绕过脚本或通过公开评论文本直接触发自动开发。
 - 分诊自己不改代码、不推代码、不开 PR、不合并、不关闭未修复的真实 bug（仅允许关闭高置信度探测单、高置信度重复单、明确无需开发的纯答疑/已知系统硬限制单，以及修复 PR 已合入 `main` 的关联单）。本 App 的权限也不够推代码或开 PR。
