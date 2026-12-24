@@ -1,7 +1,7 @@
 name: PR Auto Labeler
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions:
@@ -11,6 +11,12 @@ permissions:
 jobs:
   label:
     name: Label PR by Changed Modules
+    # GitHub restricts `pull_request_target` on public repos by default, while
+    # `pull_request` gives fork and Dependabot PRs a read-only GITHUB_TOKEN.
+    # Limit labeling to same-repo non-Dependabot PRs so public runs stay green.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/labeler@v7

@@ -42,6 +42,7 @@ jobs:
       rust: ${{ steps.filter.outputs.rust }}
       android: ${{ steps.filter.outputs.android }}
       macos: ${{ steps.filter.outputs.macos }}
+      automation: ${{ steps.filter.outputs.automation }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -55,6 +56,7 @@ jobs:
             echo "rust=true" >> "$GITHUB_OUTPUT"
             echo "android=true" >> "$GITHUB_OUTPUT"
             echo "macos=true" >> "$GITHUB_OUTPUT"
+            echo "automation=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -69,6 +71,7 @@ jobs:
             echo "rust=true" >> "$GITHUB_OUTPUT"
             echo "android=true" >> "$GITHUB_OUTPUT"
             echo "macos=true" >> "$GITHUB_OUTPUT"
+            echo "automation=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -79,6 +82,7 @@ jobs:
           RUST="false"
           ANDROID="false"
           MACOS="false"
+          AUTOMATION="false"
           if echo "${CHANGED}" | grep -Eq '^(Cargo\.(toml|lock)|core/|cli/|\.github/workflows/ci\.yml)'; then
             RUST="true"
           fi
@@ -88,11 +92,15 @@ jobs:
           if echo "${CHANGED}" | grep -Eq '^(Cargo\.(toml|lock)|core/|apple/|scripts/(build-macos|package-macos-dmg)\.sh|\.github/workflows/ci\.yml)'; then
             MACOS="true"
           fi
+          if echo "${CHANGED}" | grep -Eq '^(infra/cf/|scripts/webhook-router/|\.github/workflows/ci\.yml)'; then
+            AUTOMATION="true"
+          fi
 
           echo "rust=${RUST}" >> "$GITHUB_OUTPUT"
           echo "android=${ANDROID}" >> "$GITHUB_OUTPUT"
           echo "macos=${MACOS}" >> "$GITHUB_OUTPUT"
-          echo "Affected jobs -> rust=${RUST}, android=${ANDROID}, macos=${MACOS}"
+          echo "automation=${AUTOMATION}" >> "$GITHUB_OUTPUT"
+          echo "Affected jobs -> rust=${RUST}, android=${ANDROID}, macos=${MACOS}, automation=${AUTOMATION}"
 
   rust-core:
     name: Rust Core & CLI
@@ -278,3 +286,29 @@ jobs:
         run: |
           chmod +x scripts/build-macos.sh scripts/package-macos-dmg.sh
           ./scripts/build-macos.sh
+
+  automation-tests:
+    name: Cloudflare Edge & Webhook Router Tests
+    needs: changes
+    if: needs.changes.outputs.automation == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Run Cloudflare Pages edge tests
+        working-directory: infra/cf
+        run: npm test
+
+      - name: Check webhook-router shell and Python syntax
+        run: |
+          bash -n scripts/webhook-router/gh-app-token.sh
+          python3 -m py_compile scripts/webhook-router/*.py
+
+      - name: Run webhook-router Python unit tests
+        run: python3 -m unittest discover -s scripts/webhook-router -p 'test_*.py' -v
