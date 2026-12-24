@@ -26,7 +26,7 @@ GitHub Webhook（issues / issue_comment / pull_request）
 在 Orca 中全新创建以下 3 个 Bot（不要复用维护者日常通用 Bot），每个 Bot 可单独选择模型/推理档位（建议分诊用轻量模型，开发与验收用高能力模型）。
 
 每个 Bot 的 Automation 统一使用：
-- 触发器：`--on "webhook.call pick=cozyting_route.route,cozyting_route.subject_key,cozyting_route.issue_number,cozyting_route.pr_number,cozyting_route.issue_state,cozyting_route.refs_issues,cozyting_route.handoff subject-from=cozyting_route.subject_key"`
+- 触发器：`--on "webhook.call pick=body.cozyting_route.route,body.cozyting_route.delivery_id,body.cozyting_route.subject_key,body.cozyting_route.issue_number,body.cozyting_route.pr_number,body.cozyting_route.issue_state,body.cozyting_route.refs_issues,body.cozyting_route.handoff subject-from=body.cozyting_route.subject_key"`
 - 结果输出：`--results-to chat`（**严禁**使用 `thread`）
 - 会话模式：`--runs-in new`
 
