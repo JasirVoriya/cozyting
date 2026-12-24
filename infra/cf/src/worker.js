@@ -12,9 +12,10 @@
  * GET  /v1/feedback/:id/logs              读取反馈包 logs.txt
  * GET  /v1/feedback/:id/media/:name       读取反馈包截图等媒体
  * GET  /v1/feedback/by-issue/:number      按 Issue 号反查反馈包
+ * POST /v1/github-webhook                 GitHub Webhook 门卫（HMAC 验签 / 去重 / 硬过滤 / 分流转发到 Orca Bot）
  *
  * 其余路径 → env.ASSETS.fetch（产品官网）。
- * 投送业务仍纯局域网；此处仅服务「用户主动的更新检查 / 安装包下载 / 反馈」与静态站。
+ * 投送业务仍纯局域网；此处仅服务「用户主动的更新检查 / 安装包下载 / 反馈」、GitHub Webhook 转发与静态站。
  */
 
 const GITHUB_DOWNLOAD_RE =
@@ -38,6 +39,14 @@ const FEEDBACK_MEDIA_TYPES = new Map([
   ["image/webp", "webp"],
 ]);
 const R2_FEEDBACK_PREFIX = "feedback";
+const MAX_WEBHOOK_BODY_BYTES = 5 * 1024 * 1024;
+const WEBHOOK_DEDUPE_TTL_SECONDS = 86400;
+const DEV_MENTION_RE =
+  /(?:^|[\s(（\[【>])@cozyting-developer(?=$|[\s.,!?;:：，。！？)）\]】])/;
+const REV_MENTION_RE =
+  /(?:^|[\s(（\[【>])@cozyting-reviewer(?=$|[\s.,!?;:：，。！？)）\]】])/;
+const REFS_ISSUE_RE =
+  /\b(?:fix(?:es|ed)?|clos(?:e|es|ed)|resolv(?:e|es|ed)|refs?)(?::[ \t]*|[ \t]+)#(\d+)\b/gi;
 
 export default {
   async fetch(request, env, ctx) {
@@ -63,9 +72,17 @@ export default {
               "GET /v1/feedback/:id/logs",
               "GET /v1/feedback/:id/media/:name",
               "GET /v1/feedback/by-issue/:number",
+              "POST /v1/github-webhook",
             ],
           }),
         );
+      }
+
+      if (url.pathname === "/v1/github-webhook") {
+        if (request.method !== "POST") {
+          return methodNotAllowed("POST");
+        }
+        return await handleGitHubWebhook(request, env);
       }
 
       if (url.pathname === "/v1/feedback") {
@@ -1166,4 +1183,428 @@ function base64UrlEncode(bytes) {
     bin += String.fromCharCode(bytes[i]);
   }
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function hexToBytes(hex) {
+  if (typeof hex !== "string" || hex.length === 0 || hex.length % 2 !== 0) {
+    return null;
+  }
+  if (!/^[0-9a-f]+$/i.test(hex)) {
+    return null;
+  }
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i += 1) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function isSafeHttpsUrl(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return false;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export async function verifyGitHubWebhookSignature(
+  secret,
+  rawBodyBytes,
+  signatureHeader,
+) {
+  if (!secret || !signatureHeader || !signatureHeader.startsWith("sha256=")) {
+    return false;
+  }
+  const sigBytes = hexToBytes(signatureHeader.slice("sha256=".length).trim());
+  if (!sigBytes) {
+    return false;
+  }
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["verify"],
+  );
+  return crypto.subtle.verify("HMAC", key, sigBytes, rawBodyBytes);
+}
+
+export function classifyGitHubWebhook(event, payload, options = {}) {
+  const repo = options.repo || "JasirVoriya/cozyting";
+  const allowedUsers =
+    options.allowedUsers instanceof Set
+      ? options.allowedUsers
+      : new Set(
+          String(options.allowedUsers || "JasirVoriya")
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+        );
+  const enableIssueTriage =
+    options.enableIssueTriage === undefined ? true : Boolean(options.enableIssueTriage);
+
+  const repoName = payload?.repository?.full_name;
+  if (repoName && repoName !== repo) {
+    return { action: "ignore", reason: "wrong_repository" };
+  }
+
+  if (event === "ping") {
+    return { action: "ok", reason: "ping" };
+  }
+
+  if (event === "issue_comment") {
+    if (payload?.action !== "created") {
+      return {
+        action: "ignore",
+        reason: `comment_action_${payload?.action || "unknown"}`,
+      };
+    }
+    const comment = payload?.comment || {};
+    const issue = payload?.issue || {};
+    const commentUser = comment?.user || {};
+    const sender = String(commentUser?.login || "");
+    const senderType = String(commentUser?.type || "");
+    const body = String(comment?.body || "");
+    const number = typeof issue?.number === "number" ? issue.number : null;
+    const isPr = "pull_request" in issue;
+
+    const wantsDev = DEV_MENTION_RE.test(body);
+    const wantsRev = REV_MENTION_RE.test(body);
+    if (wantsDev || wantsRev) {
+      if (!allowedUsers.has(sender)) {
+        return { action: "ignore", reason: "sender_not_whitelisted" };
+      }
+      if (wantsRev) {
+        if (!isPr) {
+          return { action: "ignore", reason: "reviewer_requires_pr" };
+        }
+        return {
+          action: "dispatch",
+          role: "reviewer",
+          route: "chatops_reviewer",
+          subject_key: `pr-${number}`,
+          number,
+          issue_number: null,
+          pr_number: number,
+          is_pr: true,
+          issue_state: String(issue?.state || ""),
+          sender,
+          refs_issues: [],
+        };
+      }
+      return {
+        action: "dispatch",
+        role: "developer",
+        route: "chatops_developer",
+        subject_key: `${isPr ? "pr" : "issue"}-${number}`,
+        number,
+        issue_number: isPr ? null : number,
+        pr_number: isPr ? number : null,
+        is_pr: isPr,
+        issue_state: String(issue?.state || ""),
+        sender,
+        refs_issues: [],
+      };
+    }
+
+    if (isPr) {
+      return { action: "ignore", reason: "no_chatops_mention" };
+    }
+    if (!enableIssueTriage) {
+      return { action: "ignore", reason: "issue_triage_disabled" };
+    }
+    if (senderType === "Bot" || sender.endsWith("[bot]")) {
+      return { action: "ignore", reason: "bot_comment_ignored" };
+    }
+    if (allowedUsers.has(sender)) {
+      return { action: "ignore", reason: "maintainer_comment_ignored" };
+    }
+    return {
+      action: "dispatch",
+      role: "triage",
+      route: "issue_comment_triage",
+      subject_key: `issue-${number}`,
+      number,
+      issue_number: number,
+      pr_number: null,
+      is_pr: false,
+      issue_state: String(issue?.state || ""),
+      sender,
+      refs_issues: [],
+    };
+  }
+
+  if (event === "pull_request") {
+    const prAction = String(payload?.action || "");
+    const pr = payload?.pull_request || {};
+    const prNumber = typeof pr?.number === "number" ? pr.number : null;
+
+    if (
+      prAction === "opened" ||
+      prAction === "synchronize" ||
+      prAction === "reopened"
+    ) {
+      const headRepo = pr?.head?.repo?.full_name;
+      const baseRepo = pr?.base?.repo?.full_name;
+      if (headRepo !== repo || baseRepo !== repo) {
+        return { action: "ignore", reason: "external_fork_pr" };
+      }
+      return {
+        action: "dispatch",
+        role: "reviewer",
+        route: "pr_auto_review",
+        subject_key: `pr-${prNumber}`,
+        number: prNumber,
+        issue_number: null,
+        pr_number: prNumber,
+        is_pr: true,
+        head_sha: String(pr?.head?.sha || ""),
+        head_ref: String(pr?.head?.ref || ""),
+        sender: String(payload?.sender?.login || ""),
+        refs_issues: [],
+      };
+    }
+
+    if (prAction === "closed" && pr?.merged === true) {
+      const body = String(pr?.body || "");
+      const refsIssues = [];
+      for (const match of body.matchAll(REFS_ISSUE_RE)) {
+        const num = Number(match[1]);
+        if (Number.isInteger(num) && num > 0 && !refsIssues.includes(num)) {
+          refsIssues.push(num);
+        }
+      }
+      if (refsIssues.length === 0) {
+        return { action: "ignore", reason: "no_refs_issues" };
+      }
+      return {
+        action: "dispatch",
+        role: "triage",
+        route: "pr_merged_writeback",
+        subject_key: `pr-${prNumber}`,
+        number: prNumber,
+        issue_number: null,
+        pr_number: prNumber,
+        is_pr: true,
+        head_sha: String(pr?.head?.sha || ""),
+        head_ref: String(pr?.head?.ref || ""),
+        sender: String(payload?.sender?.login || ""),
+        refs_issues: refsIssues,
+      };
+    }
+
+    return { action: "ignore", reason: `pr_action_${prAction || "unknown"}` };
+  }
+
+  if (event === "issues") {
+    const issueAction = String(payload?.action || "");
+    if (issueAction !== "opened" && issueAction !== "reopened") {
+      return { action: "ignore", reason: `issue_action_${issueAction || "unknown"}` };
+    }
+    if (!enableIssueTriage) {
+      return { action: "ignore", reason: "issue_triage_disabled" };
+    }
+    const issueNumber =
+      typeof payload?.issue?.number === "number" ? payload.issue.number : null;
+    return {
+      action: "dispatch",
+      role: "triage",
+      route: "issue_triage",
+      subject_key: `issue-${issueNumber}`,
+      number: issueNumber,
+      issue_number: issueNumber,
+      pr_number: null,
+      is_pr: false,
+      issue_state: String(payload?.issue?.state || "open"),
+      sender: String(payload?.sender?.login || ""),
+      refs_issues: [],
+    };
+  }
+
+  return { action: "ignore", reason: `unhandled_event_${event}` };
+}
+
+function resolveOrcaRoleWebhookUrl(env, role) {
+  if (role === "triage") return String(env?.ORCA_TRIAGE_WEBHOOK_URL || "").trim();
+  if (role === "developer") {
+    return String(env?.ORCA_DEVELOPER_WEBHOOK_URL || "").trim();
+  }
+  if (role === "reviewer") {
+    return String(env?.ORCA_REVIEWER_WEBHOOK_URL || "").trim();
+  }
+  return "";
+}
+
+export async function handleGitHubWebhook(request, env, options = {}) {
+  const fetchImpl = options.fetchImpl || fetch;
+  const cache = options.cache || (typeof caches !== "undefined" ? caches.default : null);
+
+  const secret = String(env?.GITHUB_WEBHOOK_SECRET || "").trim();
+  if (!secret) {
+    return json({ error: "webhook_not_configured" }, 503);
+  }
+
+  const contentLength = Number(request.headers.get("content-length") || "0");
+  if (contentLength > MAX_WEBHOOK_BODY_BYTES) {
+    return json({ error: "payload_too_large" }, 413);
+  }
+
+  const rawBuf = await request.arrayBuffer();
+  if (rawBuf.byteLength === 0 || rawBuf.byteLength > MAX_WEBHOOK_BODY_BYTES) {
+    return json({ error: "invalid_payload_size" }, 400);
+  }
+
+  const sigHeader = request.headers.get("x-hub-signature-256") || "";
+  const validSig = await verifyGitHubWebhookSignature(secret, rawBuf, sigHeader);
+  if (!validSig) {
+    return json({ error: "invalid_signature" }, 401);
+  }
+
+  const event = (request.headers.get("x-github-event") || "").trim();
+  const deliveryId = (request.headers.get("x-github-delivery") || "").trim();
+  if (!event || !deliveryId) {
+    return json({ error: "missing_github_headers" }, 400);
+  }
+
+  let payload;
+  try {
+    payload = JSON.parse(new TextDecoder().decode(rawBuf));
+  } catch {
+    return json({ error: "invalid_json" }, 400);
+  }
+
+  const dedupeKey = cache
+    ? new Request(`https://webhook-dedupe.local/${encodeURIComponent(deliveryId)}`)
+    : null;
+  if (cache && dedupeKey) {
+    const hit = await cache.match(dedupeKey);
+    if (hit) {
+      return json({
+        status: "duplicate",
+        event,
+        delivery: deliveryId,
+      });
+    }
+  }
+
+  const repo = String(env?.GITHUB_REPO || "JasirVoriya/cozyting").trim();
+  const enableIssueTriage =
+    String(env?.ENABLE_ISSUE_TRIAGE ?? "true").trim().toLowerCase() !== "false";
+  const decision = classifyGitHubWebhook(event, payload, {
+    repo,
+    allowedUsers: env?.CHATOPS_ALLOWED_USERS || "JasirVoriya",
+    enableIssueTriage,
+  });
+
+  if (decision.action === "ok") {
+    return json({ status: "ok", event, delivery: deliveryId });
+  }
+
+  if (decision.action === "ignore") {
+    if (cache && dedupeKey) {
+      await cache.put(
+        dedupeKey,
+        new Response("1", {
+          headers: { "Cache-Control": `max-age=${WEBHOOK_DEDUPE_TTL_SECONDS}` },
+        }),
+      );
+    }
+    return json({
+      status: "ignored",
+      event,
+      delivery: deliveryId,
+      reason: decision.reason,
+    });
+  }
+
+  const targetUrl = resolveOrcaRoleWebhookUrl(env, decision.role);
+  if (!isSafeHttpsUrl(targetUrl)) {
+    return json(
+      {
+        error: "orca_webhook_not_configured",
+        role: decision.role,
+        route: decision.route,
+      },
+      503,
+    );
+  }
+
+  const envelope = {
+    cozyting_route: {
+      delivery_id: deliveryId,
+      event,
+      route: decision.route,
+      role: decision.role,
+      repo,
+      subject_key: decision.subject_key,
+      number: decision.number,
+      issue_number: decision.issue_number,
+      pr_number: decision.pr_number,
+      is_pr: decision.is_pr,
+      issue_state: decision.issue_state ?? null,
+      head_sha: decision.head_sha ?? null,
+      head_ref: decision.head_ref ?? null,
+      sender: decision.sender ?? null,
+      refs_issues: decision.refs_issues || [],
+    },
+    untrusted_github_payload: payload,
+  };
+
+  let forwardRes;
+  try {
+    forwardRes = await fetchImpl(targetUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "User-Agent": "CozyTing-Edge-Webhook-Gate/1.0",
+        "X-GitHub-Event": event,
+        "X-GitHub-Delivery": deliveryId,
+      },
+      body: JSON.stringify(envelope),
+    });
+  } catch {
+    return json(
+      {
+        error: "orca_forward_failed",
+        role: decision.role,
+        route: decision.route,
+      },
+      502,
+    );
+  }
+
+  if (!forwardRes.ok) {
+    return json(
+      {
+        error: "orca_forward_rejected",
+        status: forwardRes.status,
+        role: decision.role,
+        route: decision.route,
+      },
+      502,
+    );
+  }
+
+  if (cache && dedupeKey) {
+    await cache.put(
+      dedupeKey,
+      new Response("1", {
+        headers: { "Cache-Control": `max-age=${WEBHOOK_DEDUPE_TTL_SECONDS}` },
+      }),
+    );
+  }
+
+  return json(
+    {
+      status: "forwarded",
+      event,
+      delivery: deliveryId,
+      role: decision.role,
+      route: decision.route,
+      subject_key: decision.subject_key,
+    },
+    202,
+  );
 }
