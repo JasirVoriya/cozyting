@@ -21,7 +21,7 @@
 - **Official Community & Support**:
   - GitHub Discussions: https://github.com/JasirVoriya/cozyting/discussions
   - GitHub Issues: https://github.com/JasirVoriya/cozyting/issues
-  - Official QQ User Group (Chinese community): 窝爱听·CozyTing用户群 (Group ID: `1135143212`, Join: https://qm.qq.com/q/QzzN3p3neC)
+  - Official QQ User Group (Chinese community): 窝爱听·CozyTing用户群 (Group ID: `1135143212`, Join: https://qm.qq.com/q/QzzN3p3neC, answer `窝爱听` to auto-join)
 - **Official Website (Cloudflare Pages mirror, often faster)**:
   - 简体中文: https://cozyting.pages.dev/
   - English: https://cozyting.pages.dev/en/

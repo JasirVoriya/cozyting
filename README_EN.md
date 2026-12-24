@@ -21,7 +21,7 @@
   <a href="https://github.com/JasirVoriya/cozyting/releases">GitHub Releases</a> ·
   <a href="https://github.com/JasirVoriya/cozyting/discussions">Discussions</a> ·
   <a href="https://github.com/JasirVoriya/cozyting/issues">Issues</a> ·
-  <a href="#community--support">QQ Group</a> ·
+  <a href="#qq-group">QQ Group</a> ·
   <a href="https://jasirvoriya.github.io/cozyting/en/architecture.html">Interactive Architecture</a> ·
   <a href="docs/COMPATIBILITY.md">Compatibility Matrix</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
@@ -41,6 +41,26 @@
   <img alt="Multi-Room Up to 63 Speakers" src="https://img.shields.io/badge/Multi--Room-Up%20to%2063%20Speakers-10B981?style=flat-square">
 </p>
 
+</div>
+
+<a id="qq-group"></a>
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center" valign="middle" width="164">
+      <a href="https://qm.qq.com/q/QzzN3p3neC" title="Scan or click to join CozyTing Official QQ User Group (1135143212)">
+        <img src="docs/assets/qq-group-qr.png" alt="CozyTing Official QQ User Group QR Code (Group ID: 1135143212)" width="144" height="144">
+      </a>
+    </td>
+    <td align="left" valign="middle">
+      <strong>💬 Official QQ User Group: 窝爱听·CozyTing用户群</strong><br><br>
+      • <strong>Group ID</strong>: <code>1135143212</code> · <a href="https://qm.qq.com/q/QzzN3p3neC"><strong>👉 One-Click Join</strong></a><br>
+      • <strong>Auto-Join Hint</strong>: When prompted for CozyTing's Chinese name ("CozyTing中文名是？"), answer <code>窝爱听</code> for instant auto-approval<br>
+      • <sub>Chinese user community for everyday Q&amp;A, Xiaomi / XiaoAi speaker tips, and real-device experience sharing</sub>
+    </td>
+  </tr>
+</table>
 </div>
 
 > **What is CozyTing (窝爱听)?**
@@ -253,15 +273,9 @@ cd android && ./gradlew --no-daemon test lintStandardDebug
 
 ### Community & Support
 
-- **Official QQ User Group**: **窝爱听·CozyTing用户群** (Group ID: `1135143212`, [One-Click Join](https://qm.qq.com/q/QzzN3p3neC), Chinese community) — everyday Q&A, speaker setup tips, and real-device experience sharing.
+- **Official QQ User Group**: **窝爱听·CozyTing用户群** (Group ID: `1135143212`, [One-Click Join](https://qm.qq.com/q/QzzN3p3neC) · [Top QR Code](#qq-group), Chinese community) — answer `窝爱听` to join automatically; great for everyday Q&A, speaker setup tips, and real-device experience sharing.
 - **GitHub Discussions**: [Questions & Open Discussions](https://github.com/JasirVoriya/cozyting/discussions) — LAN help, usage tips, and multi-room speaker showcases.
 - **GitHub Issues**: [Bug Reports & Device Compatibility](https://github.com/JasirVoriya/cozyting/issues) — please check the [Compatibility Matrix](docs/COMPATIBILITY.md) and [Known Limitations](docs/LIMITATIONS.md) first.
-
-<div align="center">
-  <a href="https://qm.qq.com/q/QzzN3p3neC" title="Scan or click to join CozyTing Official QQ User Group (1135143212)">
-    <img src="docs/assets/qq-group-qr.png" alt="CozyTing Official QQ User Group QR Code (Group ID: 1135143212)" width="220" />
-  </a>
-</div>
 
 ### Support CozyTing
 
