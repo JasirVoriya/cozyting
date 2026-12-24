@@ -1,5 +1,6 @@
 import CozyTingCoreKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import CozyTingDesignKit
 
@@ -102,5 +103,45 @@ struct LocalizationM8Tests {
             #expect(fallbackToast.contains(UpdateConfig.qqGroupId))
             #expect(feedbackHint.contains(UpdateConfig.qqGroupId))
         }
+    }
+
+    @Test("CozyQQGroupSheetView, CozyAboutView, and CozyFeedbackSheetView initialize cleanly with QQ group hooks")
+    @MainActor
+    func qqGroupViewsInitializeCleanly() {
+        let palette = DesignTokens.ThemePalette.palette(for: .dark)
+        _ = CozyQQGroupSheetView(
+            language: .zhCN,
+            palette: palette,
+            qrImage: nil,
+            onOpenJoinURL: { true },
+            onSaveQR: {},
+            onClose: {}
+        )
+        _ = CozyAboutView(
+            appVersion: "0.9.14",
+            language: .en,
+            palette: palette,
+            updateStatusText: "Up to date",
+            hasUpdateAvailable: false,
+            isCheckingUpdates: false,
+            betaChannelEnabled: false,
+            sponsorEntryEnabled: true,
+            qqGroupQRImage: nil,
+            onCheckUpdates: {},
+            onToggleBetaChannel: { _ in },
+            onOpenReleases: {},
+            onOpenQQGroupJoinURL: { true },
+            onSaveQQGroupQR: {},
+            onClose: {}
+        )
+        _ = CozyFeedbackSheetView(
+            language: .ja,
+            palette: palette,
+            appVersion: "0.9.14",
+            logManager: nil,
+            onClose: {},
+            onOpenIssueURL: nil,
+            onOpenQQGroup: {}
+        )
     }
 }
