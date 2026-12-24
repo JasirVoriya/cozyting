@@ -102,6 +102,7 @@ android {
 
     buildFeatures {
         buildConfig = true
+        aidl = true
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -157,6 +158,9 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     // 纯 Java/Dex 放行 android.media.audiopolicy 等隐藏系统 API（无任何 native .so，保持 16KB 页对齐）
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
+    // 可选 Shizuku 授权点火通道（纯 Java/Kotlin AAR，零 native .so，保持 16KB 页对齐）
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     testImplementation("junit:junit:4.13.2")
     // 单元测试使用真实 org.json（平台 stub 会抛 Method not mocked）
     testImplementation("org.json:json:20240303")

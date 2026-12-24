@@ -25,13 +25,18 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import com.cozyting.app.capture.CaptureEngineCapabilities
 import com.cozyting.app.capture.CaptureEngineMode
 import com.cozyting.app.capture.CaptureScopeMode
 import com.cozyting.app.capture.LocalFilterAcceptanceGate
 import com.cozyting.app.capture.PrefsTargetAppStore
+import com.cozyting.app.capture.ShellAuthMethod
 import com.cozyting.app.capture.shell.PairingNotificationGuide
+import com.cozyting.app.capture.shell.RootAuthClient
+import com.cozyting.app.capture.shell.ShizukuAuthClient
 import com.cozyting.app.capture.shell.WirelessDebugGuideActivity
+import rikka.shizuku.Shizuku
 import com.cozyting.app.cast.CastProtocol
 import com.cozyting.app.cast.CastRouteSelection
 import com.cozyting.app.cast.PrefsDiscoveredDeviceStore
@@ -87,6 +92,38 @@ class SettingsActivity : Activity() {
     private var feedbackDialog: Dialog? = null
     private var devicesChanged = false
     private var triggerDiscover = false
+    private sealed class RootProbeUiState {
+        data object Idle : RootProbeUiState()
+        data object Testing : RootProbeUiState()
+        data object Granted : RootProbeUiState()
+        data object Denied : RootProbeUiState()
+        data object NotFound : RootProbeUiState()
+        data object Timeout : RootProbeUiState()
+        data class Error(val detail: String) : RootProbeUiState()
+    }
+
+    private var rootProbeState: RootProbeUiState = RootProbeUiState.Idle
+    private val shizukuPermListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+        if (requestCode == ShizukuAuthClient.REQ_SHIZUKU_PERMISSION) {
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                val msgRes = if (grantResult == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    R.string.settings_shizuku_toast_granted
+                } else {
+                    R.string.settings_shizuku_toast_denied
+                }
+                Toast.makeText(this, getString(msgRes), Toast.LENGTH_SHORT).show()
+                renderUi()
+            }
+        }
+    }
+    private val shizukuBinderReceivedListener = Shizuku.OnBinderReceivedListener {
+        main.post { if (!isFinishing && !isDestroyed) renderUi() }
+    }
+    private val shizukuBinderDeadListener = Shizuku.OnBinderDeadListener {
+        main.post { if (!isFinishing && !isDestroyed) renderUi() }
+    }
+
     private val updateListener: (UpdateCheckState) -> Unit = {
         if (!isFinishing && !isDestroyed) {
             renderUi()
@@ -116,6 +153,8 @@ class SettingsActivity : Activity() {
         deviceStore = PrefsDiscoveredDeviceStore(this)
         targetStore = PrefsTargetAppStore(this)
         AppUpdateManager.addListener(updateListener)
+        ShizukuAuthClient.addPermissionResultListener(shizukuPermListener)
+        ShizukuAuthClient.addBinderListeners(shizukuBinderReceivedListener, shizukuBinderDeadListener)
         renderUi()
         if (BuildConfig.IS_ACCEPTANCE) main.postDelayed(probeTicker, 1000)
     }
@@ -127,6 +166,8 @@ class SettingsActivity : Activity() {
 
     override fun onDestroy() {
         AppUpdateManager.removeListener(updateListener)
+        ShizukuAuthClient.removePermissionResultListener(shizukuPermListener)
+        ShizukuAuthClient.removeBinderListeners(shizukuBinderReceivedListener, shizukuBinderDeadListener)
         main.removeCallbacks(probeTicker)
         runCatching { quickTileDialog?.dismiss() }
         runCatching { feedbackDialog?.dismiss() }
@@ -1153,23 +1194,194 @@ class SettingsActivity : Activity() {
             )
         }
 
-        val paired = PairingNotificationGuide.keyStore(this).isPaired()
-        card.addView(spacer(8))
+        card.addView(spacer(6))
+        card.addView(fieldLabel(getString(R.string.settings_shell_auth_title)))
+        val authMethods = listOf(ShellAuthMethod.WIRELESS_DEBUG, ShellAuthMethod.SHIZUKU, ShellAuthMethod.ROOT)
+        val authIdx = authMethods.indexOf(settingsStore.shellAuthMethod).coerceAtLeast(0)
         card.addView(
-            permissionRow(
-                title = getString(R.string.settings_wireless_pair_title),
-                subtitle = if (paired) {
-                    getString(R.string.settings_wireless_pair_sub_done)
-                } else {
-                    getString(R.string.settings_wireless_pair_sub_todo)
-                },
-                granted = paired,
-                grantedLabel = getString(R.string.settings_wireless_paired),
-                missingLabel = getString(R.string.settings_wireless_unpaired),
-            ) {
-                openWirelessDebugGuide(autoVerify = paired)
+            UiComponents.segmentedControl(
+                context = this,
+                palette = palette,
+                labels = authMethods.map { it.label(this) },
+                initialIndex = authIdx,
+            ) { idx ->
+                settingsStore.shellAuthMethod = authMethods[idx]
+                renderUi()
             },
         )
+        val authHintRes = when (settingsStore.shellAuthMethod) {
+            ShellAuthMethod.WIRELESS_DEBUG -> R.string.settings_shell_auth_hint_wireless
+            ShellAuthMethod.SHIZUKU -> R.string.settings_shell_auth_hint_shizuku
+            ShellAuthMethod.ROOT -> R.string.settings_shell_auth_hint_root
+        }
+        card.addView(
+            TextView(this).apply {
+                text = getString(authHintRes)
+                textSize = 11.5f
+                setTextColor(palette.textTertiary)
+                setPadding(dp(4), dp(5), dp(4), dp(2))
+            },
+        )
+
+        card.addView(spacer(6))
+        when (settingsStore.shellAuthMethod) {
+            ShellAuthMethod.WIRELESS_DEBUG -> {
+                val paired = PairingNotificationGuide.keyStore(this).isPaired()
+                card.addView(
+                    permissionRow(
+                        title = getString(R.string.settings_wireless_pair_title),
+                        subtitle = if (paired) {
+                            getString(R.string.settings_wireless_pair_sub_done)
+                        } else {
+                            getString(R.string.settings_wireless_pair_sub_todo)
+                        },
+                        granted = paired,
+                        grantedLabel = getString(R.string.settings_wireless_paired),
+                        missingLabel = getString(R.string.settings_wireless_unpaired),
+                    ) {
+                        openWirelessDebugGuide(autoVerify = paired)
+                    },
+                )
+            }
+            ShellAuthMethod.SHIZUKU -> {
+                val snap = ShizukuAuthClient.queryStatus(this)
+                val (badgeLabel, subText, granted) = when (snap.status) {
+                    ShizukuAuthClient.Status.GRANTED -> Triple(
+                        getString(
+                            if (snap.isRootMode) {
+                                R.string.settings_shizuku_status_granted_root
+                            } else {
+                                R.string.settings_shizuku_status_granted_adb
+                            },
+                        ),
+                        getString(R.string.settings_shizuku_sub_granted),
+                        true,
+                    )
+                    ShizukuAuthClient.Status.PERMISSION_REQUIRED -> Triple(
+                        getString(R.string.settings_shizuku_status_need_perm),
+                        getString(R.string.settings_shizuku_sub_need_perm),
+                        false,
+                    )
+                    ShizukuAuthClient.Status.SERVICE_NOT_RUNNING -> Triple(
+                        getString(R.string.settings_shizuku_status_not_running),
+                        getString(R.string.settings_shizuku_sub_not_running),
+                        false,
+                    )
+                    ShizukuAuthClient.Status.NOT_INSTALLED -> Triple(
+                        getString(R.string.settings_shizuku_status_not_installed),
+                        getString(R.string.settings_shizuku_sub_not_installed),
+                        false,
+                    )
+                }
+                card.addView(
+                    permissionRow(
+                        title = getString(R.string.settings_shizuku_title),
+                        subtitle = subText,
+                        granted = granted,
+                        grantedLabel = badgeLabel,
+                        missingLabel = badgeLabel,
+                    ) {
+                        handleShizukuRowClick(snap)
+                    },
+                )
+            }
+            ShellAuthMethod.ROOT -> {
+                val (badgeLabel, subText, granted) = when (val st = rootProbeState) {
+                    RootProbeUiState.Idle -> Triple(
+                        getString(R.string.settings_root_badge_idle),
+                        getString(R.string.settings_root_sub_idle),
+                        false,
+                    )
+                    RootProbeUiState.Testing -> Triple(
+                        getString(R.string.settings_root_badge_testing),
+                        getString(R.string.settings_root_sub_testing),
+                        false,
+                    )
+                    RootProbeUiState.Granted -> Triple(
+                        getString(R.string.settings_root_badge_granted),
+                        getString(R.string.settings_root_sub_granted),
+                        true,
+                    )
+                    RootProbeUiState.Denied -> Triple(
+                        getString(R.string.settings_root_badge_failed),
+                        getString(R.string.settings_root_sub_denied),
+                        false,
+                    )
+                    RootProbeUiState.NotFound -> Triple(
+                        getString(R.string.settings_root_badge_failed),
+                        getString(R.string.settings_root_sub_not_found),
+                        false,
+                    )
+                    RootProbeUiState.Timeout -> Triple(
+                        getString(R.string.settings_root_badge_failed),
+                        getString(R.string.settings_root_sub_timeout),
+                        false,
+                    )
+                    is RootProbeUiState.Error -> Triple(
+                        getString(R.string.settings_root_badge_failed),
+                        getString(R.string.settings_root_sub_error, st.detail),
+                        false,
+                    )
+                }
+                card.addView(
+                    permissionRow(
+                        title = getString(R.string.settings_root_title),
+                        subtitle = subText,
+                        granted = granted,
+                        grantedLabel = badgeLabel,
+                        missingLabel = badgeLabel,
+                    ) {
+                        triggerRootAccessProbe()
+                    },
+                )
+            }
+        }
+    }
+
+    private fun handleShizukuRowClick(snap: ShizukuAuthClient.StatusSnapshot) {
+        when (snap.status) {
+            ShizukuAuthClient.Status.GRANTED -> {
+                Toast.makeText(this, getString(R.string.settings_shizuku_toast_granted), Toast.LENGTH_SHORT).show()
+                renderUi()
+            }
+            ShizukuAuthClient.Status.PERMISSION_REQUIRED -> {
+                if (!ShizukuAuthClient.requestPermission(ShizukuAuthClient.REQ_SHIZUKU_PERMISSION)) {
+                    renderUi()
+                }
+            }
+            ShizukuAuthClient.Status.SERVICE_NOT_RUNNING -> {
+                if (!ShizukuAuthClient.openShizukuApp(this)) {
+                    Toast.makeText(this, getString(R.string.settings_shizuku_toast_not_installed), Toast.LENGTH_SHORT).show()
+                }
+            }
+            ShizukuAuthClient.Status.NOT_INSTALLED -> {
+                Toast.makeText(this, getString(R.string.settings_shizuku_toast_not_installed), Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun triggerRootAccessProbe() {
+        if (rootProbeState is RootProbeUiState.Testing) return
+        rootProbeState = RootProbeUiState.Testing
+        renderUi()
+        Thread({
+            val outcome = RootAuthClient.testRootAccess()
+            val next = when (outcome.kind) {
+                RootAuthClient.ResultKind.GRANTED -> RootProbeUiState.Granted
+                RootAuthClient.ResultKind.DENIED -> RootProbeUiState.Denied
+                RootAuthClient.ResultKind.NOT_FOUND -> RootProbeUiState.NotFound
+                RootAuthClient.ResultKind.TIMEOUT -> RootProbeUiState.Timeout
+                RootAuthClient.ResultKind.ERROR -> RootProbeUiState.Error(outcome.detail)
+            }
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                rootProbeState = next
+                renderUi()
+            }
+        }, "root-probe-test").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     private fun openWirelessDebugGuide(autoVerify: Boolean) {

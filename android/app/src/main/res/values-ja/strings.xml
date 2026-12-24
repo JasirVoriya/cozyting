@@ -150,6 +150,15 @@
     <string name="wireless_dialog_repair_in_guide">設定ガイドで再ペアリング</string>
     <string name="wireless_dialog_open_wireless_debug">ワイヤレスデバッグを開く</string>
     <string name="wireless_dialog_switch_standard">互換モード（旧機）に切替</string>
+    <string name="shizuku_dialog_need_perm_title">Shizuku 権限の許可が必要です</string>
+    <string name="shizuku_dialog_need_perm_footnote">Shizuku で一度許可すると、端末再起動までワイヤレスデバッグをオンに保つ必要がなく、テザリングや Wi-Fi 切替が多い環境に適しています。</string>
+    <string name="shizuku_dialog_request_perm">Shizuku 権限を許可</string>
+    <string name="shizuku_dialog_unavailable_title">Shizuku サービスが未起動です</string>
+    <string name="shizuku_dialog_unavailable_footnote">Shizuku をインストール・起動するか、設定で「ワイヤレス」または「Root」認証へ切り替えてください。互換モード（旧機）も利用できます。</string>
+    <string name="shizuku_dialog_open_app">Shizuku を開く</string>
+    <string name="root_dialog_recovery_title">Root 認証での起動に失敗</string>
+    <string name="root_dialog_recovery_footnote">ヒント：Magisk / KernelSU / APatch で CozyTing にスーパーユーザー（Root）権限を付与してから再試行してください。設定から Shizuku やワイヤレスデバッグへも切り替えられます。</string>
+    <string name="shell_dialog_open_settings">設定で認証方式を変更</string>
 
     <!-- Protocol & Capture Engine -->
     <string name="protocol_desc_supported">%1$s プロトコル</string>
@@ -158,11 +167,16 @@
     <string name="engine_wireless_debug">サイレント（推奨）</string>
     <string name="scope_single_app">単一アプリ</string>
     <string name="scope_global_media">全体メディア</string>
+    <string name="shell_auth_wireless_debug">ワイヤレス</string>
+    <string name="shell_auth_shizuku">Shizuku</string>
+    <string name="shell_auth_root">Root</string>
     <string name="engine_tier_api33">Android 13+：サイレント推奨 · 確認ダイアログなし · 単一アプリ分離と個別ミュート対応</string>
     <string name="engine_tier_api30">Android 11–12：サイレント利用可 · 確認ダイアログなし · 明示的な全体メディアのみ対応（単一アプリ分離は非対応）</string>
     <string name="engine_tier_api29">Android 10：サイレント非対応のため互換モード（旧機）をご利用ください</string>
     <string name="engine_reject_api29">Android 10（API %1$d）はサイレント収集に非対応です。設定で「互換モード（旧機）」を選んでください。</string>
     <string name="engine_reject_unpaired">内蔵ワイヤレスデバッグの初回ペアリングが未完了です。5 ステップガイドで自動ペアリングまたは通知欄入力を行ってください。</string>
+    <string name="engine_reject_shizuku_unavailable">稼働中の Shizuku サービスが見つかりません。Shizuku を起動するか、設定で認証方式を切り替えてください。</string>
+    <string name="engine_reject_shizuku_permission">Shizuku は稼働中ですが、CozyTing への権限がまだ許可されていません。</string>
     <string name="engine_reject_single_app_api30">Android 11–12（API %1$d）は shell 単一アプリ分離に非対応です（Fail-Closed）。設定で「全体メディア」または「互換モード（旧機）」を選択してください。</string>
     <string name="capture_layers_hint">選択したアプリが UID フィルタを決定します。システムの録画・共有許可ダイアログは認可専用であり、UID フィルタを上書きしません。</string>
 
@@ -175,16 +189,45 @@
 
     <string name="settings_section_cast">キャストとシステム権限</string>
     <string name="settings_capture_engine_title">キャプチャエンジン</string>
-    <string name="settings_capture_engine_sub">確認ダイアログのないサイレントを推奨します。ただし Wi-Fi 切断・ネットワーク切替・再起動でワイヤレスデバッグは自動オフになるため、外出や回線切替が多い場合や非対応機では互換モード（旧機）をご利用ください。</string>
+    <string name="settings_capture_engine_sub">確認ダイアログのないサイレントを推奨（Wi-Fi 切断や再起動でオフになるワイヤレスデバッグに加え、Shizuku・Root 認証にも対応）。非対応機では互換モード（旧機）をご利用ください。</string>
     <string name="settings_wireless_unsupported_hint">この Android バージョンはサイレント収集に非対応です。「互換モード（旧機）」に切り替えてください。</string>
     <string name="settings_capture_scope_title">キャプチャ範囲</string>
     <string name="settings_scope_api30_hint">注意：Android 11–12 は shell 単一アプリ分離に非対応です（Fail-Closed）。「全体メディア」または「互換モード（旧機）」を選択してください。</string>
     <string name="settings_scope_global_media_hint">注意：単一アプリ分離は無効です。端末のすべてのメディア音声（ショート動画など他アプリも含む）がキャプチャされます。</string>
+    <string name="settings_shell_auth_title">サイレント認証方式</string>
+    <string name="settings_shell_auth_hint_wireless">外部アプリ不要。Wi-Fi 切断や再起動でオフになった際はワイヤレスデバッグをオンに戻すだけで復旧します。</string>
+    <string name="settings_shell_auth_hint_shizuku">一度許可すると再起動まで有効。テザリングや Wi-Fi 切替時でもワイヤレスデバッグを保つ必要がありません。</string>
+    <string name="settings_shell_auth_hint_root">su で直接起動するため開発者オプションやワイヤレスデバッグ不要（Magisk / KernelSU / APatch 対応）。</string>
     <string name="settings_wireless_pair_title">ワイヤレスペアリング</string>
     <string name="settings_wireless_pair_sub_done">ガイド表示・接続テスト・証明書リセット</string>
     <string name="settings_wireless_pair_sub_todo">初回 5 ステップ設定（PC 不要）</string>
     <string name="settings_wireless_paired">ペアリング済</string>
     <string name="settings_wireless_unpaired">未ペアリング</string>
+    <string name="settings_shizuku_title">Shizuku 認証</string>
+    <string name="settings_shizuku_status_granted_adb">許可済 (ADB)</string>
+    <string name="settings_shizuku_status_granted_root">許可済 (Root)</string>
+    <string name="settings_shizuku_status_need_perm">未許可</string>
+    <string name="settings_shizuku_status_not_running">未起動</string>
+    <string name="settings_shizuku_status_not_installed">未導入</string>
+    <string name="settings_shizuku_sub_granted">Shizuku が稼働中です。サイレントキャストを利用できます</string>
+    <string name="settings_shizuku_sub_need_perm">Shizuku は稼働中です。タップして権限を許可してください</string>
+    <string name="settings_shizuku_sub_not_running">Shizuku は導入済みです。タップしてサービスを起動してください</string>
+    <string name="settings_shizuku_sub_not_installed">先に Shizuku（または Sui）をインストールして起動してください</string>
+    <string name="settings_shizuku_toast_not_installed">Shizuku アプリが見つかりません。先にインストールして起動してください</string>
+    <string name="settings_shizuku_toast_granted">Shizuku 権限の準備ができました</string>
+    <string name="settings_shizuku_toast_denied">Shizuku 権限が拒否されました</string>
+    <string name="settings_root_title">Root 権限テスト</string>
+    <string name="settings_root_badge_idle">テスト</string>
+    <string name="settings_root_badge_testing">確認中…</string>
+    <string name="settings_root_badge_granted">利用可</string>
+    <string name="settings_root_badge_failed">未許可</string>
+    <string name="settings_root_sub_idle">テスト実行時またはキャスト開始時のみ su を呼び出します（自動ポップアップなし）</string>
+    <string name="settings_root_sub_testing">su で Root 権限を確認しています…</string>
+    <string name="settings_root_sub_granted">su 検証済み（uid=0）。サイレントキャストを利用できます</string>
+    <string name="settings_root_sub_denied">Root 権限が拒否されました。Root マネージャーで許可してください</string>
+    <string name="settings_root_sub_not_found">利用可能な su が見つかりません（KernelSU は先にマネージャーで許可してください）</string>
+    <string name="settings_root_sub_timeout">Root 認証の応答がタイムアウトしました</string>
+    <string name="settings_root_sub_error">Root 確認に失敗しました：%1$s</string>
 
     <string name="settings_local_mute_title">キャスト中はスマホをミュート</string>
     <string name="settings_local_mute_sub_single">キャスト中の音楽アプリのみ消音し、他アプリは通常どおり再生（ROM 依存）</string>
@@ -581,6 +624,17 @@
     <string name="shell_err_pcm_stream_lost">サイレントキャプチャの音声ストリームが中断しました（%1$s）。バッテリー制限を「制限なし」に設定してください</string>
     <string name="shell_event_helper_reconnecting">サイレントキャプチャ Helper の切断を検出、自動復旧を試みています…</string>
     <string name="shell_event_helper_recovered">サイレントキャプチャ Helper を自動復旧しました（キャスト継続中）</string>
+    <string name="shell_event_launching_wireless">内蔵ワイヤレスデバッグ（127.0.0.1:%1$d）でサイレントキャプチャを起動中…</string>
+    <string name="shell_event_launching_shizuku">Shizuku 経由でサイレントキャプチャを起動中…</string>
+    <string name="shell_event_launching_root">Root（su）経由でサイレントキャプチャを起動中…</string>
+    <string name="shell_err_shizuku_not_installed">Shizuku アプリが未導入です。Shizuku を導入・起動するか設定で認証方式を変更してください。</string>
+    <string name="shell_err_shizuku_not_running">Shizuku サービスが稼働していません。Shizuku を開いてサービスを起動してください。</string>
+    <string name="shell_err_shizuku_no_permission">Shizuku 権限が未許可です。権限を許可してから再試行してください。</string>
+    <string name="shell_err_shizuku_bind_failed">Shizuku サービスの起動に失敗しました：%1$s</string>
+    <string name="shell_err_root_not_found">利用可能な su が見つかりません（Root 非対応、または KernelSU マネージャーで未許可です）。</string>
+    <string name="shell_err_root_denied">Root（su）権限が拒否されました。Root マネージャーで CozyTing を許可してください。</string>
+    <string name="shell_err_root_timeout">Root（su）権限の応答がタイムアウトしました。Root マネージャーを確認して再試行してください。</string>
+    <string name="shell_err_root_failed">Root（su）でのサイレントキャプチャ起動に失敗しました：%1$s</string>
 
     <!-- Runtime Log Viewer -->
     <string name="title_log_viewer">実行ログ</string>

@@ -318,6 +318,45 @@ class SettingsScrollAndSwitchTest {
     }
 
     @Test
+    fun settingsShellAuthMethodSwitchesBetweenWirelessShizukuAndRoot() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val settings = PrefsCastSettingsStore(ctx)
+        settings.captureEngineMode = com.cozyting.app.capture.CaptureEngineMode.WIRELESS_DEBUG
+        settings.shellAuthMethod = com.cozyting.app.capture.ShellAuthMethod.WIRELESS_DEBUG
+
+        val controller = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+        val activity = controller.get()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val initialTexts = collectTexts(activity.window.decorView)
+        assertTrue(initialTexts.contains(activity.getString(R.string.settings_shell_auth_title)))
+        assertTrue(initialTexts.contains(activity.getString(R.string.settings_wireless_pair_title)))
+
+        // 切到 Shizuku
+        val shizukuBtn = findTextViewByText(activity.window.decorView, activity.getString(R.string.shell_auth_shizuku))
+        assertNotNull("应展示 Shizuku 授权方式分段", shizukuBtn)
+        shizukuBtn!!.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(com.cozyting.app.capture.ShellAuthMethod.SHIZUKU, settings.shellAuthMethod)
+        val shizukuTexts = collectTexts(activity.window.decorView)
+        assertTrue(shizukuTexts.contains(activity.getString(R.string.settings_shizuku_title)))
+        assertFalse(shizukuTexts.contains(activity.getString(R.string.settings_wireless_pair_title)))
+
+        // 切到 Root（仅展示测试入口，不静默触发 su）
+        val rootBtn = findTextViewByText(activity.window.decorView, activity.getString(R.string.shell_auth_root))
+        assertNotNull("应展示 Root 授权方式分段", rootBtn)
+        rootBtn!!.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(com.cozyting.app.capture.ShellAuthMethod.ROOT, settings.shellAuthMethod)
+        val rootTexts = collectTexts(activity.window.decorView)
+        assertTrue(rootTexts.contains(activity.getString(R.string.settings_root_title)))
+        assertTrue(rootTexts.contains(activity.getString(R.string.settings_root_badge_idle)))
+
+        settings.shellAuthMethod = com.cozyting.app.capture.ShellAuthMethod.WIRELESS_DEBUG
+        controller.pause().stop().destroy()
+    }
+
+    @Test
     fun wirelessGuideProvidesClearPairingWithConfirmationDialog() {
         val ctx = RuntimeEnvironment.getApplication()
         val keyStore = PairingNotificationGuide.keyStore(ctx)

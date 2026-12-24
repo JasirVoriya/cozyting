@@ -55,6 +55,26 @@ enum class CaptureScopeMode(val id: String, val labelZh: String, val labelRes: I
 }
 
 /**
+ * 无感采集引擎的授权点火方式（仅 Android 端无感模式生效）。
+ * - [WIRELESS_DEBUG]：内置无线调试（默认，零外部 App 依赖）；
+ * - [SHIZUKU]：Shizuku UserService（一次授权重启前保持可用，支持热点与切网场景，兼容 ADB/Root 模式与 Sui）；
+ * - [ROOT]：直接经标准 `su` 提权（免开开发者选项与无线调试，兼容 Magisk / KernelSU / APatch）。
+ */
+enum class ShellAuthMethod(val id: String, val labelZh: String, val labelRes: Int) {
+    WIRELESS_DEBUG("wireless_debug", "无线调试", R.string.shell_auth_wireless_debug),
+    SHIZUKU("shizuku", "Shizuku", R.string.shell_auth_shizuku),
+    ROOT("root", "Root", R.string.shell_auth_root),
+    ;
+
+    fun label(context: Context): String = context.getString(labelRes)
+
+    companion object {
+        fun fromId(raw: String?): ShellAuthMethod =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: WIRELESS_DEBUG
+    }
+}
+
+/**
  * 按 Android API 级别严格分层的采集能力声明（与 docs/ANDROID_WIRELESS_DEBUG_CAPTURE_DESIGN.md 对齐）。
  */
 data class CaptureEngineCapabilities(
@@ -67,6 +87,8 @@ data class CaptureEngineCapabilities(
     enum class RejectionCode {
         API29_UNSUPPORTED,
         UNPAIRED,
+        SHIZUKU_UNAVAILABLE,
+        SHIZUKU_PERMISSION_REQUIRED,
         SINGLE_APP_API30_UNSUPPORTED,
     }
 
@@ -91,6 +113,7 @@ data class CaptureEngineCapabilities(
             val effectiveEngine: CaptureEngineMode,
             val effectiveScope: CaptureScopeMode,
             val usesTrueSingleAppMute: Boolean,
+            val effectiveAuthMethod: ShellAuthMethod = ShellAuthMethod.WIRELESS_DEBUG,
         ) : ValidationResult()
 
         data class Rejected(
@@ -101,6 +124,8 @@ data class CaptureEngineCapabilities(
             fun message(context: Context): String = when (code) {
                 RejectionCode.API29_UNSUPPORTED -> context.getString(R.string.engine_reject_api29, sdkInt)
                 RejectionCode.UNPAIRED -> context.getString(R.string.engine_reject_unpaired)
+                RejectionCode.SHIZUKU_UNAVAILABLE -> context.getString(R.string.engine_reject_shizuku_unavailable)
+                RejectionCode.SHIZUKU_PERMISSION_REQUIRED -> context.getString(R.string.engine_reject_shizuku_permission)
                 RejectionCode.SINGLE_APP_API30_UNSUPPORTED ->
                     context.getString(R.string.engine_reject_single_app_api30, sdkInt)
             }
@@ -115,12 +140,16 @@ data class CaptureEngineCapabilities(
         requestedScope: CaptureScopeMode,
         hasPairedCertificate: Boolean,
         keepLocalOutput: Boolean,
+        shellAuthMethod: ShellAuthMethod = ShellAuthMethod.WIRELESS_DEBUG,
+        shizukuBinderReady: Boolean = false,
+        shizukuPermissionGranted: Boolean = false,
     ): ValidationResult {
         if (requestedEngine == CaptureEngineMode.STANDARD) {
             return ValidationResult.Allowed(
                 effectiveEngine = CaptureEngineMode.STANDARD,
                 effectiveScope = CaptureScopeMode.SINGLE_APP,
                 usesTrueSingleAppMute = false,
+                effectiveAuthMethod = shellAuthMethod,
             )
         }
         if (!supportsWirelessDebugEngine) {
@@ -130,12 +159,36 @@ data class CaptureEngineCapabilities(
                 sdkInt = sdkInt,
             )
         }
-        if (!hasPairedCertificate) {
-            return ValidationResult.Rejected(
-                messageZh = "内置无线调试尚未完成首次配对，请按 5 步向导开启悬浮窗与无线调试，并在顶部浮动数字键盘输入 6 位配对码",
-                code = RejectionCode.UNPAIRED,
-                sdkInt = sdkInt,
-            )
+        when (shellAuthMethod) {
+            ShellAuthMethod.WIRELESS_DEBUG -> {
+                if (!hasPairedCertificate) {
+                    return ValidationResult.Rejected(
+                        messageZh = "内置无线调试尚未完成首次配对，请按 5 步向导开启悬浮窗与无线调试，并在顶部浮动数字键盘输入 6 位配对码",
+                        code = RejectionCode.UNPAIRED,
+                        sdkInt = sdkInt,
+                    )
+                }
+            }
+            ShellAuthMethod.SHIZUKU -> {
+                if (!shizukuBinderReady) {
+                    return ValidationResult.Rejected(
+                        messageZh = "Shizuku 服务未运行或尚未安装，请先启动 Shizuku 后重试，或在设置中切换授权方式",
+                        code = RejectionCode.SHIZUKU_UNAVAILABLE,
+                        sdkInt = sdkInt,
+                    )
+                }
+                if (!shizukuPermissionGranted) {
+                    return ValidationResult.Rejected(
+                        messageZh = "尚未授予 Shizuku 权限，请授权后重试",
+                        code = RejectionCode.SHIZUKU_PERMISSION_REQUIRED,
+                        sdkInt = sdkInt,
+                    )
+                }
+            }
+            ShellAuthMethod.ROOT -> {
+                // Root 授权不在预检期静默调用 su（兼容 KernelSU 隐藏 su 并避免启动期频繁弹窗），
+                // 实际点火时由 RootHelperLauncher 执行 su 并 Fail-Closed 反馈结果。
+            }
         }
         if (requestedScope == CaptureScopeMode.SINGLE_APP && !supportsShellSingleAppPolicy) {
             return ValidationResult.Rejected(
@@ -151,6 +204,7 @@ data class CaptureEngineCapabilities(
             effectiveEngine = CaptureEngineMode.WIRELESS_DEBUG,
             effectiveScope = requestedScope,
             usesTrueSingleAppMute = trueSingleAppMute,
+            effectiveAuthMethod = shellAuthMethod,
         )
     }
 

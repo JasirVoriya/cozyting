@@ -150,6 +150,15 @@
     <string name="wireless_dialog_repair_in_guide">Re-pair in Setup Guide</string>
     <string name="wireless_dialog_open_wireless_debug">Open Wireless Debugging</string>
     <string name="wireless_dialog_switch_standard">Switch to Compatibility (Older phones)</string>
+    <string name="shizuku_dialog_need_perm_title">Shizuku Permission Required</string>
+    <string name="shizuku_dialog_need_perm_footnote">Once authorized via Shizuku, Seamless capture stays ready until reboot without keeping Wireless Debugging ON—ideal for mobile hotspots or frequent network switching.</string>
+    <string name="shizuku_dialog_request_perm">Grant Shizuku Permission</string>
+    <string name="shizuku_dialog_unavailable_title">Shizuku Service Not Running</string>
+    <string name="shizuku_dialog_unavailable_footnote">Install and start Shizuku first, or open Settings to switch to Wireless Debugging / Root, or use Compatibility (Older phones).</string>
+    <string name="shizuku_dialog_open_app">Open Shizuku</string>
+    <string name="root_dialog_recovery_title">Root Authorization Failed</string>
+    <string name="root_dialog_recovery_footnote">Tip: Grant superuser (Root) permission to CozyTing in Magisk / KernelSU / APatch and try again, or switch to Shizuku / Wireless Debugging in Settings.</string>
+    <string name="shell_dialog_open_settings">Change Auth Method in Settings</string>
 
     <!-- Protocol & Capture Engine -->
     <string name="protocol_desc_supported">%1$s protocol</string>
@@ -158,11 +167,16 @@
     <string name="engine_wireless_debug">Seamless (Recommended)</string>
     <string name="scope_single_app">Single App</string>
     <string name="scope_global_media">Global Media</string>
+    <string name="shell_auth_wireless_debug">Wireless ADB</string>
+    <string name="shell_auth_shizuku">Shizuku</string>
+    <string name="shell_auth_root">Root</string>
     <string name="engine_tier_api33">Android 13+: Prefer Seamless · zero cast prompt · single-app isolation &amp; per-app mute</string>
     <string name="engine_tier_api30">Android 11–12: Seamless available · zero cast prompt · explicit global media only (no single-app isolation)</string>
     <string name="engine_tier_api29">Android 10: Seamless unsupported; use Compatibility (Older phones)</string>
     <string name="engine_reject_api29">Android 10 (API %1$d) does not support Seamless capture. Use Compatibility (Older phones) in Settings.</string>
     <string name="engine_reject_unpaired">Built-in Wireless Debugging is not paired yet. Follow the 5-step guide to enable auto-pairing and pair once (notification reply fallback included).</string>
+    <string name="engine_reject_shizuku_unavailable">Shizuku service is not running or not installed. Start Shizuku or switch authorization method in Settings.</string>
+    <string name="engine_reject_shizuku_permission">Shizuku is running, but CozyTing has not been granted permission yet.</string>
     <string name="engine_reject_single_app_api30">Android 11–12 (API %1$d) does not support shell single-app isolation (Fail-Closed). Switch to Global Media or Compatibility (Older phones) in Settings.</string>
     <string name="capture_layers_hint">The selected app controls UID filtering. The system cast dialog only grants permission and cannot override the app UID filter.</string>
 
@@ -175,16 +189,45 @@
 
     <string name="settings_section_cast">Casting &amp; Permissions</string>
     <string name="settings_capture_engine_title">Capture Engine</string>
-    <string name="settings_capture_engine_sub">Prefer Seamless (no cast prompts). Note that Android turns off Wireless Debugging when you leave Wi-Fi, switch networks, or reboot; use Compatibility (Older phones) if you switch networks often or your device lacks support.</string>
+    <string name="settings_capture_engine_sub">Prefer Seamless (no cast prompts), supporting Wireless Debugging (toggles off when leaving Wi-Fi or rebooting), Shizuku, and Root; use Compatibility (Older phones) if unsupported.</string>
     <string name="settings_wireless_unsupported_hint">Seamless capture is not supported on this Android version. Switch to Compatibility (Older phones).</string>
     <string name="settings_capture_scope_title">Capture Scope</string>
     <string name="settings_scope_api30_hint">Note: Android 11–12 does not support shell single-app isolation (Fail-Closed). Choose Global Media or Compatibility (Older phones).</string>
     <string name="settings_scope_global_media_hint">Note: Single-app isolation is off. All device media audio (including short videos and other apps) will be captured.</string>
+    <string name="settings_shell_auth_title">Seamless Authorization</string>
+    <string name="settings_shell_auth_hint_wireless">No external app needed. Android turns off Wireless Debugging when switching networks or rebooting—just toggle it back on.</string>
+    <string name="settings_shell_auth_hint_shizuku">Authorize once and stay ready until reboot; works even when sharing a mobile hotspot or switching Wi-Fi.</string>
+    <string name="settings_shell_auth_hint_root">Launches capture directly via su without enabling Developer Options or Wireless Debugging (Magisk / KernelSU / APatch).</string>
     <string name="settings_wireless_pair_title">Wireless Debugging Pairing</string>
     <string name="settings_wireless_pair_sub_done">Open setup guide, test connection, or clear certificate</string>
     <string name="settings_wireless_pair_sub_todo">One-time 5-step setup on device, no PC needed</string>
     <string name="settings_wireless_paired">Paired</string>
     <string name="settings_wireless_unpaired">Unpaired</string>
+    <string name="settings_shizuku_title">Shizuku Authorization</string>
+    <string name="settings_shizuku_status_granted_adb">Granted (ADB)</string>
+    <string name="settings_shizuku_status_granted_root">Granted (Root)</string>
+    <string name="settings_shizuku_status_need_perm">Not Granted</string>
+    <string name="settings_shizuku_status_not_running">Not Running</string>
+    <string name="settings_shizuku_status_not_installed">Not Installed</string>
+    <string name="settings_shizuku_sub_granted">Shizuku is running and ready for Seamless capture</string>
+    <string name="settings_shizuku_sub_need_perm">Shizuku is running; tap to grant permission</string>
+    <string name="settings_shizuku_sub_not_running">Shizuku is installed; tap to open and start service</string>
+    <string name="settings_shizuku_sub_not_installed">Install and start Shizuku (or Sui) first</string>
+    <string name="settings_shizuku_toast_not_installed">Shizuku app not found. Install and start Shizuku first.</string>
+    <string name="settings_shizuku_toast_granted">Shizuku authorization is ready</string>
+    <string name="settings_shizuku_toast_denied">Shizuku permission was denied</string>
+    <string name="settings_root_title">Root Access Test</string>
+    <string name="settings_root_badge_idle">Tap to Test</string>
+    <string name="settings_root_badge_testing">Testing…</string>
+    <string name="settings_root_badge_granted">Ready</string>
+    <string name="settings_root_badge_failed">Unavailable</string>
+    <string name="settings_root_sub_idle">Only invokes su when you tap test or start casting—no silent prompts</string>
+    <string name="settings_root_sub_testing">Verifying Root access via su…</string>
+    <string name="settings_root_sub_granted">Verified via su (uid=0); ready for Seamless capture</string>
+    <string name="settings_root_sub_denied">Root request denied; grant superuser access in your Root manager</string>
+    <string name="settings_root_sub_not_found">No usable su binary found (for KernelSU, grant CozyTing in the manager first)</string>
+    <string name="settings_root_sub_timeout">Timed out waiting for Root authorization</string>
+    <string name="settings_root_sub_error">Root check failed: %1$s</string>
 
     <string name="settings_local_mute_title">Mute Phone While Casting</string>
     <string name="settings_local_mute_sub_single">Mutes only the cast music app while other apps play normally (ROM dependent)</string>
@@ -581,6 +624,17 @@
     <string name="shell_err_pcm_stream_lost">Silent Capture audio stream interrupted (%1$s); casting stopped safely (tip: set battery usage to Unrestricted)</string>
     <string name="shell_event_helper_reconnecting">Silent Capture Helper disconnected; attempting automatic recovery…</string>
     <string name="shell_event_helper_recovered">Silent Capture Helper recovered automatically; casting continues</string>
+    <string name="shell_event_launching_wireless">Launching Silent Capture engine via built-in Wireless ADB (127.0.0.1:%1$d)…</string>
+    <string name="shell_event_launching_shizuku">Launching Silent Capture engine via Shizuku…</string>
+    <string name="shell_event_launching_root">Launching Silent Capture engine via Root (su)…</string>
+    <string name="shell_err_shizuku_not_installed">Shizuku app is not installed. Install and start Shizuku, or change authorization method in Settings.</string>
+    <string name="shell_err_shizuku_not_running">Shizuku service is not running. Open Shizuku and start the service first.</string>
+    <string name="shell_err_shizuku_no_permission">Shizuku permission is not granted yet. Grant permission and try again.</string>
+    <string name="shell_err_shizuku_bind_failed">Shizuku service launch failed: %1$s</string>
+    <string name="shell_err_root_not_found">No usable su binary found (Root unavailable; for KernelSU, authorize CozyTing in the manager first).</string>
+    <string name="shell_err_root_denied">Root (su) authorization denied. Grant superuser access to CozyTing in your Root manager.</string>
+    <string name="shell_err_root_timeout">Timed out waiting for Root (su) authorization. Check your Root manager prompt and retry.</string>
+    <string name="shell_err_root_failed">Root (su) Silent Capture launch failed: %1$s</string>
 
     <!-- Runtime Log Viewer -->
     <string name="title_log_viewer">Runtime Logs</string>

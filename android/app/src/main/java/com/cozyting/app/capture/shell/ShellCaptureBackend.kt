@@ -5,6 +5,7 @@ import android.os.SystemClock
 import com.cozyting.app.R
 import com.cozyting.app.capture.AudioCaptureBackend
 import com.cozyting.app.capture.CaptureScopeMode
+import com.cozyting.app.capture.ShellAuthMethod
 import com.cozyting.app.diag.AppLog
 import com.cozyting.app.ui.AppLocaleManager
 import java.io.BufferedReader
@@ -23,13 +24,12 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * 内置无线调试音频采集后端（API 30+，零外部 App 依赖）。
+ * 无感音频采集后端（API 30+；支持内置无线调试、Shizuku `UserService` 与 Root `su` 三种点火通道）。
  *
  * 生命周期：
  * 1. 仅在本机环回 `127.0.0.1` 打开两个临时随机端口（`.ctl` + `.pcm`）并生成 256-bit 随机 Token
  *    （规避 Android 11–17 SELinux MLS 对 `shell` 连接 `untrusted_app` 抽象 `LocalSocket` 的拦截）；
- * 2. 发现本机 `_adb-tls-connect._tcp.` 端口，通过已保存的无线调试证书经 `WirelessAdbShellClient` 点火拉起
- *    `uid=2000` 的 `ShellAudioHelperMain`；
+ * 2. 通过所选 [ShellHelperLauncher]（内置无线 ADB / Shizuku UserService / Root `su`）拉起特权 Helper；
  * 3. 双通道完成常量时间 Token 校验后立即关闭监听端口，下发 `start_single_uid` 或 `start_global_media`；
  * 4. 启动 `500ms` 心跳线程（容忍短暂后台调度超时）与 `MAX_PRIORITY` PCM 读取线程，运行期支持 `update_uid`
  *    零弹窗热切源；若 Helper 因系统省电冻结或内存回收意外退出，在限频窗口内自动尝试静默重建，保持音箱会话不断。
@@ -38,6 +38,8 @@ class ShellCaptureBackend(
     private val context: Context,
     private val isSessionRunning: () -> Boolean,
     private val onEvent: (String) -> Unit,
+    private val authMethod: ShellAuthMethod = ShellAuthMethod.WIRELESS_DEBUG,
+    private val launcher: ShellHelperLauncher = ShellHelperLaunchers.forMethod(authMethod),
 ) : AudioCaptureBackend {
     companion object {
         private const val TAG = "ShellCaptureBackend"
@@ -63,6 +65,48 @@ class ShellCaptureBackend(
         }
     }
 
+    /**
+     * 点火伴生句柄的并发安全交接槽位：
+     * 解决点火线程晚于环回握手（或晚于失败/停止）才返回 [ShellHelperLauncher.ActiveHandle] 时的释放竞态。
+     * - 未释放时 `attach(handle)` 保存句柄，后续 `release()` 统一释放；
+     * - 若槽位已提前 `release()`（连接失败、取消或已停止），晚到的 `attach(handle)` 会立即释放该句柄，零泄漏。
+     */
+    internal class LaunchHandleSlot : ShellHelperLauncher.ActiveHandle {
+        private val lock = Any()
+        private var attached: ShellHelperLauncher.ActiveHandle? = null
+        private var released: Boolean = false
+
+        fun attach(handle: ShellHelperLauncher.ActiveHandle) {
+            val toRelease = synchronized(lock) {
+                if (released || attached != null) {
+                    handle
+                } else {
+                    attached = handle
+                    null
+                }
+            }
+            if (toRelease != null) {
+                runCatching { toRelease.release() }
+            }
+        }
+
+        override fun release() {
+            val toRelease = synchronized(lock) {
+                if (released) {
+                    null
+                } else {
+                    released = true
+                    val cur = attached
+                    attached = null
+                    cur
+                }
+            }
+            if (toRelease != null) {
+                runCatching { toRelease.release() }
+            }
+        }
+    }
+
     private sealed class CommandOutcome {
         data class Ok(val response: ShellCaptureProtocol.ParsedResponse) : CommandOutcome()
         data class Rejected(val response: ShellCaptureProtocol.ParsedResponse) : CommandOutcome()
@@ -78,6 +122,7 @@ class ShellCaptureBackend(
             val ctlReader: BufferedReader,
             val muteHandling: AudioCaptureBackend.LocalMuteHandling,
             val statusLine: String,
+            val launchHandle: ShellHelperLauncher.ActiveHandle?,
         ) : ConnectResult()
 
         data class Failed(val message: String) : ConnectResult()
@@ -95,6 +140,7 @@ class ShellCaptureBackend(
     @Volatile private var pcmSocket: Socket? = null
     @Volatile private var ctlWriter: BufferedWriter? = null
     @Volatile private var ctlReader: BufferedReader? = null
+    @Volatile private var activeLaunchHandle: ShellHelperLauncher.ActiveHandle? = null
     @Volatile private var heartbeatThread: Thread? = null
     @Volatile private var pcmThread: Thread? = null
     @Volatile private var currentUid: Int = -1
@@ -115,15 +161,21 @@ class ShellCaptureBackend(
         currentUid = request.targetUid
         currentKeepLocal = request.keepLocalOutput
 
+        val startGen = sessionGen.incrementAndGet()
         return when (val connected = connectAndStartHelper(request, isRespawn = false)) {
             is ConnectResult.Ok -> {
-                val gen = sessionGen.incrementAndGet()
-                installTransport(connected)
-                active.set(true)
-                startHeartbeatThread(gen, onFatalError)
-                startPcmReaderThread(gen, connected.pcmSocket, onPcmFrame, onFatalError)
-                onEvent(connected.statusLine)
-                AudioCaptureBackend.StartResult.Started(connected.muteHandling, connected.statusLine)
+                if (!isSessionRunning() || sessionGen.get() != startGen) {
+                    closeQuietly(null, null, connected.ctlSocket, connected.pcmSocket)
+                    runCatching { connected.launchHandle?.release() }
+                    AudioCaptureBackend.StartResult.Failed("无感采集已取消")
+                } else {
+                    installTransport(connected)
+                    active.set(true)
+                    startHeartbeatThread(startGen, onFatalError)
+                    startPcmReaderThread(startGen, connected.pcmSocket, onPcmFrame, onFatalError)
+                    onEvent(connected.statusLine)
+                    AudioCaptureBackend.StartResult.Started(connected.muteHandling, connected.statusLine)
+                }
             }
             is ConnectResult.Failed -> {
                 stop()
@@ -208,13 +260,9 @@ class ShellCaptureBackend(
         request: AudioCaptureBackend.CaptureRequest,
         isRespawn: Boolean,
     ): ConnectResult {
-        val keyStore = PairingNotificationGuide.keyStore(context)
-        if (!keyStore.isPaired()) {
-            return ConnectResult.Failed(locStr(R.string.shell_err_not_paired))
+        launcher.precheck(context)?.let { err ->
+            return ConnectResult.Failed(err)
         }
-        val endpoint = WirelessAdbDiscovery(context)
-            .discoverOnce(WirelessAdbDiscovery.SERVICE_CONNECT, timeoutMs = 3_500L)
-            ?: return ConnectResult.Failed(locStr(R.string.shell_err_no_wireless_service))
 
         val tokenBytes = ShellCaptureProtocol.generateRandomTokenBytes()
         val tokenHex = ShellCaptureProtocol.toHex(tokenBytes)
@@ -223,6 +271,7 @@ class ShellCaptureBackend(
         var localPcmSrv: ServerSocket? = null
         var localCtl: Socket? = null
         var localPcm: Socket? = null
+        val launchHandleSlot = LaunchHandleSlot()
         return try {
             val loopback = InetAddress.getByName(ShellCaptureProtocol.LOOPBACK_HOST)
             val ctlSrv = ServerSocket(0, 2, loopback).apply { soTimeout = 7_000 }
@@ -271,33 +320,32 @@ class ShellCaptureBackend(
                 }
             }, "shell-accept-pcm").start()
 
-            // 在独立守护线程并发通过本机无线 ADB 发射点火命令：
-            // 命令末尾保留 `sleep 1` 保护 setsid 脱离窗口，并发等待 readyLatch 让回连（通常 ~250ms）立即推进，
-            // 不叠加 1 秒启动延迟；若无线 ADB 自身报错（证书未信任/端口拒绝）则立刻关闭监听以快速报错。
-            val apkPath = context.applicationInfo.sourceDir
-            val cmd = ShellCaptureProtocol.buildAppProcessLaunchCommand(apkPath, ctlPort, pcmPort, tokenHex)
-            val identity = keyStore.getOrCreateIdentity()
-            if (!isRespawn) {
-                onEvent("正在经内置无线调试（127.0.0.1:${endpoint.port}）启动无感采集引擎…")
-            }
+            // 在独立守护线程并发通过所选授权通道点火（无线调试 / Shizuku / Root）：
+            // 并发等待 readyLatch 让回连立即推进；若授权通道自身报错则立刻关闭监听以快速报错。
             Thread({
-                when (val launch = WirelessAdbShellClient.runShellCommand(endpoint.host, endpoint.port, identity, cmd)) {
-                    is WirelessAdbShellClient.ShellResult.Error -> {
-                        AppLog.w(TAG, "wireless ADB ignite failed (kind=${launch.kind}): ${launch.detail ?: launch.messageZh}")
+                when (
+                    val launch = launcher.launch(
+                        context = context,
+                        ctlPort = ctlPort,
+                        pcmPort = pcmPort,
+                        tokenHex = tokenHex,
+                        isRespawn = isRespawn,
+                        handshakeDone = { handshakeDone.get() },
+                        onEvent = onEvent,
+                    )
+                ) {
+                    is ShellHelperLauncher.LaunchOutcome.Failed -> {
                         if (!handshakeDone.get()) {
-                            launchErrRef.compareAndSet(null, formatShellError(context, launch))
+                            launchErrRef.compareAndSet(null, launch.message)
                             runCatching { ctlSrv.close() }
                             runCatching { pcmSrv.close() }
                         }
                     }
-                    is WirelessAdbShellClient.ShellResult.Ok -> {
-                        val out = launch.output.trim()
-                        if (out.isNotEmpty() && !handshakeDone.get()) {
-                            onEvent("无线调试点火输出：${out.take(120)}")
-                        }
+                    is ShellHelperLauncher.LaunchOutcome.Launched -> {
+                        launch.handle?.let { h -> launchHandleSlot.attach(h) }
                     }
                 }
-            }, "shell-adb-ignite").apply {
+            }, "shell-helper-ignite-${launcher.authMethod.id}").apply {
                 isDaemon = true
                 start()
             }
@@ -305,6 +353,7 @@ class ShellCaptureBackend(
             if (!readyLatch.await(6_000L, TimeUnit.MILLISECONDS)) {
                 val launchErr = launchErrRef.get()
                 closeQuietly(localCtlSrv, localPcmSrv, localCtl, localPcm)
+                runCatching { launchHandleSlot.release() }
                 return ConnectResult.Failed(launchErr ?: locStr(R.string.shell_err_helper_timeout))
             }
             val launchErr = launchErrRef.get()
@@ -313,10 +362,12 @@ class ShellCaptureBackend(
             val pcm = pcmRef.get()
             if (launchErr != null) {
                 closeQuietly(localCtlSrv, localPcmSrv, ctlPair?.first, pcm)
+                runCatching { launchHandleSlot.release() }
                 return ConnectResult.Failed(launchErr)
             }
             if (acceptErr != null || ctlPair == null || pcm == null) {
                 closeQuietly(localCtlSrv, localPcmSrv, ctlPair?.first, pcm)
+                runCatching { launchHandleSlot.release() }
                 return ConnectResult.Failed(acceptErr ?: locStr(R.string.shell_err_helper_handshake))
             }
             handshakeDone.set(true)
@@ -350,12 +401,14 @@ class ShellCaptureBackend(
                 is CommandOutcome.Ok -> startOutcome.response
                 is CommandOutcome.Rejected -> {
                     closeQuietly(null, null, ctl, pcm)
+                    runCatching { launchHandleSlot.release() }
                     return ConnectResult.Failed(
                         startOutcome.response.error.ifBlank { locStr(R.string.shell_err_helper_start_failed) },
                     )
                 }
                 is CommandOutcome.Timeout, is CommandOutcome.Disconnected -> {
                     closeQuietly(null, null, ctl, pcm)
+                    runCatching { launchHandleSlot.release() }
                     return ConnectResult.Failed(locStr(R.string.shell_err_helper_no_response))
                 }
             }
@@ -369,7 +422,7 @@ class ShellCaptureBackend(
                     AudioCaptureBackend.LocalMuteHandling.SYSTEM_ROUTE_LOOPBACK
                 },
             )
-            val statusLine = resp.status.ifBlank { "内置无线调试无感采集已启动" }
+            val statusLine = resp.status.ifBlank { "无感音频采集已启动" }
             ConnectResult.Ok(
                 ctlSocket = ctl,
                 pcmSocket = pcm,
@@ -377,9 +430,11 @@ class ShellCaptureBackend(
                 ctlReader = reader,
                 muteHandling = muteHandling,
                 statusLine = statusLine,
+                launchHandle = launchHandleSlot,
             )
         } catch (e: Exception) {
             closeQuietly(localCtlSrv, localPcmSrv, localCtl, localPcm)
+            runCatching { launchHandleSlot.release() }
             ConnectResult.Failed(
                 "${locStr(R.string.shell_err_helper_start_failed)}: ${e.message ?: e.javaClass.simpleName}",
             )
@@ -387,30 +442,42 @@ class ShellCaptureBackend(
     }
 
     private fun installTransport(connected: ConnectResult.Ok) {
+        val oldHandle: ShellHelperLauncher.ActiveHandle?
         synchronized(controlLock) {
             ctlSocket = connected.ctlSocket
             pcmSocket = connected.pcmSocket
             ctlWriter = connected.ctlWriter
             ctlReader = connected.ctlReader
+            oldHandle = activeLaunchHandle
+            activeLaunchHandle = connected.launchHandle
+        }
+        if (oldHandle != null && oldHandle !== connected.launchHandle) {
+            runCatching { oldHandle.release() }
         }
     }
 
     private fun closeTransportAndServers() {
         val oldPcm: Socket?
         val oldCtl: Socket?
+        val oldHandle: ShellHelperLauncher.ActiveHandle?
         synchronized(controlLock) {
             oldPcm = pcmSocket
             oldCtl = ctlSocket
+            oldHandle = activeLaunchHandle
             pcmSocket = null
             ctlSocket = null
             ctlWriter = null
             ctlReader = null
+            activeLaunchHandle = null
         }
         val oldPcmSrv = pcmServer
         val oldCtlSrv = ctlServer
         pcmServer = null
         ctlServer = null
         closeQuietly(oldCtlSrv, oldPcmSrv, oldCtl, oldPcm)
+        if (oldHandle != null) {
+            runCatching { oldHandle.release() }
+        }
     }
 
     private fun startHeartbeatThread(gen: Long, onFatalError: (String) -> Unit) {
@@ -540,6 +607,7 @@ class ShellCaptureBackend(
                 }
                 if (reconnected is ConnectResult.Ok) {
                     closeQuietly(null, null, reconnected.ctlSocket, reconnected.pcmSocket)
+                    runCatching { reconnected.launchHandle?.release() }
                     return
                 }
                 val failMsg = (reconnected as? ConnectResult.Failed)?.message ?: "unknown"

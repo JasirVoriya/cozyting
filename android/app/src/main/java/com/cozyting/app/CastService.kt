@@ -31,6 +31,7 @@ import com.cozyting.app.capture.MediaProjectionBackend
 import com.cozyting.app.capture.PcmProbe
 import com.cozyting.app.capture.PrefsTargetAppStore
 import com.cozyting.app.capture.ProjectionSessionPolicy
+import com.cozyting.app.capture.ShellAuthMethod
 import com.cozyting.app.capture.TargetAppSelection
 import com.cozyting.app.capture.shell.PairingNotificationGuide
 import com.cozyting.app.capture.shell.ShellCaptureBackend
@@ -101,6 +102,7 @@ class CastService : Service() {
         const val EXTRA_LOCAL_MUTE_POLICY = "local_mute_policy"
         const val EXTRA_CAPTURE_ENGINE = "capture_engine" // "standard" | "wireless_debug"
         const val EXTRA_CAPTURE_SCOPE = "capture_scope" // "single_app" | "global_media"
+        const val EXTRA_SHELL_AUTH_METHOD = "shell_auth_method" // "wireless_debug" | "shizuku" | "root"
         const val EXTRA_STOP_SOURCE = "stop_source"
         const val STOP_SOURCE_MAIN_UI = CastStopDiagnostics.SOURCE_MAIN_UI
         const val STOP_SOURCE_QUICK_PANEL = CastStopDiagnostics.SOURCE_QUICK_PANEL
@@ -123,6 +125,7 @@ class CastService : Service() {
         @Volatile var source = "silent"
         @Volatile var activeEngineMode: CaptureEngineMode = CaptureEngineMode.STANDARD
         @Volatile var activeScopeMode: CaptureScopeMode = CaptureScopeMode.SINGLE_APP
+        @Volatile var activeShellAuthMethod: ShellAuthMethod = ShellAuthMethod.WIRELESS_DEBUG
         @Volatile var targetPackage: String = ""
         @Volatile var targetLabel: String = ""
         @Volatile var targetAutoDetected: Boolean = false
@@ -470,6 +473,9 @@ class CastService : Service() {
         val requestedScope = CaptureScopeMode.fromId(
             intent?.getStringExtra(EXTRA_CAPTURE_SCOPE) ?: settingsStore.captureScopeMode.id,
         )
+        val requestedShellAuth = ShellAuthMethod.fromId(
+            intent?.getStringExtra(EXTRA_SHELL_AUTH_METHOD) ?: settingsStore.shellAuthMethod.id,
+        )
         val policyArgEarly = intent?.getStringExtra(EXTRA_LOCAL_MUTE_POLICY).orEmpty()
         activeKeepLocalOutput = policyArgEarly == "keep_local"
         activeEngineMode = if (source == "app") requestedEngine else CaptureEngineMode.STANDARD
@@ -478,6 +484,7 @@ class CastService : Service() {
         } else {
             CaptureScopeMode.SINGLE_APP
         }
+        activeShellAuthMethod = requestedShellAuth
         val ips = intent?.getStringExtra(EXTRA_IPS).orEmpty()
         val initialIps = parseIps(ips)
         if (!running.get()) {
@@ -1082,6 +1089,7 @@ class CastService : Service() {
                     context = applicationContext,
                     isSessionRunning = { running.get() },
                     onEvent = { event(it) },
+                    authMethod = activeShellAuthMethod,
                 )
             }
         }

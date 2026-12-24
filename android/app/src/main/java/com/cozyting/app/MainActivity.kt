@@ -56,10 +56,13 @@ import com.cozyting.app.capture.LaunchableApp
 import com.cozyting.app.capture.LaunchableAppCatalog
 import com.cozyting.app.capture.ManualSourceSwitchPolicy
 import com.cozyting.app.capture.PrefsTargetAppStore
+import com.cozyting.app.capture.ShellAuthMethod
 import com.cozyting.app.capture.TargetAppSelection
 import com.cozyting.app.capture.shell.PairingNotificationGuide
+import com.cozyting.app.capture.shell.ShizukuAuthClient
 import com.cozyting.app.capture.shell.WirelessAdbShellClient
 import com.cozyting.app.capture.shell.WirelessDebugGuideActivity
+import rikka.shizuku.Shizuku
 import com.cozyting.app.cast.ActiveMediaSessionSelector
 import com.cozyting.app.cast.CastProtocol
 import com.cozyting.app.cast.CastRouteSelection
@@ -104,6 +107,8 @@ class MainActivity : Activity() {
         NONE,
         REENABLE_WIRELESS_DEBUG,
         REPAIR_CERT_UNTRUSTED,
+        SHIZUKU_RECOVERY,
+        ROOT_RECOVERY,
     }
 
     companion object {
@@ -114,26 +119,45 @@ class MainActivity : Activity() {
         private const val AUTO_DISCOVER_COOLDOWN_MS = 30_000L
         private const val ACTION_ALERT_DURATION_MS = 7_000L
 
-        internal fun classifyWirelessRecovery(failMessage: String): WirelessRecoveryKind {
+        internal fun classifyWirelessRecovery(
+            failMessage: String,
+            authMethod: ShellAuthMethod = ShellAuthMethod.WIRELESS_DEBUG,
+        ): WirelessRecoveryKind {
             if (failMessage.isBlank()) return WirelessRecoveryKind.NONE
+            if (failMessage.contains("Shizuku", ignoreCase = true) ||
+                (authMethod == ShellAuthMethod.SHIZUKU && isGenericShellCaptureError(failMessage))
+            ) {
+                return WirelessRecoveryKind.SHIZUKU_RECOVERY
+            }
+            if (failMessage.contains("Root", ignoreCase = true) ||
+                failMessage.contains("su ", ignoreCase = true) ||
+                failMessage.contains("（su）") ||
+                failMessage.contains("(su)", ignoreCase = true) ||
+                (authMethod == ShellAuthMethod.ROOT && isGenericShellCaptureError(failMessage))
+            ) {
+                return WirelessRecoveryKind.ROOT_RECOVERY
+            }
             if (isWirelessCertUntrustedMessage(failMessage)) {
                 return WirelessRecoveryKind.REPAIR_CERT_UNTRUSTED
             }
             val isWirelessError = failMessage.contains("无线调试") ||
                 failMessage.contains("无线 ADB", ignoreCase = true) ||
-                failMessage.contains("无感采集") ||
                 failMessage.contains("Wireless Debugging", ignoreCase = true) ||
                 failMessage.contains("Wireless ADB", ignoreCase = true) ||
-                failMessage.contains("Silent Capture", ignoreCase = true) ||
                 failMessage.contains("ワイヤレスデバッグ") ||
                 failMessage.contains("ワイヤレス ADB", ignoreCase = true) ||
-                failMessage.contains("サイレントキャプチャ")
+                isGenericShellCaptureError(failMessage)
             return if (isWirelessError) {
                 WirelessRecoveryKind.REENABLE_WIRELESS_DEBUG
             } else {
                 WirelessRecoveryKind.NONE
             }
         }
+
+        private fun isGenericShellCaptureError(failMessage: String): Boolean =
+            failMessage.contains("无感采集") ||
+                failMessage.contains("Silent Capture", ignoreCase = true) ||
+                failMessage.contains("サイレントキャプチャ")
 
         private fun isWirelessCertUntrustedMessage(failMessage: String): Boolean {
             if (WirelessAdbShellClient.containsCertUntrustedMarker(failMessage)) return true
@@ -144,6 +168,21 @@ class MainActivity : Activity() {
     }
 
     private val main = Handler(Looper.getMainLooper())
+    private var pendingShizukuRetrySpeakers: Set<String>? = null
+    private val shizukuPermListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+        if (requestCode == ShizukuAuthClient.REQ_SHIZUKU_PERMISSION) {
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                val pending = pendingShizukuRetrySpeakers
+                pendingShizukuRetrySpeakers = null
+                if (grantResult == PackageManager.PERMISSION_GRANTED && !pending.isNullOrEmpty()) {
+                    retrySpeakersAfterModeChange(pending)
+                } else if (grantResult != PackageManager.PERMISSION_GRANTED) {
+                    showActionAlert(getString(R.string.settings_shizuku_toast_denied))
+                }
+            }
+        }
+    }
     private lateinit var store: PrefsTargetAppStore
     private lateinit var deviceStore: PrefsDiscoveredDeviceStore
     private lateinit var settingsStore: PrefsCastSettingsStore
@@ -370,6 +409,7 @@ class MainActivity : Activity() {
         ).also { it.start() }
         main.postDelayed(refreshRunnable, 1000)
         AppUpdateManager.addListener(updateCheckListener)
+        ShizukuAuthClient.addPermissionResultListener(shizukuPermListener)
         if (intent?.getBooleanExtra("ui_preview", false) != true) {
             main.postDelayed(autoUpdateCheckRunnable, 1500)
         }
@@ -378,6 +418,8 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         AppUpdateManager.removeListener(updateCheckListener)
+        ShizukuAuthClient.removePermissionResultListener(shizukuPermListener)
+        pendingShizukuRetrySpeakers = null
         main.removeCallbacks(autoUpdateCheckRunnable)
         main.removeCallbacks(hideTransientStatusRunnable)
         runCatching { latencyPopup?.dismiss() }
@@ -2230,18 +2272,31 @@ class MainActivity : Activity() {
         val appMode = settingsStore.sourceMode != "silent"
         val requestedEngine = settingsStore.captureEngineMode
         val requestedScope = settingsStore.captureScopeMode
+        val requestedShellAuth = settingsStore.shellAuthMethod
+        val shizukuSnap = if (appMode &&
+            requestedEngine == CaptureEngineMode.WIRELESS_DEBUG &&
+            requestedShellAuth == ShellAuthMethod.SHIZUKU
+        ) {
+            ShizukuAuthClient.queryStatus(this)
+        } else {
+            null
+        }
         val validation = if (appMode) {
             CaptureEngineCapabilities.forSdkInt(Build.VERSION.SDK_INT).validate(
                 requestedEngine = requestedEngine,
                 requestedScope = requestedScope,
                 hasPairedCertificate = PairingNotificationGuide.keyStore(this).isPaired(),
                 keepLocalOutput = settingsStore.keepLocalOutput,
+                shellAuthMethod = requestedShellAuth,
+                shizukuBinderReady = shizukuSnap?.binderReady == true,
+                shizukuPermissionGranted = shizukuSnap?.permissionGranted == true,
             )
         } else {
             CaptureEngineCapabilities.ValidationResult.Allowed(
                 effectiveEngine = CaptureEngineMode.STANDARD,
                 effectiveScope = CaptureScopeMode.SINGLE_APP,
                 usesTrueSingleAppMute = false,
+                effectiveAuthMethod = requestedShellAuth,
             )
         }
         if (validation is CaptureEngineCapabilities.ValidationResult.Rejected) {
@@ -2249,7 +2304,7 @@ class MainActivity : Activity() {
             showActionAlert(localizedReason)
             routeState = CastRouteSelection.selectThisDevice(routeState).state
             renderDevices()
-            showWirelessPrecheckGuideDialog(speakerIds, localizedReason)
+            showWirelessPrecheckGuideDialog(speakerIds, localizedReason, rejectionCode = validation.code)
             return
         }
         val allowed = validation as CaptureEngineCapabilities.ValidationResult.Allowed
@@ -2302,6 +2357,7 @@ class MainActivity : Activity() {
             )
             .putExtra(CastService.EXTRA_CAPTURE_ENGINE, allowed.effectiveEngine.id)
             .putExtra(CastService.EXTRA_CAPTURE_SCOPE, allowed.effectiveScope.id)
+            .putExtra(CastService.EXTRA_SHELL_AUTH_METHOD, allowed.effectiveAuthMethod.id)
         clearStatusBanner()
         if (appMode && allowed.effectiveEngine == CaptureEngineMode.WIRELESS_DEBUG) {
             // 无感模式：零 MediaProjection 弹窗、直接启动 mediaPlayback 前台服务
@@ -2347,6 +2403,7 @@ class MainActivity : Activity() {
         speakerIds: Set<String>,
         reasonZh: String,
         allowInPreview: Boolean = false,
+        rejectionCode: CaptureEngineCapabilities.RejectionCode? = null,
     ) {
         if (isFinishing || isDestroyed) return
         if (!allowInPreview && intent?.getBooleanExtra("ui_preview", false) == true) return
@@ -2355,6 +2412,69 @@ class MainActivity : Activity() {
         val paired = PairingNotificationGuide.keyStore(this).isPaired()
 
         wirelessPromptDialog = when {
+            rejectionCode == CaptureEngineCapabilities.RejectionCode.SHIZUKU_PERMISSION_REQUIRED -> {
+                UiComponents.showStyleBDialog(
+                    activity = this,
+                    palette = palette,
+                    title = getString(R.string.shizuku_dialog_need_perm_title),
+                    message = reasonZh,
+                    footnote = getString(R.string.shizuku_dialog_need_perm_footnote),
+                    primaryLabel = getString(R.string.shizuku_dialog_request_perm),
+                    onPrimary = {
+                        pendingShizukuRetrySpeakers = speakerIds
+                        if (!ShizukuAuthClient.requestPermission(ShizukuAuthClient.REQ_SHIZUKU_PERMISSION)) {
+                            pendingShizukuRetrySpeakers = null
+                            startActivityForResult(Intent(this, SettingsActivity::class.java), REQ_SETTINGS)
+                        }
+                    },
+                    secondaryLabel = getString(R.string.wireless_dialog_use_standard_first),
+                    onSecondary = {
+                        settingsStore.captureEngineMode = CaptureEngineMode.STANDARD
+                        retrySpeakersAfterModeChange(speakerIds)
+                    },
+                    tertiaryLabel = getString(R.string.shell_dialog_open_settings),
+                    onTertiary = {
+                        startActivityForResult(Intent(this, SettingsActivity::class.java), REQ_SETTINGS)
+                    },
+                    onDismissed = { wirelessPromptDialog = null },
+                )
+            }
+            rejectionCode == CaptureEngineCapabilities.RejectionCode.SHIZUKU_UNAVAILABLE -> {
+                val installed = ShizukuAuthClient.isShizukuInstalled(this)
+                UiComponents.showStyleBDialog(
+                    activity = this,
+                    palette = palette,
+                    title = getString(R.string.shizuku_dialog_unavailable_title),
+                    message = reasonZh,
+                    footnote = getString(R.string.shizuku_dialog_unavailable_footnote),
+                    primaryLabel = if (installed) {
+                        getString(R.string.shizuku_dialog_open_app)
+                    } else {
+                        getString(R.string.shell_dialog_open_settings)
+                    },
+                    onPrimary = {
+                        if (!installed || !ShizukuAuthClient.openShizukuApp(this)) {
+                            startActivityForResult(Intent(this, SettingsActivity::class.java), REQ_SETTINGS)
+                        }
+                    },
+                    secondaryLabel = getString(R.string.wireless_dialog_use_standard_first),
+                    onSecondary = {
+                        settingsStore.captureEngineMode = CaptureEngineMode.STANDARD
+                        retrySpeakersAfterModeChange(speakerIds)
+                    },
+                    tertiaryLabel = if (installed) {
+                        getString(R.string.shell_dialog_open_settings)
+                    } else {
+                        getString(R.string.common_cancel)
+                    },
+                    onTertiary = {
+                        if (installed) {
+                            startActivityForResult(Intent(this, SettingsActivity::class.java), REQ_SETTINGS)
+                        }
+                    },
+                    onDismissed = { wirelessPromptDialog = null },
+                )
+            }
             !caps.supportsWirelessDebugEngine -> {
                 UiComponents.showStyleBDialog(
                     activity = this,
@@ -2468,12 +2588,83 @@ class MainActivity : Activity() {
         if (!allowInPreview && intent?.getBooleanExtra("ui_preview", false) == true) return
         if (settingsStore.captureEngineMode != CaptureEngineMode.WIRELESS_DEBUG) return
         if (failMessage == lastPromptedWirelessError) return
-        val recoveryKind = classifyWirelessRecovery(failMessage)
+        val recoveryKind = classifyWirelessRecovery(failMessage, settingsStore.shellAuthMethod)
         if (recoveryKind == WirelessRecoveryKind.NONE) return
         lastPromptedWirelessError = failMessage
 
         runCatching { wirelessPromptDialog?.dismiss() }
         wirelessPromptDialog = when (recoveryKind) {
+            WirelessRecoveryKind.SHIZUKU_RECOVERY -> {
+                val snap = ShizukuAuthClient.queryStatus(this)
+                val needPerm = snap.status == ShizukuAuthClient.Status.PERMISSION_REQUIRED
+                val installed = snap.status != ShizukuAuthClient.Status.NOT_INSTALLED
+                UiComponents.showStyleBDialog(
+                    activity = this,
+                    palette = palette,
+                    title = getString(
+                        if (needPerm) R.string.shizuku_dialog_need_perm_title else R.string.shizuku_dialog_unavailable_title,
+                    ),
+                    message = failMessage,
+                    footnote = getString(
+                        if (needPerm) R.string.shizuku_dialog_need_perm_footnote else R.string.shizuku_dialog_unavailable_footnote,
+                    ),
+                    primaryLabel = when {
+                        needPerm -> getString(R.string.shizuku_dialog_request_perm)
+                        installed -> getString(R.string.shizuku_dialog_open_app)
+                        else -> getString(R.string.shell_dialog_open_settings)
+                    },
+                    onPrimary = {
+                        CastService.lastFailMessage = ""
+                        when {
+                            needPerm -> {
+                                if (!ShizukuAuthClient.requestPermission(ShizukuAuthClient.REQ_SHIZUKU_PERMISSION)) {
+                                    startActivityForResult(Intent(this, SettingsActivity::class.java), REQ_SETTINGS)
+                                }
+                            }
+                            installed -> {
+                                if (!ShizukuAuthClient.openShizukuApp(this)) {
+                                    startActivityForResult(Intent(this, SettingsActivity::class.java), REQ_SETTINGS)
+                                }
+                            }
+                            else -> startActivityForResult(Intent(this, SettingsActivity::class.java), REQ_SETTINGS)
+                        }
+                    },
+                    secondaryLabel = getString(R.string.shell_dialog_open_settings),
+                    onSecondary = {
+                        CastService.lastFailMessage = ""
+                        startActivityForResult(Intent(this, SettingsActivity::class.java), REQ_SETTINGS)
+                    },
+                    tertiaryLabel = getString(R.string.wireless_dialog_switch_standard),
+                    onTertiary = {
+                        CastService.lastFailMessage = ""
+                        settingsStore.captureEngineMode = CaptureEngineMode.STANDARD
+                        refreshTargetFromStore()
+                        showTransientStatus(getString(R.string.main_status_switched_standard))
+                    },
+                    onDismissed = { wirelessPromptDialog = null },
+                )
+            }
+            WirelessRecoveryKind.ROOT_RECOVERY -> UiComponents.showStyleBDialog(
+                activity = this,
+                palette = palette,
+                title = getString(R.string.root_dialog_recovery_title),
+                message = failMessage,
+                footnote = getString(R.string.root_dialog_recovery_footnote),
+                primaryLabel = getString(R.string.shell_dialog_open_settings),
+                onPrimary = {
+                    CastService.lastFailMessage = ""
+                    startActivityForResult(Intent(this, SettingsActivity::class.java), REQ_SETTINGS)
+                },
+                secondaryLabel = getString(R.string.wireless_dialog_switch_standard),
+                onSecondary = {
+                    CastService.lastFailMessage = ""
+                    settingsStore.captureEngineMode = CaptureEngineMode.STANDARD
+                    refreshTargetFromStore()
+                    showTransientStatus(getString(R.string.main_status_switched_standard))
+                },
+                tertiaryLabel = getString(R.string.common_cancel),
+                onDismissed = { wirelessPromptDialog = null },
+            )
             WirelessRecoveryKind.REPAIR_CERT_UNTRUSTED -> UiComponents.showStyleBDialog(
                 activity = this,
                 palette = palette,

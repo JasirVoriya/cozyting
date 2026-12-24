@@ -17,12 +17,13 @@
     <!-- 仅用于应用内下载并完成 SHA-256 + 签名证书双重校验后调起系统安装器升级 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <!-- 包可见性：仅声明可启动 MAIN/LAUNCHER；不申请 QUERY_ALL_PACKAGES -->
+    <!-- 包可见性：声明可启动 MAIN/LAUNCHER 及可选 Shizuku 管理器检测；不申请 QUERY_ALL_PACKAGES -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <package android:name="moe.shizuku.privileged.api" />
     </queries>
 
     <application

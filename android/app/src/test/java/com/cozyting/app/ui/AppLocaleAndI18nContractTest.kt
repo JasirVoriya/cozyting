@@ -370,6 +370,12 @@ class AppLocaleAndI18nContractTest {
         val langs = listOf(AppLanguage.ZH_CN, AppLanguage.EN, AppLanguage.JA)
         val keysToCheck = listOf(
             R.string.settings_capture_engine_sub,
+            R.string.settings_shell_auth_title,
+            R.string.settings_shell_auth_hint_wireless,
+            R.string.settings_shell_auth_hint_shizuku,
+            R.string.settings_shell_auth_hint_root,
+            R.string.settings_shizuku_title,
+            R.string.settings_root_title,
             R.string.wireless_dialog_need_pair_footnote,
             R.string.wireless_dialog_recovery_footnote,
             R.string.guide_tip_3,
