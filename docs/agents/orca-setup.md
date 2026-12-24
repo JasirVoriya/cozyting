@@ -13,7 +13,7 @@ GitHub Webhook（issues / issue_comment / pull_request）
       └─ 按角色转发到 3 个 Orca Bot 的专属 webhook.call URL（不托管任何 GitHub App 私钥）
   → 本机 Orca（3 个独立新建 Bot，全部设 --results-to chat）
       ├─ cozyting-triage     → 分诊 / 查重 / 复发 / 合并回写（orca-role-helper.py）/ 受控派单
-      ├─ cozyting-developer  → 独立 worktree 修 bug 或低风险 UX 优化，走 A 档开 PR
+      ├─ cozyting-developer  → 独立 worktree 修 bug、低风险 UX 优化或 compatibility_doc 兼容矩阵登记，走 A 档开 PR
       └─ cozyting-reviewer   → 调 check-pr-gate.py 确定性判定 CI 与安全闸门，合规自动 Merge，否则挂 Needs you
 ```
 
@@ -47,9 +47,10 @@ GitHub Webhook（issues / issue_comment / pull_request）
    python3 scripts/webhook-router/orca-role-helper.py pr-merged-writeback --pr <pr_number> --issues "<refs_issues 逗号分隔>"
    完成后在聊天给出简短结果，不要额外用 AI 改写评论内容。
 2. issue_triage / issue_comment_triage：按 docs/agents/triage.md 执行过滤、查重、打标、公开说明与分层收口：
-   - 明确 bug（category: "bug"）或低风险体验优化（category: "product_ux"）且不触及开发前禁区：先写临时 JSON 到 ~/.config/cozyting/webhook-router/state/handoffs/，再调用
+   - 明确 bug（category: "bug"）、低风险体验优化（category: "product_ux"）或证据充分的设备兼容实测登记（category: "compatibility_doc"，scope_paths 非空且仅限 docs/COMPATIBILITY.md 和/或 docs/MIPLAY_SPEAKERS.md，并在 summary/acceptance_criteria 中附脱敏后的拟改表格行草案），且不触及开发前禁区：先写临时 JSON 到 ~/.config/cozyting/webhook-router/state/handoffs/，再调用
      python3 scripts/webhook-router/orca-role-helper.py dispatch-handoff --file <path> --issue <issue_number> --delivery <delivery_id>
      （严禁绕过该脚本直接触发开发）。
+   - 缺少关键字段（发送端型号/OS 版本、音箱型号、采集模式或明确结果）的兼容上报：不派单，补打仓库已有标签并在 Issue 礼貌追问缺失项。
    - 高影响产品/架构决策：保持 Issue Open，并在 Orca 创建一个 Item 设置为 Needs you（含可选按钮）提醒维护者拍板。
 3. 禁止改代码、推代码、开 PR、合并或关闭未修复的真实 bug。
 ```
@@ -69,8 +70,8 @@ GitHub Webhook（issues / issue_comment / pull_request）
 
 执行步骤：
 1. 开工前做防重检查（是否已有对应 Open PR 或开工备注）。
-2. 严格按 AGENTS.md 第 0.3 节在 .worktrees/ 独立 worktree 中从最新 origin/main 开分支改动、跑必要单测、做隐私与多语言/三端核对。
-3. 仅走 A 档开 PR（默认正文写 Fixes #<id>）；禁止自审、禁止自合。完成后在 Orca Item 中附上 PR 链接。
+2. 严格按 AGENTS.md 第 0.3 节在 .worktrees/ 独立 worktree 中从最新 origin/main 开分支改动、跑必要单测、做隐私与多语言/三端核对；若为 category: "compatibility_doc"，仅改 docs/COMPATIBILITY.md 和/或 docs/MIPLAY_SPEAKERS.md，核对去重、诚实测试边界与既有表格格式/排序。
+3. 仅走 A 档开 PR（默认正文写 Fixes #<id>；compatibility_doc 纯文档 PR 将走 reviewer 的 no_checks 自动合并路径）；禁止自审、禁止自合。完成后在 Orca Item 中附上 PR 链接。
 ```
 
 ### 3. `cozyting-reviewer`

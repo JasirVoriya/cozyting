@@ -68,6 +68,13 @@ DEV_HANDOFF_FORBIDDEN_PREFIXES = (
     "scripts/",
 )
 DEV_HANDOFF_FORBIDDEN_FILENAMES = SAFETY_GATE_FILENAMES
+ALLOWED_HANDOFF_CATEGORIES = ("bug", "product_ux", "compatibility_doc")
+COMPATIBILITY_DOC_ALLOWED_PATHS = frozenset(
+    {
+        "docs/COMPATIBILITY.md",
+        "docs/MIPLAY_SPEAKERS.md",
+    }
+)
 MAX_HANDOFF_BYTES = 64 * 1024
 
 
@@ -172,7 +179,7 @@ def validate_triage_handoff(
         return False, "issue_number_mismatch"
 
     category = str(raw.get("category") or "").strip()
-    if category not in ("bug", "product_ux"):
+    if category not in ALLOWED_HANDOFF_CATEGORIES:
         return False, f"unsupported_category_{category or 'empty'}"
 
     if raw.get("touches_dev_forbidden_gate") is not False:
@@ -218,6 +225,13 @@ def validate_triage_handoff(
             if any(sub in lower for sub in SAFETY_GATE_SUBSTRINGS):
                 return False, f"forbidden_scope_credential:{norm}"
             scope_paths.append(norm[:200])
+
+    if category == "compatibility_doc":
+        if not scope_paths:
+            return False, "compatibility_doc_empty_scope_paths"
+        for norm in scope_paths:
+            if norm not in COMPATIBILITY_DOC_ALLOWED_PATHS:
+                return False, f"compatibility_doc_forbidden_scope:{norm}"
 
     return True, {
         "action": "dispatch_developer",
