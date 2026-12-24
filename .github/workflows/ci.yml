@@ -82,7 +82,7 @@ jobs:
           if echo "${CHANGED}" | grep -Eq '^(Cargo\.(toml|lock)|core/|cli/|\.github/workflows/ci\.yml)'; then
             RUST="true"
           fi
-          if echo "${CHANGED}" | grep -Eq '^(Cargo\.(toml|lock)|core/|android/|scripts/|\.github/workflows/ci\.yml)'; then
+          if echo "${CHANGED}" | grep -Eq '^(Cargo\.(toml|lock)|core/|android/|scripts/(build-debug|build-release|ui-preview|verify-acceptance-apk)\.sh|\.github/workflows/ci\.yml)'; then
             ANDROID="true"
           fi
           if echo "${CHANGED}" | grep -Eq '^(Cargo\.(toml|lock)|core/|apple/|scripts/(build-macos|package-macos-dmg)\.sh|\.github/workflows/ci\.yml)'; then
@@ -195,16 +195,56 @@ jobs:
         run: |
           SDKMANAGER="$(ls -d "${ANDROID_HOME}"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)"
           yes | "${SDKMANAGER}" --licenses >/dev/null || true
-          "${SDKMANAGER}" "platforms;android-36" "build-tools;36.0.0"
+          for attempt in 1 2 3; do
+            if "${SDKMANAGER}" "platforms;android-36" "build-tools;36.0.0"; then
+              break
+            fi
+            if [ "${attempt}" -eq 3 ]; then
+              echo "sdkmanager failed after 3 attempts" >&2
+              exit 1
+            fi
+            echo "sdkmanager attempt ${attempt} failed; retrying in 10s..." >&2
+            sleep 10
+          done
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v6
+
+      - name: Compute Robolectric SDK cache key
+        id: robolectric-key
+        run: |
+          SDK_SIG="$( {
+            grep -E 'robolectric' android/app/build.gradle.kts || true
+            grep -rohE 'sdk[[:space:]]*=[[:space:]]*\[[^]]*\]' android/app/src/test 2>/dev/null | sort -u || true
+          } | sha256sum | awk '{print $1}' )"
+          echo "hash=${SDK_SIG}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Robolectric Android SDKs
+        id: robolectric-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-sdks-v1-${{ steps.robolectric-key.outputs.hash }}
+          restore-keys: |
+            robolectric-sdks-v1-
 
       - name: Run Android standardDebug unit tests, Lint (NewApi fatal) and Debug APK build
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon :app:testStandardDebugUnitTest :app:lintStandardDebug :app:assembleStandardDebug
+          LOG_FILE="${RUNNER_TEMP:-/tmp}/android-gradle-ci.log"
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon :app:testStandardDebugUnitTest :app:lintStandardDebug :app:assembleStandardDebug 2>&1 | tee "${LOG_FILE}"; then
+              break
+            fi
+            if [ "${attempt}" -lt 3 ] && grep -q 'MavenArtifactFetcher' "${LOG_FILE}"; then
+              echo "Detected transient Robolectric MavenArtifactFetcher error (attempt ${attempt}/3); retrying in 10s..." >&2
+              find "${HOME}/.m2/repository/org/robolectric" -name '*.tmp' -delete 2>/dev/null || true
+              sleep 10
+            else
+              exit 1
+            fi
+          done
 
       - name: Upload standard debug APK artifact
         uses: actions/upload-artifact@v7
