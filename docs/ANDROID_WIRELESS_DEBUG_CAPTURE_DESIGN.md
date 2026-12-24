@@ -1,7 +1,7 @@
 # Android 免投屏感音频采集引擎设计方案（内置无线调试直连 · 零外部 App 依赖）
 
-> **状态：待实现 · 架构参考方案（Proposed / Not Implemented）**
-> 本文档沉淀「消除每次投屏授权弹窗」、「消除系统常驻『正在投屏』提示」与「Android 13+ 真单 App 本机静音」的技术调研结论与后续开发蓝图。采用**单 App 内置无线调试直连**路线（不要求用户安装 Shizuku 等第三方提权工具）。所有未在真机实测验证的 ROM 兼容行为（状态栏隐私绿点、隐藏 API 签名差异、单 App 环回静音、无线调试配对交互、DRM 音源边界）均须按第八节验收清单实测后，方可写入 [COMPATIBILITY.md](COMPATIBILITY.md)。
+> **状态：已实现主力无线调试直连，并已扩展可选 Shizuku (`UserService`) 与 Root (`su`) 点火通道**
+> 本文档沉淀「消除每次投屏授权弹窗」、「消除系统常驻『正在投屏』提示」与「Android 13+ 真单 App 本机静音」的技术方案。默认仍采用**单 App 内置无线调试直连**（免 Root、零外部 App 依赖）；同时针对开热点联网、频繁切换 Wi-Fi 与 Root 环境隐藏场景，提供可插拔的 **Shizuku (`UserService`)** 与 **Root (`su`)** 点火通道（100% 复用同一套 `127.0.0.1` 环回 + 256-bit Token 音频采集与 `AudioPolicy` 链路，按 `Process.myUid()` 自动适配 `com.android.shell` 与 `root` 归属上下文）。所有未在真机实测验证的 ROM 兼容行为均须实测后如实写入 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
 ---
 
@@ -24,7 +24,8 @@
 | --- | --- | :---: | :---: | --- |
 | **内置无线调试直连 `app_process` 音频采集（本方案）** | ✅ **主力演进路线** | **无** | **无**（Android 11+） | App 内置轻量无线 ADB 客户端（mDNS + SPAKE2/TLS 1.3），通过无线调试直接以 `com.android.shell`（`uid 2000`）拉起本应用内置音频采集 Helper，**用户只装一个 App、无需额外安装 Shizuku**；且 MiPlay 本身为纯局域网 Wi-Fi 场景，天然满足无线调试联网前提 |
 | **现有 `MediaProjection` + `AudioPlaybackCapture`** | ✅ **默认开箱即用兜底** | 有 | 有 | 无需开启开发者选项、兼容 Android 10–16 与所有标准环境，保持默认可用 |
-| **外部 Shizuku 框架托管 `UserService`** | ❌ **不作为主线引入** | **无** | **无**（Android 11+） | 底层同样是无线调试拉起 `uid 2000` 进程，但强依赖用户额外安装配置第二个 App，且与内置无线调试并存会导致两套 IPC/引导/依赖双倍维护，收益不匹配 |
+| **外部 Shizuku 框架托管 `UserService`** | ✅ **可选授权通道（#61）** | **无** | **无**（Android 11+） | 作为可插拔点火器接入（纯 Java/Kotlin AAR、零 `.so`），`UserService` 仅作极薄桥接并复用同一 `127.0.0.1` Token 音频采集会话；一次授权重启前保持可用，解决开热点/切网关闭无线调试的痛点 |
+| **Root（标准 `su` 点火 `app_process`）** | ✅ **可选授权通道（#61）** | **无** | **无**（Android 11+） | 零第三方 Root SDK，通过标准 `su -c` 拉起同一 `ShellAudioHelperMain`（适配 `uid=0` 归属 `"root"`），免开开发者选项与无线调试，满足 Magisk / KernelSU / APatch 环境隐藏需求 |
 | **虚拟 DLNA / QPlay 音频渲染器（DMR）** | 📌 **远期补充参考** | **无** | **无** | 天然单 App 隔离且无二次重采，但仅支持自带 DLNA/QPlay 的音乐 App，不满足「通吃所有 App」 |
 | **局域网多协议网桥（AirPlay 2 / DLNA）** | 📌 **远期保留方案** | **无** | **无** | 见 [AIRPLAY_BRIDGE_DESIGN.md](AIRPLAY_BRIDGE_DESIGN.md)，依赖局域网常驻主机，不满足「纯手机单机」 |
 | **无障碍服务自动点击授权弹窗** | ❌ **已排除** | 闪现 | **仍有** | 无法消除「正在投屏」提示，Android 14+ 安全窗口易拦截，且无障碍权限过重 |

@@ -150,6 +150,15 @@
     <string name="wireless_dialog_repair_in_guide">去配置向导重新配对</string>
     <string name="wireless_dialog_open_wireless_debug">去开启无线调试</string>
     <string name="wireless_dialog_switch_standard">切回兼容模式（旧机投屏）</string>
+    <string name="shizuku_dialog_need_perm_title">需要授予 Shizuku 权限</string>
+    <string name="shizuku_dialog_need_perm_footnote">Shizuku 一次授权后，在手机重启前无需保持「无线调试」开启，适合开热点给音箱联网或频繁切网的场景。</string>
+    <string name="shizuku_dialog_request_perm">立即授予 Shizuku 权限</string>
+    <string name="shizuku_dialog_unavailable_title">Shizuku 服务未就绪</string>
+    <string name="shizuku_dialog_unavailable_footnote">请先安装并启动 Shizuku 服务，或前往设置切换为「无线调试」/「Root」授权，也可改用兼容模式（旧机投屏）。</string>
+    <string name="shizuku_dialog_open_app">打开 Shizuku</string>
+    <string name="root_dialog_recovery_title">Root 授权启动失败</string>
+    <string name="root_dialog_recovery_footnote">提示：请在 Magisk / KernelSU / APatch 中为窝爱听授予超级用户（Root）权限后重试；也可在设置中切换为 Shizuku 或无线调试授权。</string>
+    <string name="shell_dialog_open_settings">前往设置切换授权方式</string>
 
     <!-- Protocol & Capture Engine -->
     <string name="protocol_desc_supported">协议 %1$s</string>
@@ -158,11 +167,16 @@
     <string name="engine_wireless_debug">无感模式（推荐）</string>
     <string name="scope_single_app">单 App 隔离</string>
     <string name="scope_global_media">全局媒体（显式）</string>
+    <string name="shell_auth_wireless_debug">无线调试</string>
+    <string name="shell_auth_shizuku">Shizuku</string>
+    <string name="shell_auth_root">Root</string>
     <string name="engine_tier_api33">Android 13+：推荐无感模式 · 免投屏弹窗 · 支持单 App 隔离与独立静音</string>
     <string name="engine_tier_api30">Android 11–12：可用无感模式 · 免投屏弹窗 · 仅支持显式全局媒体（不支持单 App 隔离）</string>
     <string name="engine_tier_api29">Android 10：不支持无感模式，请使用兼容模式（旧机投屏）</string>
     <string name="engine_reject_api29">当前系统为 Android 10（API %1$d），不支持无感采集，请在设置中使用「兼容模式（旧机投屏）」</string>
     <string name="engine_reject_unpaired">内置无线调试尚未完成首次配对，请按 5 步向导开启无障碍自动配对并打开无线调试（也支持通知栏长按输入兜底）</string>
+    <string name="engine_reject_shizuku_unavailable">未检测到运行中的 Shizuku 服务，请先启动 Shizuku，或在设置中切换其他授权方式</string>
+    <string name="engine_reject_shizuku_permission">Shizuku 服务已运行但尚未向窝爱听授权，请授权后再试</string>
     <string name="engine_reject_single_app_api30">Android 11–12（API %1$d）不支持 shell 单 App 隔离（Fail-Closed 已拒绝静默退化）；请在设置中显式切换为「全局媒体」或改用「兼容模式（旧机投屏）」</string>
     <string name="capture_layers_hint">选定 App 决定 UID 过滤。系统录屏/捕获授权框只负责授权；其中的测试音源或其它选项不会自动改写本 App 的 UID。</string>
 
@@ -175,16 +189,45 @@
 
     <string name="settings_section_cast">投送与系统权限</string>
     <string name="settings_capture_engine_title">采集引擎</string>
-    <string name="settings_capture_engine_sub">优先使用无感模式（免投屏弹窗）；但离开 Wi-Fi、切换网络或重启后系统会关闭无线调试。若经常离家换网或手机不支持，可改用兼容模式（旧机投屏）。</string>
+    <string name="settings_capture_engine_sub">优先使用无感模式（免投屏弹窗），支持无线调试（离开 Wi-Fi 或重启需重开开关）、Shizuku 与 Root 授权；若手机不支持，可改用兼容模式（旧机投屏）。</string>
     <string name="settings_wireless_unsupported_hint">当前系统不支持无感采集，请切换到「兼容模式（旧机投屏）」。</string>
     <string name="settings_capture_scope_title">捕获范围</string>
     <string name="settings_scope_api30_hint">提示：Android 11–12 不支持 shell 单 App 隔离（Fail-Closed 会拒绝启动），请选择「全局媒体（显式）」或改用「兼容模式（旧机投屏）」。</string>
     <string name="settings_scope_global_media_hint">提示：已关闭单 App 隔离，将捕获本机所有媒体音频（短视频、游戏等其他应用的声音也会一并投送）。</string>
+    <string name="settings_shell_auth_title">无感授权方式</string>
+    <string name="settings_shell_auth_hint_wireless">零第三方依赖；离开 Wi-Fi、切网或重启后系统会关闭无线调试，重开开关即可（无需重配）。</string>
+    <string name="settings_shell_auth_hint_shizuku">一次授权在手机重启前持续可用，开热点给音箱联网或切换 Wi-Fi 时无需反复开启无线调试。</string>
+    <string name="settings_shell_auth_hint_root">直接经 su 提权启动采集，免开开发者选项与无线调试（兼容 Magisk / KernelSU / APatch）。</string>
     <string name="settings_wireless_pair_title">无线调试配对</string>
     <string name="settings_wireless_pair_sub_done">点此查看向导、测试连接或清除配对</string>
     <string name="settings_wireless_pair_sub_todo">首次需 5 步配对，无需连接电脑</string>
     <string name="settings_wireless_paired">已配对</string>
     <string name="settings_wireless_unpaired">未配对</string>
+    <string name="settings_shizuku_title">Shizuku 授权</string>
+    <string name="settings_shizuku_status_granted_adb">已授权 (ADB)</string>
+    <string name="settings_shizuku_status_granted_root">已授权 (Root)</string>
+    <string name="settings_shizuku_status_need_perm">未授权</string>
+    <string name="settings_shizuku_status_not_running">未运行</string>
+    <string name="settings_shizuku_status_not_installed">未安装</string>
+    <string name="settings_shizuku_sub_granted">Shizuku 服务运行中，可直接无感投送</string>
+    <string name="settings_shizuku_sub_need_perm">Shizuku 已运行，点此一键授予权限</string>
+    <string name="settings_shizuku_sub_not_running">已安装 Shizuku，点此打开并启动服务</string>
+    <string name="settings_shizuku_sub_not_installed">请先安装并启动 Shizuku（或使用 Sui）</string>
+    <string name="settings_shizuku_toast_not_installed">未检测到已安装的 Shizuku 应用，请先安装并启动 Shizuku 服务</string>
+    <string name="settings_shizuku_toast_granted">Shizuku 授权已就绪</string>
+    <string name="settings_shizuku_toast_denied">Shizuku 授权未通过，可在 Shizuku 应用中管理权限</string>
+    <string name="settings_root_title">Root 权限测试</string>
+    <string name="settings_root_badge_idle">点击测试</string>
+    <string name="settings_root_badge_testing">测试中…</string>
+    <string name="settings_root_badge_granted">已就绪</string>
+    <string name="settings_root_badge_failed">未就绪</string>
+    <string name="settings_root_sub_idle">仅在点击测试或开始投送时请求 su，不静默弹窗</string>
+    <string name="settings_root_sub_testing">正在通过 su 验证 Root 权限…</string>
+    <string name="settings_root_sub_granted">已通过 su 验证（uid=0），可直接无感投送</string>
+    <string name="settings_root_sub_denied">Root 授权被拒绝，请在 Root 管理器中放行窝爱听</string>
+    <string name="settings_root_sub_not_found">未检测到可用的 su 命令（如使用 KernelSU 请先在管理器中授权）</string>
+    <string name="settings_root_sub_timeout">等待 Root 授权响应超时，请重试</string>
+    <string name="settings_root_sub_error">Root 验证失败：%1$s</string>
 
     <string name="settings_local_mute_title">投送时手机静音</string>
     <string name="settings_local_mute_sub_single">仅静音当前投送的音乐 App，其他 App 照常发声（实际效果以 ROM 为准）</string>
@@ -581,6 +624,17 @@
     <string name="shell_err_pcm_stream_lost">无感采集音频流意外中断（%1$s），已安全停止投送（建议将系统省电策略设为「无限制」）</string>
     <string name="shell_event_helper_reconnecting">检测到无感采集 Helper 断开，正在尝试自动恢复…</string>
     <string name="shell_event_helper_recovered">无感采集 Helper 已自动恢复，投送继续</string>
+    <string name="shell_event_launching_wireless">正在经内置无线调试（127.0.0.1:%1$d）启动无感采集引擎…</string>
+    <string name="shell_event_launching_shizuku">正在经 Shizuku 启动无感采集引擎…</string>
+    <string name="shell_event_launching_root">正在经 Root（su）启动无感采集引擎…</string>
+    <string name="shell_err_shizuku_not_installed">未安装 Shizuku 应用，请先安装并启动 Shizuku，或在设置中切换授权方式</string>
+    <string name="shell_err_shizuku_not_running">Shizuku 服务未运行，请先打开 Shizuku 启动服务后再试</string>
+    <string name="shell_err_shizuku_no_permission">尚未授予 Shizuku 权限，请授权后再试</string>
+    <string name="shell_err_shizuku_bind_failed">Shizuku 服务启动失败：%1$s</string>
+    <string name="shell_err_root_not_found">未检测到可用的 su 命令（Root 不可用；KernelSU 用户请先在管理器中授权窝爱听）</string>
+    <string name="shell_err_root_denied">Root（su）授权被拒绝，请在 Root 管理器中允许窝爱听使用超级用户权限</string>
+    <string name="shell_err_root_timeout">等待 Root（su）授权响应超时，请检查 Root 管理器弹窗后重试</string>
+    <string name="shell_err_root_failed">Root（su）启动无感采集失败：%1$s</string>
 
     <!-- Runtime Log Viewer -->
     <string name="title_log_viewer">运行日志</string>

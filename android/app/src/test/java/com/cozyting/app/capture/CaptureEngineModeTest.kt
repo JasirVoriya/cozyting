@@ -98,4 +98,94 @@ class CaptureEngineModeTest {
         ) as CaptureEngineCapabilities.ValidationResult.Allowed
         assertFalse(pairedKeepLocal.usesTrueSingleAppMute)
     }
+
+    @Test
+    fun shellAuthMethodFromIdDefaultsToWirelessDebug() {
+        assertEquals(ShellAuthMethod.WIRELESS_DEBUG, ShellAuthMethod.fromId(null))
+        assertEquals(ShellAuthMethod.WIRELESS_DEBUG, ShellAuthMethod.fromId(""))
+        assertEquals(ShellAuthMethod.WIRELESS_DEBUG, ShellAuthMethod.fromId("unknown"))
+        assertEquals(ShellAuthMethod.SHIZUKU, ShellAuthMethod.fromId("shizuku"))
+        assertEquals(ShellAuthMethod.SHIZUKU, ShellAuthMethod.fromId("SHIZUKU"))
+        assertEquals(ShellAuthMethod.ROOT, ShellAuthMethod.fromId("root"))
+    }
+
+    @Test
+    fun shizukuAuthValidatesBinderAndPermissionWithoutRequiringWirelessPairing() {
+        val caps = CaptureEngineCapabilities.forSdkInt(34)
+
+        val noBinder = caps.validate(
+            requestedEngine = CaptureEngineMode.WIRELESS_DEBUG,
+            requestedScope = CaptureScopeMode.SINGLE_APP,
+            hasPairedCertificate = false,
+            keepLocalOutput = false,
+            shellAuthMethod = ShellAuthMethod.SHIZUKU,
+            shizukuBinderReady = false,
+            shizukuPermissionGranted = false,
+        ) as CaptureEngineCapabilities.ValidationResult.Rejected
+        assertEquals(CaptureEngineCapabilities.RejectionCode.SHIZUKU_UNAVAILABLE, noBinder.code)
+
+        val noPerm = caps.validate(
+            requestedEngine = CaptureEngineMode.WIRELESS_DEBUG,
+            requestedScope = CaptureScopeMode.SINGLE_APP,
+            hasPairedCertificate = false,
+            keepLocalOutput = false,
+            shellAuthMethod = ShellAuthMethod.SHIZUKU,
+            shizukuBinderReady = true,
+            shizukuPermissionGranted = false,
+        ) as CaptureEngineCapabilities.ValidationResult.Rejected
+        assertEquals(CaptureEngineCapabilities.RejectionCode.SHIZUKU_PERMISSION_REQUIRED, noPerm.code)
+
+        val granted = caps.validate(
+            requestedEngine = CaptureEngineMode.WIRELESS_DEBUG,
+            requestedScope = CaptureScopeMode.SINGLE_APP,
+            hasPairedCertificate = false,
+            keepLocalOutput = false,
+            shellAuthMethod = ShellAuthMethod.SHIZUKU,
+            shizukuBinderReady = true,
+            shizukuPermissionGranted = true,
+        ) as CaptureEngineCapabilities.ValidationResult.Allowed
+        assertEquals(ShellAuthMethod.SHIZUKU, granted.effectiveAuthMethod)
+        assertTrue(granted.usesTrueSingleAppMute)
+    }
+
+    @Test
+    fun rootAuthAllowsLaunchWithoutWirelessPairingAndKeepsApiAndScopeFailClosed() {
+        val api29 = CaptureEngineCapabilities.forSdkInt(29).validate(
+            requestedEngine = CaptureEngineMode.WIRELESS_DEBUG,
+            requestedScope = CaptureScopeMode.SINGLE_APP,
+            hasPairedCertificate = false,
+            keepLocalOutput = false,
+            shellAuthMethod = ShellAuthMethod.ROOT,
+        ) as CaptureEngineCapabilities.ValidationResult.Rejected
+        assertEquals(CaptureEngineCapabilities.RejectionCode.API29_UNSUPPORTED, api29.code)
+
+        val api31Single = CaptureEngineCapabilities.forSdkInt(31).validate(
+            requestedEngine = CaptureEngineMode.WIRELESS_DEBUG,
+            requestedScope = CaptureScopeMode.SINGLE_APP,
+            hasPairedCertificate = false,
+            keepLocalOutput = false,
+            shellAuthMethod = ShellAuthMethod.ROOT,
+        ) as CaptureEngineCapabilities.ValidationResult.Rejected
+        assertEquals(CaptureEngineCapabilities.RejectionCode.SINGLE_APP_API30_UNSUPPORTED, api31Single.code)
+
+        val api31Global = CaptureEngineCapabilities.forSdkInt(31).validate(
+            requestedEngine = CaptureEngineMode.WIRELESS_DEBUG,
+            requestedScope = CaptureScopeMode.GLOBAL_MEDIA,
+            hasPairedCertificate = false,
+            keepLocalOutput = false,
+            shellAuthMethod = ShellAuthMethod.ROOT,
+        ) as CaptureEngineCapabilities.ValidationResult.Allowed
+        assertEquals(ShellAuthMethod.ROOT, api31Global.effectiveAuthMethod)
+        assertFalse(api31Global.usesTrueSingleAppMute)
+
+        val api34Single = CaptureEngineCapabilities.forSdkInt(34).validate(
+            requestedEngine = CaptureEngineMode.WIRELESS_DEBUG,
+            requestedScope = CaptureScopeMode.SINGLE_APP,
+            hasPairedCertificate = false,
+            keepLocalOutput = false,
+            shellAuthMethod = ShellAuthMethod.ROOT,
+        ) as CaptureEngineCapabilities.ValidationResult.Allowed
+        assertEquals(ShellAuthMethod.ROOT, api34Single.effectiveAuthMethod)
+        assertTrue(api34Single.usesTrueSingleAppMute)
+    }
 }

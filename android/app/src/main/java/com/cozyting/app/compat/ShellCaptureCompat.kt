@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.AttributionSource
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
 import android.media.AudioRecord
 import android.net.ssl.SSLSockets
 import android.os.Build
@@ -90,35 +91,51 @@ object ShellCaptureCompat {
         baseFlags or PendingIntent.FLAG_IMMUTABLE
 
     /**
-     * 在 `app_process`（`uid=2000`）中构造归属包名为 `com.android.shell` 的 Context。
+     * 按当前特权进程 UID 映射 AOSP `AppOpsService` / `AudioFlinger` 认可的归属包名：
+     * - `uid == 0`（`ROOT_UID`，Root `su` 或 Shizuku Root 模式）→ `"root"`；
+     * - 其他（`uid == 2000` `SHELL_UID`，内置无线调试或 Shizuku ADB 模式）→ `"com.android.shell"`。
+     */
+    fun privilegedPackageNameForUid(uid: Int): String =
+        if (uid == Process.ROOT_UID) "root" else "com.android.shell"
+
+    /**
+     * 在特权 Helper 进程（`uid=2000` 或 `uid=0`）中构造归属包名与当前 UID 一致的 Context。
      *
      * Android 13–17 上 `ActivityThread.systemMain().getSystemContext()` 默认 `opPackageName = "android"`
-     * （对应 `uid=1000`），直接传给 `AudioRecord` 会被 `AudioFlinger` 以 `EX_SECURITY (invalid attr uid=2000 packageName=android)` 拒绝。
+     * （对应 `uid=1000`），直接传给 `AudioRecord` 会被 `AudioFlinger` 以
+     * `EX_SECURITY (invalid attr uid=... packageName=android)` 拒绝；同理 `uid=0` 传 `"com.android.shell"`
+     * 也会与 `uid=2000` 归属冲突，必须归属为 `"root"`。
      */
     fun wrapAsShellContext(systemContext: Context): Context {
-        val base = runCatching {
-            systemContext.createPackageContext("com.android.shell", Context.CONTEXT_IGNORE_SECURITY)
-        }.getOrDefault(systemContext)
+        val uid = Process.myUid()
+        val pkgName = privilegedPackageNameForUid(uid)
+        val base = if (pkgName == "com.android.shell") {
+            runCatching {
+                systemContext.createPackageContext("com.android.shell", Context.CONTEXT_IGNORE_SECURITY)
+            }.getOrDefault(systemContext)
+        } else {
+            systemContext
+        }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            wrapAsShellContextApi31(base)
+            wrapAsShellContextApi31(base, uid, pkgName)
         } else {
             object : ContextWrapper(base) {
-                override fun getPackageName(): String = "com.android.shell"
-                override fun getOpPackageName(): String = "com.android.shell"
+                override fun getPackageName(): String = pkgName
+                override fun getOpPackageName(): String = pkgName
                 override fun getApplicationContext(): Context = this
             }
         }
     }
 
     @RequiresApi(Build.VERSION_CODES.S)
-    private fun wrapAsShellContextApi31(base: Context): Context {
-        val shellAttr = AttributionSource.Builder(Process.myUid())
-            .setPackageName("com.android.shell")
+    private fun wrapAsShellContextApi31(base: Context, uid: Int, pkgName: String): Context {
+        val attr = AttributionSource.Builder(uid)
+            .setPackageName(pkgName)
             .build()
         return object : ContextWrapper(base) {
-            override fun getPackageName(): String = "com.android.shell"
-            override fun getOpPackageName(): String = "com.android.shell"
-            override fun getAttributionSource(): AttributionSource = shellAttr
+            override fun getPackageName(): String = pkgName
+            override fun getOpPackageName(): String = pkgName
+            override fun getAttributionSource(): AttributionSource = attr
             override fun getApplicationContext(): Context = this
         }
     }
@@ -133,5 +150,22 @@ object ShellCaptureCompat {
     @RequiresApi(Build.VERSION_CODES.S)
     private fun applyRecordContextApi31(builder: AudioRecord.Builder, context: Context) {
         builder.setContext(context)
+    }
+
+    /** 检查指定包名是否已安装（按 API 33 隔离 `PackageInfoFlags`，保持 `minSdk=29` Lint 零告警）。 */
+    fun isPackageInstalled(context: Context, packageName: String): Boolean = runCatching {
+        val pm = context.packageManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            getPackageInfoApi33(pm, packageName)
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(packageName, 0)
+        }
+        true
+    }.getOrDefault(false)
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun getPackageInfoApi33(pm: PackageManager, packageName: String) {
+        pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0L))
     }
 }

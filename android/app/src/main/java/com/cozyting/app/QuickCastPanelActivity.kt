@@ -54,8 +54,10 @@ import com.cozyting.app.capture.LaunchableAppCatalog
 import com.cozyting.app.capture.ManualSourceSwitchPolicy
 import com.cozyting.app.capture.PackageIdentityLookup
 import com.cozyting.app.capture.PrefsTargetAppStore
+import com.cozyting.app.capture.ShellAuthMethod
 import com.cozyting.app.capture.TargetAppSelection
 import com.cozyting.app.capture.shell.PairingNotificationGuide
+import com.cozyting.app.capture.shell.ShizukuAuthClient
 import com.cozyting.app.capture.shell.WirelessDebugGuideActivity
 import com.cozyting.app.cast.CastRouteSelection
 import com.cozyting.app.cast.CastRouteSelection.Effect
@@ -1571,18 +1573,31 @@ class QuickCastPanelActivity : Activity() {
         stopRequested = false
         CastService.lastFailMessage = ""
         val appMode = settingsStore.sourceMode != "silent"
+        val requestedShellAuth = settingsStore.shellAuthMethod
+        val shizukuSnap = if (appMode &&
+            settingsStore.captureEngineMode == CaptureEngineMode.WIRELESS_DEBUG &&
+            requestedShellAuth == ShellAuthMethod.SHIZUKU
+        ) {
+            ShizukuAuthClient.queryStatus(this)
+        } else {
+            null
+        }
         val validation = if (appMode) {
             CaptureEngineCapabilities.forSdkInt(Build.VERSION.SDK_INT).validate(
                 requestedEngine = settingsStore.captureEngineMode,
                 requestedScope = settingsStore.captureScopeMode,
                 hasPairedCertificate = PairingNotificationGuide.keyStore(this).isPaired(),
                 keepLocalOutput = settingsStore.keepLocalOutput,
+                shellAuthMethod = requestedShellAuth,
+                shizukuBinderReady = shizukuSnap?.binderReady == true,
+                shizukuPermissionGranted = shizukuSnap?.permissionGranted == true,
             )
         } else {
             CaptureEngineCapabilities.ValidationResult.Allowed(
                 effectiveEngine = CaptureEngineMode.STANDARD,
                 effectiveScope = CaptureScopeMode.SINGLE_APP,
                 usesTrueSingleAppMute = false,
+                effectiveAuthMethod = requestedShellAuth,
             )
         }
         if (validation is CaptureEngineCapabilities.ValidationResult.Rejected) {
@@ -1590,7 +1605,19 @@ class QuickCastPanelActivity : Activity() {
             showAlert(localizedReason)
             routeState = CastRouteSelection.selectThisDevice(routeState).state
             renderDevices()
-            startActivity(Intent(this, WirelessDebugGuideActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            when (validation.code) {
+                CaptureEngineCapabilities.RejectionCode.SHIZUKU_PERMISSION_REQUIRED -> {
+                    if (!ShizukuAuthClient.requestPermission(ShizukuAuthClient.REQ_SHIZUKU_PERMISSION)) {
+                        startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                }
+                CaptureEngineCapabilities.RejectionCode.SHIZUKU_UNAVAILABLE -> {
+                    startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+                else -> {
+                    startActivity(Intent(this, WirelessDebugGuideActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
             return
         }
         val allowed = validation as CaptureEngineCapabilities.ValidationResult.Allowed
@@ -1639,6 +1666,7 @@ class QuickCastPanelActivity : Activity() {
             )
             .putExtra(CastService.EXTRA_CAPTURE_ENGINE, allowed.effectiveEngine.id)
             .putExtra(CastService.EXTRA_CAPTURE_SCOPE, allowed.effectiveScope.id)
+            .putExtra(CastService.EXTRA_SHELL_AUTH_METHOD, allowed.effectiveAuthMethod.id)
 
         if (appMode && allowed.effectiveEngine == CaptureEngineMode.WIRELESS_DEBUG) {
             castRequested = true

@@ -6,6 +6,7 @@ import android.os.Build
 import com.cozyting.app.R
 import com.cozyting.app.capture.CaptureEngineMode
 import com.cozyting.app.capture.CaptureScopeMode
+import com.cozyting.app.capture.ShellAuthMethod
 import com.cozyting.app.update.UpdateChannel
 import org.json.JSONObject
 
@@ -120,6 +121,11 @@ class PrefsCastSettingsStore(context: Context) {
     var captureScopeMode: CaptureScopeMode
         get() = CaptureScopeMode.fromId(prefs.getString(KEY_CAPTURE_SCOPE, CaptureScopeMode.SINGLE_APP.id))
         set(value) = prefs.edit().putString(KEY_CAPTURE_SCOPE, value.id).apply()
+
+    /** 无感模式授权点火方式：wireless_debug（默认内置无线调试）| shizuku | root。 */
+    var shellAuthMethod: ShellAuthMethod
+        get() = ShellAuthMethod.fromId(prefs.getString(KEY_SHELL_AUTH_METHOD, ShellAuthMethod.WIRELESS_DEBUG.id))
+        set(value) = prefs.edit().putString(KEY_SHELL_AUTH_METHOD, value.id).apply()
 
     /** 是否在启动时每 24 小时自动检查一次公开更新清单（默认开启，可一键关闭实现 100% 零外网请求）。 */
     var autoCheckUpdates: Boolean
@@ -243,6 +249,7 @@ class PrefsCastSettingsStore(context: Context) {
         private const val KEY_AUTH_MODE = "auth_mode"
         private const val KEY_CAPTURE_ENGINE = "capture_engine_mode"
         private const val KEY_CAPTURE_SCOPE = "capture_scope_mode"
+        private const val KEY_SHELL_AUTH_METHOD = "shell_auth_method"
         private const val KEY_UPDATE_AUTO_CHECK = "update_auto_check"
         private const val KEY_UPDATE_CHANNEL = "update_channel"
         private const val KEY_UPDATE_IGNORED_TAG = "update_ignored_tag"
