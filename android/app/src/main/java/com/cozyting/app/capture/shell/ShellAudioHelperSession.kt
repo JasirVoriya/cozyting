@@ -29,19 +29,66 @@ import java.util.concurrent.atomic.AtomicLong
  * 3. 心跳看门狗（`6.0s` 无 `ping` 或写阻塞超 `4.5s`）：立即反注册策略并结束本会话。
  */
 internal class ShellAudioHelperSession(
+    private val baseContext: Context? = null,
     private val onTerminal: (exitCode: Int) -> Unit = {},
 ) {
     companion object {
         private const val TAG = "MiPlayShellHelper"
 
-        fun bootstrapPrivilegedContext(): Context {
-            @Suppress("DEPRECATION")
-            if (Looper.getMainLooper() == null) {
-                Looper.prepareMainLooper()
+        /**
+         * 在特权进程（独立 `app_process` 或 Shizuku `UserService` 工作线程）中安全获取系统 `Context`：
+         * 1. 若调用方（如 Shizuku `UserService` 构造注入）已提供 `baseContext`，直接复用；
+         * 2. 否则优先复用进程内已有的 `ActivityThread.currentActivityThread().getSystemContext()`，
+         *    避免在无 `Looper` 的工作线程上重复调用 `ActivityThread.systemMain()` 触发 `Handler` 构造崩溃；
+         * 3. 仅当进程尚未初始化 `ActivityThread`（独立 `app_process` 冷启动）时，确保当前线程具备 `Looper`
+         *    后再调用 `ActivityThread.systemMain().getSystemContext()`。
+         */
+        internal fun <T : Any> resolveRawSystemContext(
+            providedContext: T?,
+            currentSystemContext: () -> T?,
+            hasMainLooper: () -> Boolean,
+            hasThreadLooper: () -> Boolean,
+            prepareMainLooper: () -> Unit,
+            prepareThreadLooper: () -> Unit,
+            createSystemMainContext: () -> T,
+        ): T {
+            if (providedContext != null) return providedContext
+            currentSystemContext()?.let { return it }
+            if (!hasMainLooper()) {
+                prepareMainLooper()
+            } else if (!hasThreadLooper()) {
+                prepareThreadLooper()
             }
-            val atCls = Class.forName("android.app.ActivityThread")
-            val systemMain = atCls.getMethod("systemMain").invoke(null)
-            val rawSystemCtx = atCls.getMethod("getSystemContext").invoke(systemMain) as Context
+            return createSystemMainContext()
+        }
+
+        fun bootstrapPrivilegedContext(baseContext: Context? = null): Context {
+            val rawSystemCtx = resolveRawSystemContext(
+                providedContext = baseContext,
+                currentSystemContext = {
+                    runCatching {
+                        val atCls = Class.forName("android.app.ActivityThread")
+                        val currentAt = atCls.getMethod("currentActivityThread").invoke(null)
+                        if (currentAt != null) {
+                            atCls.getMethod("getSystemContext").invoke(currentAt) as? Context
+                        } else {
+                            null
+                        }
+                    }.getOrNull()
+                },
+                hasMainLooper = { Looper.getMainLooper() != null },
+                hasThreadLooper = { Looper.myLooper() != null },
+                prepareMainLooper = {
+                    @Suppress("DEPRECATION")
+                    Looper.prepareMainLooper()
+                },
+                prepareThreadLooper = { Looper.prepare() },
+                createSystemMainContext = {
+                    val atCls = Class.forName("android.app.ActivityThread")
+                    val systemMain = atCls.getMethod("systemMain").invoke(null)
+                    atCls.getMethod("getSystemContext").invoke(systemMain) as Context
+                },
+            )
             return ShellCaptureCompat.wrapAsShellContext(rawSystemCtx)
         }
     }
@@ -64,7 +111,7 @@ internal class ShellAudioHelperSession(
             val pkg = ShellCaptureCompat.privilegedPackageNameForUid(uid)
             logInfo("starting uid=$uid pkg=$pkg ctlPort=$ctlPort pcmPort=$pcmPort")
             AudioPolicyReflector.ensureHiddenApiBypass()
-            val privilegedContext = bootstrapPrivilegedContext()
+            val privilegedContext = bootstrapPrivilegedContext(baseContext)
             connectAndServe(privilegedContext, ctlPort, pcmPort, tokenHex, tokenBytes)
         } catch (t: Throwable) {
             logError("fatal: ${t.message}", t)

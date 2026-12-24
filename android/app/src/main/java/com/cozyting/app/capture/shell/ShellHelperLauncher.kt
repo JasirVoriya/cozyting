@@ -174,7 +174,13 @@ object ShizukuHelperLauncher : ShellHelperLauncher {
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
                 if (binder != null && binder.pingBinder()) {
-                    serviceRef.set(IShellHelperService.Stub.asInterface(binder))
+                    val svc = IShellHelperService.Stub.asInterface(binder)
+                    serviceRef.set(svc)
+                    if (released.get()) {
+                        val stale = serviceRef.getAndSet(null)
+                        runCatching { stale?.destroy() }
+                        runCatching { Shizuku.unbindUserService(args, this, true) }
+                    }
                 } else {
                     connErrorRef.compareAndSet(null, "invalid binder")
                 }

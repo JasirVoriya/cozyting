@@ -65,6 +65,48 @@ class ShellCaptureBackend(
         }
     }
 
+    /**
+     * 点火伴生句柄的并发安全交接槽位：
+     * 解决点火线程晚于环回握手（或晚于失败/停止）才返回 [ShellHelperLauncher.ActiveHandle] 时的释放竞态。
+     * - 未释放时 `attach(handle)` 保存句柄，后续 `release()` 统一释放；
+     * - 若槽位已提前 `release()`（连接失败、取消或已停止），晚到的 `attach(handle)` 会立即释放该句柄，零泄漏。
+     */
+    internal class LaunchHandleSlot : ShellHelperLauncher.ActiveHandle {
+        private val lock = Any()
+        private var attached: ShellHelperLauncher.ActiveHandle? = null
+        private var released: Boolean = false
+
+        fun attach(handle: ShellHelperLauncher.ActiveHandle) {
+            val toRelease = synchronized(lock) {
+                if (released || attached != null) {
+                    handle
+                } else {
+                    attached = handle
+                    null
+                }
+            }
+            if (toRelease != null) {
+                runCatching { toRelease.release() }
+            }
+        }
+
+        override fun release() {
+            val toRelease = synchronized(lock) {
+                if (released) {
+                    null
+                } else {
+                    released = true
+                    val cur = attached
+                    attached = null
+                    cur
+                }
+            }
+            if (toRelease != null) {
+                runCatching { toRelease.release() }
+            }
+        }
+    }
+
     private sealed class CommandOutcome {
         data class Ok(val response: ShellCaptureProtocol.ParsedResponse) : CommandOutcome()
         data class Rejected(val response: ShellCaptureProtocol.ParsedResponse) : CommandOutcome()
@@ -119,15 +161,21 @@ class ShellCaptureBackend(
         currentUid = request.targetUid
         currentKeepLocal = request.keepLocalOutput
 
+        val startGen = sessionGen.incrementAndGet()
         return when (val connected = connectAndStartHelper(request, isRespawn = false)) {
             is ConnectResult.Ok -> {
-                val gen = sessionGen.incrementAndGet()
-                installTransport(connected)
-                active.set(true)
-                startHeartbeatThread(gen, onFatalError)
-                startPcmReaderThread(gen, connected.pcmSocket, onPcmFrame, onFatalError)
-                onEvent(connected.statusLine)
-                AudioCaptureBackend.StartResult.Started(connected.muteHandling, connected.statusLine)
+                if (!isSessionRunning() || sessionGen.get() != startGen) {
+                    closeQuietly(null, null, connected.ctlSocket, connected.pcmSocket)
+                    runCatching { connected.launchHandle?.release() }
+                    AudioCaptureBackend.StartResult.Failed("无感采集已取消")
+                } else {
+                    installTransport(connected)
+                    active.set(true)
+                    startHeartbeatThread(startGen, onFatalError)
+                    startPcmReaderThread(startGen, connected.pcmSocket, onPcmFrame, onFatalError)
+                    onEvent(connected.statusLine)
+                    AudioCaptureBackend.StartResult.Started(connected.muteHandling, connected.statusLine)
+                }
             }
             is ConnectResult.Failed -> {
                 stop()
@@ -223,7 +271,7 @@ class ShellCaptureBackend(
         var localPcmSrv: ServerSocket? = null
         var localCtl: Socket? = null
         var localPcm: Socket? = null
-        val launchHandleRef = AtomicReference<ShellHelperLauncher.ActiveHandle?>(null)
+        val launchHandleSlot = LaunchHandleSlot()
         return try {
             val loopback = InetAddress.getByName(ShellCaptureProtocol.LOOPBACK_HOST)
             val ctlSrv = ServerSocket(0, 2, loopback).apply { soTimeout = 7_000 }
@@ -294,11 +342,7 @@ class ShellCaptureBackend(
                         }
                     }
                     is ShellHelperLauncher.LaunchOutcome.Launched -> {
-                        launch.handle?.let { h ->
-                            if (!launchHandleRef.compareAndSet(null, h)) {
-                                runCatching { h.release() }
-                            }
-                        }
+                        launch.handle?.let { h -> launchHandleSlot.attach(h) }
                     }
                 }
             }, "shell-helper-ignite-${launcher.authMethod.id}").apply {
@@ -309,7 +353,7 @@ class ShellCaptureBackend(
             if (!readyLatch.await(6_000L, TimeUnit.MILLISECONDS)) {
                 val launchErr = launchErrRef.get()
                 closeQuietly(localCtlSrv, localPcmSrv, localCtl, localPcm)
-                runCatching { launchHandleRef.getAndSet(null)?.release() }
+                runCatching { launchHandleSlot.release() }
                 return ConnectResult.Failed(launchErr ?: locStr(R.string.shell_err_helper_timeout))
             }
             val launchErr = launchErrRef.get()
@@ -318,12 +362,12 @@ class ShellCaptureBackend(
             val pcm = pcmRef.get()
             if (launchErr != null) {
                 closeQuietly(localCtlSrv, localPcmSrv, ctlPair?.first, pcm)
-                runCatching { launchHandleRef.getAndSet(null)?.release() }
+                runCatching { launchHandleSlot.release() }
                 return ConnectResult.Failed(launchErr)
             }
             if (acceptErr != null || ctlPair == null || pcm == null) {
                 closeQuietly(localCtlSrv, localPcmSrv, ctlPair?.first, pcm)
-                runCatching { launchHandleRef.getAndSet(null)?.release() }
+                runCatching { launchHandleSlot.release() }
                 return ConnectResult.Failed(acceptErr ?: locStr(R.string.shell_err_helper_handshake))
             }
             handshakeDone.set(true)
@@ -357,14 +401,14 @@ class ShellCaptureBackend(
                 is CommandOutcome.Ok -> startOutcome.response
                 is CommandOutcome.Rejected -> {
                     closeQuietly(null, null, ctl, pcm)
-                    runCatching { launchHandleRef.getAndSet(null)?.release() }
+                    runCatching { launchHandleSlot.release() }
                     return ConnectResult.Failed(
                         startOutcome.response.error.ifBlank { locStr(R.string.shell_err_helper_start_failed) },
                     )
                 }
                 is CommandOutcome.Timeout, is CommandOutcome.Disconnected -> {
                     closeQuietly(null, null, ctl, pcm)
-                    runCatching { launchHandleRef.getAndSet(null)?.release() }
+                    runCatching { launchHandleSlot.release() }
                     return ConnectResult.Failed(locStr(R.string.shell_err_helper_no_response))
                 }
             }
@@ -386,11 +430,11 @@ class ShellCaptureBackend(
                 ctlReader = reader,
                 muteHandling = muteHandling,
                 statusLine = statusLine,
-                launchHandle = launchHandleRef.getAndSet(null),
+                launchHandle = launchHandleSlot,
             )
         } catch (e: Exception) {
             closeQuietly(localCtlSrv, localPcmSrv, localCtl, localPcm)
-            runCatching { launchHandleRef.getAndSet(null)?.release() }
+            runCatching { launchHandleSlot.release() }
             ConnectResult.Failed(
                 "${locStr(R.string.shell_err_helper_start_failed)}: ${e.message ?: e.javaClass.simpleName}",
             )
