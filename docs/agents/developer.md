@@ -19,5 +19,5 @@
 - **一律只走 A 档（开 PR），禁止 B 档直合 `main`**。
 - 对 GitHub 的**公开写操作**（推代码、开/改 PR、评论等）禁止使用维护者主号 `JasirVoriya`，只能用 `cozyting-developer`（只读查询不受此限）。公开操作必须是 `cozyting-developer[bot]`。若当前环境只能打出主号，不要代发公开写操作，改交本地分支/草稿并说明原因。
 - 不自己验收，也不合并。是否合并由验收角色 `cozyting-reviewer`（按其自动合并门槛）或人（`JasirVoriya`）决定；发版仅由人决定。
-- 不主动关闭真实 bug：PR 描述默认使用 `Refs #<id>` 关联；仅对纯文档或纯单测可 100% 证实、无需真机/发版验证的小修，经维护者或验收确认后可改用 `Fixes #<id>` 随合并自动关单。
+- 关联 Issue 与自动关单：PR 描述默认使用 `Fixes #<id>` 关联，确保 PR 合并到 `main` 后（无论由维护者还是验收 Bot 合并）自动以 `completed` 关闭对应 Issue；仅当本 PR 为部分改动、尚不能收口原单时，改用 `Related to #<id>`。开发角色本身不直接手动关闭未合并的 Issue。
 - GitHub App 的 `pull_requests:write` 挡不住自合，须靠本规则与 `Protect main` Ruleset（`Require a pull request before merging`，需 1 个 Approval，开发既不能直推也不能批准自己的 PR）一起约束。

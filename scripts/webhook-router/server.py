@@ -46,7 +46,9 @@ DEV_MENTION_RE = re.compile(
 REV_MENTION_RE = re.compile(
     r"(?:^|[\s(（\[【>])@cozyting-reviewer(?=$|[\s.,!?;:：，。！？)）\]】])"
 )
-REFS_ISSUE_RE = re.compile(r"(?i)\brefs\s+#(\d+)\b")
+REFS_ISSUE_RE = re.compile(
+    r"(?i)\b(?:fix(?:es|ed)?|clos(?:e|es|ed)|resolv(?:e|es|ed)|refs?)(?::[ \t]*|[ \t]+)#(\d+)\b"
+)
 
 # Deterministic safety-gate path prefixes / filenames that forbid auto-merge
 SAFETY_GATE_PREFIXES = (
@@ -506,7 +508,10 @@ def handle_pr_merged_writeback(
     refs_issues: list[int],
     logger: logging.Logger,
 ) -> None:
-    comment_body = f"已在 PR #{pr_number} 修复，预计包含在下一版本。"
+    comment_body = (
+        f"已在 PR #{pr_number} 合并修复，预计包含在下一版本。"
+        "如在新版本仍复现，欢迎直接留言重新开启。"
+    )
     for issue_num in refs_issues:
         issue_res = run_gh_as_role(
             cfg,
@@ -525,15 +530,19 @@ def handle_pr_merged_writeback(
         except json.JSONDecodeError:
             continue
 
-        if issue_data.get("state") != "open":
-            logger.info(
-                "Issue #%s is not open (state=%s); skipping writeback",
-                issue_num,
-                issue_data.get("state"),
-            )
-            continue
         if "pull_request" in issue_data:
             logger.info("Target #%s is a PR, not an issue; skipping writeback", issue_num)
+            continue
+
+        state = issue_data.get("state")
+        state_reason = issue_data.get("state_reason")
+        if state != "open" and state_reason != "completed":
+            logger.info(
+                "Issue #%s is already closed (state=%s, reason=%s); skipping writeback",
+                issue_num,
+                state,
+                state_reason,
+            )
             continue
 
         comments_res = run_gh_as_role(
@@ -552,37 +561,64 @@ def handle_pr_merged_writeback(
                 pass
         if already_posted:
             logger.info(
-                "Progress comment for PR #%s already present on issue #%s; skipping",
+                "Progress comment for PR #%s already present on issue #%s",
                 pr_number,
                 issue_num,
-            )
-            continue
-
-        post_res = run_gh_as_role(
-            cfg,
-            "triage",
-            [
-                "issue",
-                "comment",
-                str(issue_num),
-                "--repo",
-                cfg.github_repo,
-                "--body",
-                comment_body,
-            ],
-        )
-        if post_res.returncode == 0:
-            logger.info(
-                "Posted merge progress comment on issue #%s for PR #%s via cozyting-triage[bot]",
-                issue_num,
-                pr_number,
             )
         else:
-            logger.error(
-                "Failed to post progress comment on issue #%s (rc=%s)",
-                issue_num,
-                post_res.returncode,
+            post_res = run_gh_as_role(
+                cfg,
+                "triage",
+                [
+                    "issue",
+                    "comment",
+                    str(issue_num),
+                    "--repo",
+                    cfg.github_repo,
+                    "--body",
+                    comment_body,
+                ],
             )
+            if post_res.returncode == 0:
+                logger.info(
+                    "Posted merge progress comment on issue #%s for PR #%s via cozyting-triage[bot]",
+                    issue_num,
+                    pr_number,
+                )
+            else:
+                logger.error(
+                    "Failed to post progress comment on issue #%s (rc=%s)",
+                    issue_num,
+                    post_res.returncode,
+                )
+
+        if state == "open":
+            close_res = run_gh_as_role(
+                cfg,
+                "triage",
+                [
+                    "issue",
+                    "close",
+                    str(issue_num),
+                    "--repo",
+                    cfg.github_repo,
+                    "--reason",
+                    "completed",
+                ],
+            )
+            if close_res.returncode == 0:
+                logger.info(
+                    "Closed linked issue #%s as completed for merged PR #%s via cozyting-triage[bot]",
+                    issue_num,
+                    pr_number,
+                )
+            else:
+                logger.error(
+                    "Failed to close linked issue #%s for merged PR #%s (rc=%s)",
+                    issue_num,
+                    pr_number,
+                    close_res.returncode,
+                )
 
 
 def prepare_triage_handoff_dispatch(
