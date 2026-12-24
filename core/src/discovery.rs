@@ -194,12 +194,136 @@ pub fn parse_response(packet: &[u8], service: &str, src: Option<Ipv4Addr>) -> Ve
         .collect()
 }
 
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "ios"
+))]
+mod multicast_if {
+    use std::ffi::{c_int, c_void};
+    use std::net::{Ipv4Addr, UdpSocket};
+    use std::os::fd::AsRawFd;
+
+    const IPPROTO_IP: c_int = 0;
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const IP_MULTICAST_IF: c_int = 32;
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    const IP_MULTICAST_IF: c_int = 9;
+
+    extern "C" {
+        fn setsockopt(
+            socket: c_int,
+            level: c_int,
+            option_name: c_int,
+            option_value: *const c_void,
+            option_len: u32,
+        ) -> c_int;
+
+        #[cfg(test)]
+        fn getsockopt(
+            socket: c_int,
+            level: c_int,
+            option_name: c_int,
+            option_value: *mut c_void,
+            option_len: *mut u32,
+        ) -> c_int;
+    }
+
+    pub fn set_multicast_if_v4(sock: &UdpSocket, iface: Ipv4Addr) -> std::io::Result<()> {
+        let octets = iface.octets();
+        let rc = unsafe {
+            setsockopt(
+                sock.as_raw_fd(),
+                IPPROTO_IP,
+                IP_MULTICAST_IF,
+                octets.as_ptr() as *const c_void,
+                octets.len() as u32,
+            )
+        };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+
+    #[cfg(test)]
+    pub fn get_multicast_if_v4(sock: &UdpSocket) -> std::io::Result<Ipv4Addr> {
+        let mut octets = [0u8; 4];
+        let mut len = octets.len() as u32;
+        let rc = unsafe {
+            getsockopt(
+                sock.as_raw_fd(),
+                IPPROTO_IP,
+                IP_MULTICAST_IF,
+                octets.as_mut_ptr() as *mut c_void,
+                &mut len,
+            )
+        };
+        if rc == 0 && len == 4 {
+            Ok(Ipv4Addr::from(octets))
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    target_os = "ios"
+)))]
+mod multicast_if {
+    use std::net::{Ipv4Addr, UdpSocket};
+
+    pub fn set_multicast_if_v4(_sock: &UdpSocket, _iface: Ipv4Addr) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// 创建并配置 mDNS 浏览用 UDP 套接字：
+/// - 优先绑定传入的局域网本地 IPv4；若该地址因切网刚失效导致 `bind` 失败，自动回退 `0.0.0.0:0`；
+/// - 当绑定到具体本地 IPv4（非 `0.0.0.0`）时，显式设置 `IP_MULTICAST_IF`，避免 Wi-Fi + 蜂窝/VPN
+///   多网卡环境下组播查询包（`224.0.0.251:5353`）按系统默认路由走错出口接口；
+/// - 按 RFC 6762 §11 尽力将组播 TTL 设为 `255`。
+fn configure_browse_socket(local: Ipv4Addr) -> std::io::Result<(std::net::UdpSocket, Ipv4Addr)> {
+    use std::net::{SocketAddrV4, UdpSocket};
+    let (sock, bound_ip) = if !local.is_unspecified() {
+        match UdpSocket::bind(SocketAddrV4::new(local, 0)) {
+            Ok(s) => (s, local),
+            Err(e) => {
+                log::warn!("mDNS browse bind({local}) failed ({e}); falling back to 0.0.0.0");
+                (
+                    UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))?,
+                    Ipv4Addr::UNSPECIFIED,
+                )
+            }
+        }
+    } else {
+        (
+            UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))?,
+            Ipv4Addr::UNSPECIFIED,
+        )
+    };
+    if !bound_ip.is_unspecified() {
+        if let Err(e) = multicast_if::set_multicast_if_v4(&sock, bound_ip) {
+            log::warn!("mDNS set_multicast_if_v4({bound_ip}) failed: {e}");
+        }
+    }
+    let _ = sock.set_multicast_ttl_v4(255);
+    sock.set_read_timeout(Some(std::time::Duration::from_millis(300)))?;
+    Ok((sock, bound_ip))
+}
+
 /// 阻塞式浏览：在指定本地 IPv4 接口上发两轮查询并收集 `timeout` 时长。
 /// Android 上调用前必须持有 `WifiManager.MulticastLock`（Kotlin 侧负责）。
 pub fn browse(local: Ipv4Addr, timeout: std::time::Duration) -> crate::Result<Vec<Speaker>> {
-    use std::net::{SocketAddrV4, UdpSocket};
-    let sock = UdpSocket::bind(SocketAddrV4::new(local, 0))?;
-    sock.set_read_timeout(Some(std::time::Duration::from_millis(300)))?;
+    use std::net::SocketAddrV4;
+    let (sock, _bound_ip) = configure_browse_socket(local)?;
     for _ in 0..2 {
         for svc in [SERVICE_MI_CONNECT, SERVICE_LYRA] {
             sock.send_to(&build_ptr_query(svc), SocketAddrV4::new(MDNS_ADDR, MDNS_PORT))?;
@@ -298,5 +422,31 @@ mod tests {
             lyra.format_discover_line(ip),
             "192.0.2.182\tA1B2C3D4\tA1B2C3D4\t0\t_lyra-mdns._udp.local\t"
         );
+    }
+
+    #[test]
+    fn configure_browse_socket_sets_multicast_if_and_ttl_for_specific_local_ip() {
+        let (sock, bound_ip) = configure_browse_socket(Ipv4Addr::LOCALHOST).unwrap();
+        assert_eq!(bound_ip, Ipv4Addr::LOCALHOST);
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "macos",
+            target_os = "ios"
+        ))]
+        assert_eq!(
+            multicast_if::get_multicast_if_v4(&sock).unwrap(),
+            Ipv4Addr::LOCALHOST
+        );
+        assert_eq!(sock.multicast_ttl_v4().unwrap(), 255);
+    }
+
+    #[test]
+    fn configure_browse_socket_falls_back_when_local_ip_unavailable() {
+        // RFC 5737 TEST-NET-1 address not assigned to host falls back cleanly to 0.0.0.0
+        let unreachable_local = Ipv4Addr::new(192, 0, 2, 254);
+        let (sock, bound_ip) = configure_browse_socket(unreachable_local).unwrap();
+        assert_eq!(bound_ip, Ipv4Addr::UNSPECIFIED);
+        assert_eq!(sock.multicast_ttl_v4().unwrap(), 255);
     }
 }

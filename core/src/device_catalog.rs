@@ -305,6 +305,50 @@ pub fn should_query_mi_name(
     }
 }
 
+/// 手动刷新时挑选「mDNS 本次漏扫、且未处于活跃投送中」的缓存可投设备，用于只读 TCP 8899 探活。
+/// 若设备真实在线（例如路由器丢弃 mDNS 组播或手动添加 IP），探活成功后可刷新元数据并保留；
+/// 若设备真实离线，探活超时/失败后照常在后续合并阶段淘汰。
+pub fn cached_probe_candidates(
+    cached: &[Device],
+    seen_ids: &HashSet<String>,
+    active_cast_ids: &HashSet<&str>,
+) -> Vec<(Device, Ipv4Addr)> {
+    extract_cacheable_devices(cached, DEFAULT_CACHE_LIMIT)
+        .into_iter()
+        .filter(|d| !seen_ids.contains(&d.id) && !active_cast_ids.contains(d.id.as_str()))
+        .filter_map(|d| {
+            let ip = d.id.parse::<Ipv4Addr>().ok()?;
+            if ip.is_unspecified() {
+                return None;
+            }
+            Some((d, ip))
+        })
+        .collect()
+}
+
+/// 将只读 TCP 8899 `GET_DEVICE_INFO` 探活命中的缓存设备还原为本轮在线发现行。
+pub fn revive_cached_device_from_probe(
+    cached_device: &Device,
+    meta: &DeviceInfoMeta,
+) -> DiscoveredRow {
+    let mut device = cached_device.clone();
+    device.selected = false;
+    device.castable = true;
+    if device.protocol.is_none() {
+        device.protocol = Some(CastProtocol::MiPlay);
+    }
+    let mut row = DiscoveredRow {
+        log_line: format!("found (8899 probe): {} {}", device.id, device.name),
+        device,
+        advertises_miplay: true,
+        service: "tcp-8899-probe".to_string(),
+        apps: "[5]".to_string(),
+        visible_by_default: true,
+    };
+    apply_resolved_device_info(&mut row, Some(meta));
+    row
+}
+
 pub fn from_speaker(ip: Ipv4Addr, speaker: &Speaker) -> DiscoveredRow {
     let ip_s = ip.to_string();
     let name = speaker.display_name();
@@ -1409,5 +1453,80 @@ mod tests {
         let generic = state.set_speaker_checked("192.0.2.71", true);
         let generic_json = route_transition_to_json(&generic);
         assert!(generic_json.contains("\"reason_code\":\"not_castable\""));
+    }
+
+    #[test]
+    fn cached_probe_candidates_skips_seen_active_and_invalid_entries() {
+        let cached = vec![
+            Device::this_device(false),
+            Device {
+                id: "192.0.2.10".into(),
+                name: "Speaker Seen".into(),
+                kind: DeviceKind::Speaker,
+                castable: true,
+                selected: false,
+                detail: String::new(),
+                protocol: Some(CastProtocol::MiPlay),
+                name_from_device_info: true,
+                room_name: String::new(),
+                room_info_queried: true,
+            },
+            Device {
+                id: "192.0.2.11".into(),
+                name: "Speaker Active".into(),
+                kind: DeviceKind::Speaker,
+                castable: true,
+                selected: true,
+                detail: String::new(),
+                protocol: Some(CastProtocol::MiPlay),
+                name_from_device_info: true,
+                room_name: String::new(),
+                room_info_queried: true,
+            },
+            Device {
+                id: "192.0.2.12".into(),
+                name: "Speaker Missed".into(),
+                kind: DeviceKind::Speaker,
+                castable: true,
+                selected: false,
+                detail: String::new(),
+                protocol: Some(CastProtocol::MiPlay),
+                name_from_device_info: false,
+                room_name: String::new(),
+                room_info_queried: false,
+            },
+            Device {
+                id: "not-an-ip".into(),
+                name: "Bad".into(),
+                kind: DeviceKind::Speaker,
+                castable: true,
+                selected: false,
+                detail: String::new(),
+                protocol: Some(CastProtocol::MiPlay),
+                name_from_device_info: false,
+                room_name: String::new(),
+                room_info_queried: false,
+            },
+        ];
+        let seen = HashSet::from(["192.0.2.10".to_string()]);
+        let active = HashSet::from(["192.0.2.11"]);
+        let candidates = cached_probe_candidates(&cached, &seen, &active);
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].1, Ipv4Addr::new(192, 0, 2, 12));
+
+        let revived = revive_cached_device_from_probe(
+            &candidates[0].0,
+            &DeviceInfoMeta {
+                mi_name: Some("书房音箱".into()),
+                room_name: Some("书房".into()),
+            },
+        );
+        assert_eq!(revived.device.name, "书房音箱");
+        assert_eq!(revived.device.room_name, "书房");
+        assert!(revived.device.name_from_device_info);
+        assert!(revived.device.room_info_queried);
+        assert!(revived.device.castable);
+        assert!(!revived.device.selected);
+        assert!(revived.log_line.contains("8899 probe"));
     }
 }

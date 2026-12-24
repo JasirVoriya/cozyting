@@ -65,6 +65,7 @@ import com.cozyting.app.cast.CastProtocol
 import com.cozyting.app.cast.CastRouteSelection
 import com.cozyting.app.cast.CastRouteSelection.Effect
 import com.cozyting.app.cast.CastRouteSelection.Kind
+import com.cozyting.app.cast.LocalLanIpResolver
 import com.cozyting.app.cast.NowPlayingInfo
 import com.cozyting.app.cast.NowPlayingTracker
 import com.cozyting.app.cast.PrefsDiscoveredDeviceStore
@@ -2971,11 +2972,8 @@ class MainActivity : Activity() {
         startActivityForResult(Intent(this, AppPickerActivity::class.java), REQ_APP_PICKER)
     }
 
-    private fun localIp(): String {
-        val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        @Suppress("DEPRECATION") val ip = wm.connectionInfo.ipAddress
-        return if (ip == 0) "0.0.0.0" else "${ip and 0xff}.${ip shr 8 and 0xff}.${ip shr 16 and 0xff}.${ip shr 24 and 0xff}"
-    }
+    private fun resolveLocalIp(): LocalLanIpResolver.ResolvedIp =
+        LocalLanIpResolver.resolve(applicationContext)
 
     private fun discover(forceRefreshNames: Boolean = false) {
         if (discovering) return
@@ -2985,12 +2983,16 @@ class MainActivity : Activity() {
         Thread {
             val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
             val lock = wm.createMulticastLock("miplay-mdns").apply { setReferenceCounted(false); acquire() }
+            val resolvedIp = resolveLocalIp()
             val r = try {
-                NativeBridge.discoverJsonEx(localIp(), 3000, cachedJson, forceRefreshNames)
+                NativeBridge.discoverJsonEx(resolvedIp.ip, 3000, cachedJson, forceRefreshNames)
             } finally {
                 lock.release()
             }
-            AppLog.i(CastService.TAG, "discoverJsonEx(force=$forceRefreshNames): $r")
+            AppLog.i(
+                CastService.TAG,
+                "discoverJsonEx(force=$forceRefreshNames, local_ip=${resolvedIp.ip}/${resolvedIp.source}): $r",
+            )
             main.post {
                 discovering = false
                 stopRefreshSpinner()

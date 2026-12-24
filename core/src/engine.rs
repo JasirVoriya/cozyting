@@ -9,8 +9,9 @@
 use crate::clock::now_us;
 use crate::control::{fetch_device_info_meta, SourceIdentity};
 use crate::device_catalog::{
-    self, apply_resolved_device_info, coerce_auth_mode, discovered_result_to_json,
-    extract_cacheable_devices, merge_cached_and_discovered_with_options, parse_devices_json,
+    self, apply_resolved_device_info, cached_probe_candidates, coerce_auth_mode,
+    discovered_result_to_json, extract_cacheable_devices,
+    merge_cached_and_discovered_with_options, parse_devices_json, revive_cached_device_from_probe,
     should_query_mi_name, DEFAULT_CACHE_LIMIT,
 };
 use crate::frame::DeviceInfoMeta;
@@ -250,21 +251,47 @@ pub fn discover_json_with_options(
                 .filter_map(|(idx, row)| row.device.id.parse::<Ipv4Addr>().ok().map(|ip| (idx, ip)))
                 .collect();
 
-            if !targets.is_empty() {
-                let resolved: Vec<(usize, Option<DeviceInfoMeta>)> = std::thread::scope(|scope| {
-                    let handles: Vec<_> = targets
+            let seen_ids: HashSet<String> = fresh_rows.iter().map(|r| r.device.id.clone()).collect();
+            let cached_probe_targets = if force_refresh_names {
+                cached_probe_candidates(&cached, &seen_ids, &active_refs)
+            } else {
+                Vec::new()
+            };
+
+            if !targets.is_empty() || !cached_probe_targets.is_empty() {
+                let (resolved_fresh, resolved_cached): (
+                    Vec<(usize, Option<DeviceInfoMeta>)>,
+                    Vec<(device_catalog::Device, Option<DeviceInfoMeta>)>,
+                ) = std::thread::scope(|scope| {
+                    let fresh_handles: Vec<_> = targets
                         .into_iter()
                         .map(|(idx, ip)| {
                             scope.spawn(move || (idx, fetch_device_info_meta(ip, MI_NAME_QUERY_TIMEOUT)))
                         })
                         .collect();
-                    handles
+                    let cached_handles: Vec<_> = cached_probe_targets
+                        .into_iter()
+                        .map(|(dev, ip)| {
+                            scope.spawn(move || (dev, fetch_device_info_meta(ip, MI_NAME_QUERY_TIMEOUT)))
+                        })
+                        .collect();
+                    let fresh_res = fresh_handles
                         .into_iter()
                         .filter_map(|h| h.join().ok())
-                        .collect()
+                        .collect();
+                    let cached_res = cached_handles
+                        .into_iter()
+                        .filter_map(|h| h.join().ok())
+                        .collect();
+                    (fresh_res, cached_res)
                 });
-                for (idx, meta) in resolved {
+                for (idx, meta) in resolved_fresh {
                     apply_resolved_device_info(&mut fresh_rows[idx], meta.as_ref());
+                }
+                for (dev, meta) in resolved_cached {
+                    if let Some(m) = meta {
+                        fresh_rows.push(revive_cached_device_from_probe(&dev, &m));
+                    }
                 }
             }
 
