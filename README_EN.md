@@ -19,7 +19,9 @@
   <a href="https://jasirvoriya.github.io/cozyting/en/#video">Video Demo</a> ·
   <a href="https://cozyting.pages.dev/v1/download/latest">Download Latest APK</a> ·
   <a href="https://github.com/JasirVoriya/cozyting/releases">GitHub Releases</a> ·
+  <a href="https://github.com/JasirVoriya/cozyting/discussions">Discussions</a> ·
   <a href="https://github.com/JasirVoriya/cozyting/issues">Issues</a> ·
+  <a href="#community--support">QQ Group</a> ·
   <a href="https://jasirvoriya.github.io/cozyting/en/architecture.html">Interactive Architecture</a> ·
   <a href="docs/COMPATIBILITY.md">Compatibility Matrix</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
@@ -248,6 +250,12 @@ cd android && ./gradlew --no-daemon test lintStandardDebug
 - **Resources**: [Product Website (CF)](https://cozyting.pages.dev/en/) · [Product Website (GitHub Pages)](https://jasirvoriya.github.io/cozyting/en/) · [Interactive Architecture Explorer](https://jasirvoriya.github.io/cozyting/en/architecture.html) · [LLM Summary (`llms.txt`)](docs/llms.txt) · [Security Policy](SECURITY.md) · [Contributing Guide](CONTRIBUTING.md)
 - **License**: Released under **[GNU Affero General Public License v3.0 (AGPL-3.0-only)](LICENSE)**.
 - **Non-Affiliation Disclaimer**: Independent third-party open-source implementation for LAN interoperability research. Not affiliated with, authorized by, or endorsed by Xiaomi Corporation.
+
+### Community & Support
+
+- **Official QQ User Group**: **窝爱听·CozyTing用户群** (Group ID: `1135143212`, Chinese community) — everyday Q&A, speaker setup tips, and real-device experience sharing.
+- **GitHub Discussions**: [Questions & Open Discussions](https://github.com/JasirVoriya/cozyting/discussions) — LAN help, usage tips, and multi-room speaker showcases.
+- **GitHub Issues**: [Bug Reports & Device Compatibility](https://github.com/JasirVoriya/cozyting/issues) — please check the [Compatibility Matrix](docs/COMPATIBILITY.md) and [Known Limitations](docs/LIMITATIONS.md) first.
 
 ### Support CozyTing
 

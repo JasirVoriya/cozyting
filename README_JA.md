@@ -19,7 +19,9 @@
   <a href="https://jasirvoriya.github.io/cozyting/ja/#video">デモ動画</a> ·
   <a href="https://cozyting.pages.dev/v1/download/latest">最新 APK をダウンロード</a> ·
   <a href="https://github.com/JasirVoriya/cozyting/releases">GitHub Releases</a> ·
+  <a href="https://github.com/JasirVoriya/cozyting/discussions">Discussions</a> ·
   <a href="https://github.com/JasirVoriya/cozyting/issues">Issues</a> ·
+  <a href="#コミュニティサポート">QQ グループ</a> ·
   <a href="https://jasirvoriya.github.io/cozyting/ja/architecture.html">アーキテクチャ図</a> ·
   <a href="docs/COMPATIBILITY.md">互換マトリクス</a> ·
   <a href="CHANGELOG.md">変更履歴</a> ·
@@ -233,6 +235,12 @@ cd android && ./gradlew --no-daemon test lintStandardDebug
 - **関連リンク**：[製品サイト（CF）](https://cozyting.pages.dev/ja/) · [製品サイト（GitHub Pages）](https://jasirvoriya.github.io/cozyting/ja/) · [アーキテクチャブラウザ（日本語）](https://jasirvoriya.github.io/cozyting/ja/architecture.html) · [LLM 要約 (`llms.txt`)](docs/llms.txt) · [セキュリティポリシー](SECURITY.md) · [コントリビューションガイド](CONTRIBUTING.md)
 - **ライセンス**：**[GNU Affero General Public License v3.0 (AGPL-3.0-only)](LICENSE)** で公開されています。
 - **非公式プロジェクト表記**：LAN 相互運用性研究のための独立したサードパーティ製オープンソース実装であり、Xiaomi Corporation および関連会社とは一切関係・提携・承認関係にありません。
+
+### コミュニティ・サポート
+
+- **公式 QQ ユーザーグループ**：**窝爱听·CozyTing用户群**（グループ番号：`1135143212`・中国語コミュニティ）— 日常の使い方相談、スピーカー実機レビュー、ユーザー同士の質問交換に。
+- **GitHub Discussions**：[質問・コミュニティディスカッション](https://github.com/JasirVoriya/cozyting/discussions)（自宅 LAN 相談・活用のコツ・機器構成シェア）。
+- **GitHub Issues**：[不具合報告・機器互換レポート](https://github.com/JasirVoriya/cozyting/issues)（報告前に [互換マトリクス](docs/COMPATIBILITY.md) と [既知の制約](docs/LIMITATIONS.md) をご確認ください）。
 
 ### CozyTing を応援する
 

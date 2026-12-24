@@ -19,7 +19,9 @@
   <a href="https://jasirvoriya.github.io/cozyting/#video">演示视频</a> ·
   <a href="https://cozyting.pages.dev/v1/download/latest">下载最新 APK</a> ·
   <a href="https://github.com/JasirVoriya/cozyting/releases">GitHub Releases</a> ·
+  <a href="https://github.com/JasirVoriya/cozyting/discussions">交流讨论</a> ·
   <a href="https://github.com/JasirVoriya/cozyting/issues">问题反馈</a> ·
+  <a href="#社区与交流">QQ 用户群</a> ·
   <a href="https://jasirvoriya.github.io/cozyting/architecture.html">交互式架构图</a> ·
   <a href="docs/COMPATIBILITY.md">设备兼容矩阵</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
@@ -306,6 +308,12 @@ cd android && ./gradlew --no-daemon test lintStandardDebug
 - **开源许可证**：本项目采用 **[GNU Affero General Public License v3.0 (AGPL-3.0-only)](LICENSE)** 开源发布。
 - **非官方与互操作性声明**：本项目为独立的第三方开源客户端实现，仅用于局域网设备互操作性与音频投送技术研究。本项目与小米集团（Xiaomi）及其关联公司没有任何隶属、授权、认可或合作关系。文中所提及的产品名称、协议名称或商标均归其各自所有者所有。
 - **隐私与网络边界**：仅捕获用户授权的音频流，不采集屏幕图像或麦克风，音频投送全程在本地局域网直连运行；应用内置的公开版本更新检测仅每 24 小时匿名只读拉取一次公开静态清单（强制 HTTPS + SHA-256 与签名校验，零遥测、不上传任何设备或局域网数据）。
+
+### 社区与交流
+
+- **官方 QQ 用户群**：**窝爱听·CozyTing用户群**（群号：`1135143212`）——欢迎日常使用交流、分享音箱实测体验与互相答疑。
+- **GitHub Discussions**：[使用咨询与交流讨论](https://github.com/JasirVoriya/cozyting/discussions)（组网求助、使用心得分享与设备晒单）。
+- **GitHub Issues**：[Bug 反馈与设备兼容登记](https://github.com/JasirVoriya/cozyting/issues)（提交前建议先看 [设备兼容矩阵](docs/COMPATIBILITY.md) 与 [已知限制](docs/LIMITATIONS.md)）。
 
 ### 支持窝爱听
 

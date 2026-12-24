@@ -989,6 +989,70 @@
         color: var(--accent);
       }
 
+      /* Community section helpers */
+      .community-id-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.6rem;
+        margin-block-start: 0.9rem;
+      }
+
+      .community-id-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        padding: 0.32rem 0.7rem;
+        border-radius: var(--radius-sm);
+        background: var(--bg-subtle);
+        border: 1px solid var(--border);
+        font-family: var(--font-mono);
+        font-size: 0.92rem;
+        font-weight: 700;
+        color: var(--text-1);
+        user-select: all;
+      }
+
+      .community-copy-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0.34rem 0.78rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-family: inherit;
+        font-size: 0.84rem;
+        font-weight: 700;
+        cursor: pointer;
+        transition: opacity 0.15s ease, transform 0.15s ease;
+      }
+
+      .community-copy-btn:hover {
+        opacity: 0.9;
+        transform: translateY(-1px);
+      }
+
+      .community-copy-btn[data-copied="true"] {
+        color: var(--ok);
+        border-color: var(--ok);
+      }
+
+      .community-card-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.3rem;
+        margin-block-start: 0.9rem;
+        font-size: 0.9rem;
+        font-weight: 700;
+        text-decoration: none;
+      }
+
+      .community-card-link:hover {
+        text-decoration: underline;
+      }
+
       /* Sponsor / Tipping Card */
       .sponsor-panel {
         display: grid;
@@ -1518,6 +1582,43 @@
       </div>
     </section>
 
+    <!-- Community & Feedback -->
+    <section class="block" id="community" aria-labelledby="community-heading">
+      <div class="container">
+        <div class="section-head">
+          <span class="section-eyebrow">Community &amp; Support</span>
+          <h2 id="community-heading">コミュニティ・フィードバック</h2>
+          <p>日々の使い方相談、実機スピーカーの互換レポート共有、不具合の追跡には以下の公式チャネルをご利用ください。</p>
+        </div>
+
+        <div class="cards-grid">
+          <article class="card">
+            <span class="card-tag">QQ USER GROUP</span>
+            <h3>公式 QQ グループ：窝爱听·CozyTing用户群</h3>
+            <p>中国語コミュニティを中心に、日常の使い方相談・Xiaomi / XiaoAi スピーカー実機レビュー・質問交換を行っています。</p>
+            <div class="community-id-row">
+              <span class="community-id-pill" aria-label="QQ グループ番号 1135143212">番号 1135143212</span>
+              <button type="button" class="community-copy-btn" data-copy-text="1135143212" data-label-default="番号をコピー" data-label-copied="コピー済み" aria-live="polite">番号をコピー</button>
+            </div>
+          </article>
+
+          <article class="card">
+            <span class="card-tag">GITHUB DISCUSSIONS</span>
+            <h3>質問・オープンディスカッション</h3>
+            <p>自宅 LAN 設定の相談、活用のコツ、マルチルーム構成のシェア、機能アイデアの議論に最適です。</p>
+            <a class="community-card-link" href="https://github.com/JasirVoriya/cozyting/discussions" target="_blank" rel="noopener noreferrer">GitHub Discussions を開く →</a>
+          </article>
+
+          <article class="card">
+            <span class="card-tag">GITHUB ISSUES</span>
+            <h3>不具合報告・機器互換レポート</h3>
+            <p>再現性のある不具合報告や、テスト済みスピーカー・端末の互換情報登録はこちらからお寄せください。</p>
+            <a class="community-card-link" href="https://github.com/JasirVoriya/cozyting/issues" target="_blank" rel="noopener noreferrer">GitHub Issues を開く →</a>
+          </article>
+        </div>
+      </div>
+    </section>
+
     <!-- Voluntary Sponsor / Tipping -->
     <section class="block" id="sponsor" aria-labelledby="sponsor-heading">
       <div class="container">
@@ -1550,6 +1651,9 @@
     <div class="container">
       <div class="footer-links">
         <a href="https://github.com/JasirVoriya/cozyting">GitHub リポジトリ</a>
+        <a href="https://github.com/JasirVoriya/cozyting/discussions">Discussions</a>
+        <a href="https://github.com/JasirVoriya/cozyting/issues">Issues</a>
+        <a href="#community">QQ グループ: 1135143212</a>
         <a href="https://cozyting.pages.dev/v1/download/latest">最新 APK</a>
         <a href="https://github.com/JasirVoriya/cozyting/releases">GitHub Releases</a>
         <a href="#sponsor">スポンサー</a>
@@ -1665,6 +1769,39 @@
         }, { threshold: 0.35 });
         playObserver.observe(video);
       }
+    })();
+    (function () {
+      document.querySelectorAll('.community-copy-btn').forEach(function (btn) {
+        var resetTimer = null;
+        btn.addEventListener('click', function () {
+          var text = btn.getAttribute('data-copy-text');
+          if (!text) return;
+          function markCopied() {
+            btn.textContent = btn.getAttribute('data-label-copied') || 'コピー済み';
+            btn.setAttribute('data-copied', 'true');
+            clearTimeout(resetTimer);
+            resetTimer = setTimeout(function () {
+              btn.textContent = btn.getAttribute('data-label-default') || '番号をコピー';
+              btn.removeAttribute('data-copied');
+            }, 2000);
+          }
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(markCopied).catch(function () {});
+          } else {
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            ta.setAttribute('readonly', '');
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try {
+              if (document.execCommand('copy')) markCopied();
+            } catch (e) {}
+            document.body.removeChild(ta);
+          }
+        });
+      });
     })();
   </script>
 </body>
