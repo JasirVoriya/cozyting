@@ -11,6 +11,7 @@ UPSTREAM_UPDATE_JSON = "https://raw.githubusercontent.com/JasirVoriya/cozyting/m
 GITHUB_REPO = "JasirVoriya/cozyting"
 # R2 对象键前缀
 R2_ANDROID_PREFIX = "android"
+R2_MACOS_PREFIX = "macos"
 
 [[r2_buckets]]
 binding = "RELEASES"

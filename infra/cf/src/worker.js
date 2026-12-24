@@ -6,7 +6,7 @@
  * GET  /health
  * GET  /v1/update.json                    代理并改写 download_url → 本域下载入口
  * GET  /v1/download/latest                按 stable 渠道最新 arm64 APK 从 R2 下发（缺则回源 GitHub 302）
- * GET  /v1/download/:tag/:name            按 R2 键 android/:tag/:name 下发（缺则回源 GitHub 302）
+ * GET  /v1/download/:tag/:name            按 R2 键 android/:tag/:name（APK）或 macos/:tag/:name（DMG）下发（缺则回源 GitHub 302）
  * POST /v1/feedback                       用户主动反馈 → 建反馈包 + 代开 GitHub Issue（优先 GitHub App Bot，兼容 GITHUB_TOKEN）
  * GET  /v1/feedback/:id                   读取反馈包 meta.json（含 issue 回指）
  * GET  /v1/feedback/:id/logs              读取反馈包 logs.txt
@@ -283,13 +283,25 @@ async function handleDownloadLatest(request, env, ctx) {
   return handleDownloadTagged(request, env, tag, asset.name);
 }
 
-async function handleDownloadTagged(request, env, tag, name) {
+export function resolveReleaseStorage(env, tag, name) {
+  const isDmg = String(name || "").toLowerCase().endsWith(".dmg");
+  const prefix = isDmg
+    ? (env.R2_MACOS_PREFIX || "macos").replace(/\/+$/, "")
+    : (env.R2_ANDROID_PREFIX || "android").replace(/\/+$/, "");
+  return {
+    key: `${prefix}/${tag}/${name}`,
+    defaultContentType: isDmg
+      ? "application/x-apple-diskimage"
+      : "application/vnd.android.package-archive",
+  };
+}
+
+export async function handleDownloadTagged(request, env, tag, name) {
   if (!isSafePathSegment(tag) || !isSafePathSegment(name)) {
     return json({ error: "invalid_path" }, 400);
   }
 
-  const prefix = (env.R2_ANDROID_PREFIX || "android").replace(/\/+$/, "");
-  const key = `${prefix}/${tag}/${name}`;
+  const { key, defaultContentType } = resolveReleaseStorage(env, tag, name);
   const object = await env.RELEASES.get(key);
 
   if (object) {
@@ -298,8 +310,7 @@ async function handleDownloadTagged(request, env, tag, name) {
     headers.set("etag", object.httpEtag);
     headers.set(
       "Content-Type",
-      object.httpMetadata?.contentType ||
-        "application/vnd.android.package-archive",
+      object.httpMetadata?.contentType || defaultContentType,
     );
     headers.set(
       "Content-Disposition",

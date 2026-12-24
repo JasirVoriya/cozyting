@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build L1 Rust static library, assemble CozyTingCore.xcframework,
 # run SwiftPM tests, and build the native macOS shell via XcodeGen + xcodebuild.
-# Usage: ./scripts/build-macos.sh [--universal]
+# Usage: ./scripts/build-macos.sh [--universal] [--version 0.9.15]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -10,18 +10,28 @@ XCFRAMEWORK="$OUT_DIR/CozyTingCore.xcframework"
 TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 
 UNIVERSAL=false
-for arg in "$@"; do
-  case "$arg" in
+VERSION_NUM=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
     --universal)
       UNIVERSAL=true
+      shift
+      ;;
+    --version)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "Missing value for --version" >&2
+        exit 1
+      fi
+      VERSION_NUM="${2#[vV]}"
+      shift 2
       ;;
     -h|--help)
-      echo "Usage: $0 [--universal]"
+      echo "Usage: $0 [--universal] [--version X.Y.Z]"
       exit 0
       ;;
     *)
-      echo "Unknown argument: $arg" >&2
-      echo "Usage: $0 [--universal]" >&2
+      echo "Unknown argument: $1" >&2
+      echo "Usage: $0 [--universal] [--version X.Y.Z]" >&2
       exit 1
       ;;
   esac
@@ -92,14 +102,19 @@ echo "==> Generating apple/macOS/CozyTingMac.xcodeproj via xcodegen..."
 xcodegen generate --spec "$ROOT/apple/macOS/project.yml" --project "$ROOT/apple/macOS"
 
 echo "==> Building CozyTingMac (Release)..."
-xcodebuild \
-  -project "$ROOT/apple/macOS/CozyTingMac.xcodeproj" \
-  -scheme CozyTingMac \
-  -configuration Release \
-  -derivedDataPath "$ROOT/apple/macOS/DerivedData" \
-  CODE_SIGN_IDENTITY="-" \
-  CODE_SIGNING_ALLOWED=YES \
-  build
+XCODEBUILD_ARGS=(
+  -project "$ROOT/apple/macOS/CozyTingMac.xcodeproj"
+  -scheme CozyTingMac
+  -configuration Release
+  -derivedDataPath "$ROOT/apple/macOS/DerivedData"
+  CODE_SIGN_IDENTITY="-"
+  CODE_SIGNING_ALLOWED=YES
+)
+if [ -n "$VERSION_NUM" ]; then
+  echo "==> Injecting MARKETING_VERSION=${VERSION_NUM}..."
+  XCODEBUILD_ARGS+=("MARKETING_VERSION=${VERSION_NUM}")
+fi
+xcodebuild "${XCODEBUILD_ARGS[@]}" build
 
 APP_BUNDLE="$ROOT/apple/macOS/DerivedData/Build/Products/Release/CozyTingMac.app"
 CODESIGN_IDENTITY="${MACOS_CODESIGN_IDENTITY:-}"

@@ -107,6 +107,99 @@ jobs:
           name: release-android
           path: dist/*
 
+  build-macos:
+    name: Build macOS DMG (arm64)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Resolve release tag and version
+        id: meta
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          TAG="${RELEASE_TAG}"
+          VERSION="${TAG#v}"
+          VERSION="${VERSION#V}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Rust toolchain (aarch64-apple-darwin)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Import Developer ID certificate (if configured in Secrets)
+        id: signing
+        env:
+          CERT_B64: ${{ secrets.MACOS_CODESIGN_CERT_P12_BASE64 }}
+          CERT_PASS: ${{ secrets.MACOS_CODESIGN_CERT_PASSWORD }}
+          SIGNING_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+        run: |
+          if [[ -n "$CERT_B64" && -n "$CERT_PASS" && -n "$SIGNING_IDENTITY" ]]; then
+            KEYCHAIN_PATH="${RUNNER_TEMP}/cozyting-signing.keychain-db"
+            CERT_PATH="${RUNNER_TEMP}/developer-id.p12"
+            KEYCHAIN_PASS="$(openssl rand -hex 24)"
+            echo "$CERT_B64" | base64 --decode > "$CERT_PATH"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" -P "$CERT_PASS" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            EXISTING_KEYCHAINS=()
+            while IFS= read -r kc; do
+              kc="${kc#"${kc%%[![:space:]]*}"}"
+              kc="${kc%\"}"
+              kc="${kc#\"}"
+              [[ -n "$kc" ]] && EXISTING_KEYCHAINS+=("$kc")
+            done < <(security list-keychain -d user)
+            security list-keychain -d user -s "$KEYCHAIN_PATH" "${EXISTING_KEYCHAINS[@]}"
+            rm -f "$CERT_PATH"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "keychain_path=${KEYCHAIN_PATH}" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::未配置 MACOS_CODESIGN_CERT_P12_BASE64 / MACOS_CODESIGN_CERT_PASSWORD / MACOS_CODESIGN_IDENTITY，本次将产出 Ad-hoc 签名 DMG。"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build CozyTingMac.app and run SwiftPM tests
+        env:
+          MACOS_CODESIGN_IDENTITY: ${{ steps.signing.outputs.signed == 'true' && secrets.MACOS_CODESIGN_IDENTITY || '' }}
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          chmod +x scripts/build-macos.sh scripts/package-macos-dmg.sh
+          ./scripts/build-macos.sh --version "${RELEASE_VERSION}"
+
+      - name: Package macOS DMG
+        env:
+          MACOS_CODESIGN_IDENTITY: ${{ steps.signing.outputs.signed == 'true' && secrets.MACOS_CODESIGN_IDENTITY || '' }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          ./scripts/package-macos-dmg.sh --skip-build --version "${RELEASE_TAG}"
+          ls -lh dist/*.dmg
+
+      - name: Clean up temporary signing keychain
+        if: always() && steps.signing.outputs.keychain_path != ''
+        env:
+          KEYCHAIN_PATH: ${{ steps.signing.outputs.keychain_path }}
+        run: |
+          security delete-keychain "${KEYCHAIN_PATH}" || true
+          rm -f "${RUNNER_TEMP}/developer-id.p12"
+
+      - name: Upload macOS release artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-macos
+          path: dist/*.dmg
+          if-no-files-found: error
+
   build-cli:
     name: Build cozyting-cli (${{ matrix.label }})
     strategy:
@@ -162,7 +255,7 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
-    needs: [build-android, build-cli]
+    needs: [build-android, build-macos, build-cli]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -264,3 +357,30 @@ jobs:
             --file="${APK}" \
             --remote \
             --content-type="application/vnd.android.package-archive"
+
+      - name: Sync macOS DMG to Cloudflare R2
+        if: ${{ vars.CLOUDFLARE_ACCOUNT_ID != '' }}
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          DMGS=(release-assets/cozyting-"${RELEASE_TAG}"-macos-*.dmg)
+          if [[ ${#DMGS[@]} -eq 0 ]]; then
+            echo "::notice::未找到 macOS DMG 产物，跳过 R2 同步。"
+            exit 0
+          fi
+          for DMG in "${DMGS[@]}"; do
+            NAME="$(basename "${DMG}")"
+            if [[ "${NAME}" == *-unsigned.dmg || "${NAME}" == *-debug.dmg ]]; then
+              continue
+            fi
+            KEY="macos/${RELEASE_TAG}/${NAME}"
+            echo "Uploading ${DMG} -> r2://cozyting-releases/${KEY}"
+            npx --yes wrangler@4 r2 object put "cozyting-releases/${KEY}" \
+              --file="${DMG}" \
+              --remote \
+              --content-type="application/x-apple-diskimage"
+          done

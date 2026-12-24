@@ -27,6 +27,10 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --version)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "Missing value for --version" >&2
+        exit 1
+      fi
       VERSION_TAG="$2"
       shift 2
       ;;
@@ -43,12 +47,21 @@ done
 
 cd "$ROOT"
 
+VERSION_NUM=""
+if [ -n "$VERSION_TAG" ]; then
+  VERSION_NUM="${VERSION_TAG#[vV]}"
+  VERSION_TAG="v${VERSION_NUM}"
+fi
+
 if [ "$SKIP_BUILD" = false ]; then
+  BUILD_ARGS=()
   if [ "$UNIVERSAL" = true ]; then
-    ./scripts/build-macos.sh --universal
-  else
-    ./scripts/build-macos.sh
+    BUILD_ARGS+=(--universal)
   fi
+  if [ -n "$VERSION_NUM" ]; then
+    BUILD_ARGS+=(--version "$VERSION_NUM")
+  fi
+  ./scripts/build-macos.sh "${BUILD_ARGS[@]}"
 fi
 
 APP_PATH="$ROOT/apple/macOS/DerivedData/Build/Products/Release/CozyTingMac.app"
@@ -76,7 +89,7 @@ cp -R "$APP_PATH" "$STAGE_DIR/CozyTing.app"
 ln -s /Applications "$STAGE_DIR/Applications"
 
 SIGNING_IDENTITY="${MACOS_CODESIGN_IDENTITY:-}"
-if [ -n "$SIGNING_IDENTITY" ]; then
+if [ -n "$SIGNING_IDENTITY" ] && [ "$SIGNING_IDENTITY" != "-" ]; then
   echo "==> Signing CozyTing.app with Developer ID identity..."
   codesign --force --deep --options runtime --timestamp \
     --entitlements "$ROOT/apple/macOS/Resources/CozyTingMac.entitlements" \
@@ -86,21 +99,32 @@ if [ -n "$SIGNING_IDENTITY" ]; then
   DMG_NAME="cozyting-${VERSION_TAG}-macos-${ARCH_LABEL}.dmg"
 else
   echo "==> No MACOS_CODESIGN_IDENTITY set; keeping local ad-hoc signature."
+  codesign --verify --deep --strict "$STAGE_DIR/CozyTing.app"
   DMG_NAME="cozyting-${VERSION_TAG}-macos-${ARCH_LABEL}-adhoc.dmg"
 fi
 
 DMG_PATH="$DIST_DIR/$DMG_NAME"
-rm -f "$DMG_PATH"
 
 echo "==> Creating DMG at $DMG_PATH..."
-hdiutil create \
-  -volname "CozyTing" \
-  -srcfolder "$STAGE_DIR" \
-  -ov \
-  -format UDZO \
-  "$DMG_PATH"
+for attempt in 1 2 3; do
+  rm -f "$DMG_PATH"
+  if hdiutil create \
+    -volname "CozyTing" \
+    -srcfolder "$STAGE_DIR" \
+    -ov \
+    -format UDZO \
+    "$DMG_PATH"; then
+    break
+  fi
+  if [ "$attempt" -eq 3 ]; then
+    echo "hdiutil create failed after 3 attempts" >&2
+    exit 1
+  fi
+  echo "==> hdiutil create failed (attempt ${attempt}/3); retrying in 5s..." >&2
+  sleep 5
+done
 
-if [ -n "$SIGNING_IDENTITY" ]; then
+if [ -n "$SIGNING_IDENTITY" ] && [ "$SIGNING_IDENTITY" != "-" ]; then
   echo "==> Signing DMG..."
   codesign --force --timestamp --sign "$SIGNING_IDENTITY" "$DMG_PATH"
   if [ -n "${APPLE_NOTARY_PROFILE:-}" ]; then

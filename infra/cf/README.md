@@ -8,7 +8,7 @@
 | 资源 | 名称 | 作用 |
 | --- | --- | --- |
 | Pages | `cozyting` | Advanced Mode：静态官网 + `_worker.js` API（`/health`、`/v1/*`） |
-| R2 | `cozyting-releases` | 存放 `android/<tag>/<apk>`；反馈包为 `feedback/<feedback_id>/…` 与 `feedback/by-issue/<n>.json`（建议对 `feedback/` 前缀设 **90 天**生命周期，不影响 `android/` APK） |
+| R2 | `cozyting-releases` | 存放 `android/<tag>/<apk>` 与 `macos/<tag>/<dmg>`；反馈包为 `feedback/<feedback_id>/…` 与 `feedback/by-issue/<n>.json`（建议对 `feedback/` 前缀设 **90 天**生命周期，不影响安装包） |
 
 > 历史独立 Worker `api`（`api.cozyting.workers.dev`）已废弃；**不再保留兼容跳转**。R2 仍通过 Pages Function binding `RELEASES` 读写，**不**暴露 `*.r2.dev` 公网域名。
 
