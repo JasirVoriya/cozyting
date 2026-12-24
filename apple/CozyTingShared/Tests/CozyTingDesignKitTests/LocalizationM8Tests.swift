@@ -68,4 +68,39 @@ struct LocalizationM8Tests {
         #expect(!fileMsg.contains("disk full"))
         #expect(!fileMsg.isEmpty)
     }
+
+    @Test("Official QQ user group constants and trilingual copy align across zh-CN, en, and ja")
+    func qqGroupCommunityConstantsAndLocalization() {
+        #expect(UpdateConfig.qqGroupName == "窝爱听·CozyTing用户群")
+        #expect(UpdateConfig.qqGroupId == "1135143212")
+        #expect(UpdateConfig.qqGroupJoinURL.absoluteString == "https://qm.qq.com/q/QzzN3p3neC")
+        #expect(UpdateConfig.qqGroupVerifyAnswer == "窝爱听")
+        #expect(UpdateConfig.isAllowedHTTPSURL(UpdateConfig.qqGroupJoinURL))
+
+        for lang in [AppLanguage.zhCN, .en, .ja] {
+            let sub = CozyTingL10n.text(.aboutQqGroupSub, language: lang)
+            let aboutSub = CozyTingL10n.text(.aboutQqGroupAboutSub, language: lang)
+            let idLine = CozyTingL10n.format(.qqGroupIdLine, language: lang, UpdateConfig.qqGroupId)
+            let verifyTip = CozyTingL10n.format(.qqGroupVerifyTip, language: lang, UpdateConfig.qqGroupVerifyAnswer)
+            let copyBtn = CozyTingL10n.format(.qqGroupBtnCopyId, language: lang, UpdateConfig.qqGroupId)
+            let copiedToast = CozyTingL10n.format(
+                .qqGroupCopiedToast,
+                language: lang,
+                UpdateConfig.qqGroupId,
+                UpdateConfig.qqGroupVerifyAnswer
+            )
+            let fallbackToast = CozyTingL10n.format(.qqGroupJoinFallbackToast, language: lang, UpdateConfig.qqGroupId)
+            let feedbackHint = CozyTingL10n.text(.feedbackQqGroupHint, language: lang)
+
+            #expect(sub.contains(UpdateConfig.qqGroupId))
+            #expect(aboutSub.contains(UpdateConfig.qqGroupId))
+            #expect(idLine.contains(UpdateConfig.qqGroupId))
+            #expect(verifyTip.contains(UpdateConfig.qqGroupVerifyAnswer))
+            #expect(copyBtn.contains(UpdateConfig.qqGroupId))
+            #expect(copiedToast.contains(UpdateConfig.qqGroupId))
+            #expect(copiedToast.contains(UpdateConfig.qqGroupVerifyAnswer))
+            #expect(fallbackToast.contains(UpdateConfig.qqGroupId))
+            #expect(feedbackHint.contains(UpdateConfig.qqGroupId))
+        }
+    }
 }

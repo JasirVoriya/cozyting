@@ -19,6 +19,14 @@ public enum UpdateConfig {
         string: "https://github.com/JasirVoriya/cozyting/releases"
     )!
 
+    /// 官方 QQ 用户群（纯本地静态常量，零自动网络请求）。
+    public static let qqGroupName = "窝爱听·CozyTing用户群"
+    public static let qqGroupId = "1135143212"
+    public static let qqGroupJoinURL = URL(
+        string: "https://qm.qq.com/q/QzzN3p3neC"
+    )!
+    public static let qqGroupVerifyAnswer = "窝爱听"
+
     public static let autoCheckCooldownMs: Int64 = 24 * 60 * 60 * 1000
     public static let userAgent = "CozyTing-Updater"
     public static let acceptHeader = "application/json, application/vnd.github+json"

@@ -66,6 +66,7 @@ object FeedbackDialogController {
         activity: Activity,
         palette: UiPalette,
         onRequestPickImages: (maxRemaining: Int) -> Unit,
+        onOpenQqGroup: (() -> Unit)? = null,
         onDismissed: () -> Unit = {},
     ): Dialog {
         val dialog = Dialog(activity)
@@ -445,6 +446,60 @@ object FeedbackDialogController {
             }
         }
         container.addView(submit)
+
+        // 底部克制的官方 QQ 群互助入口（日常使用咨询可快速加群）
+        val qqHintRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiComponents.rippleSurface(
+                fillColor = palette.controlSurface,
+                radiusPx = UiComponents.dpf(activity, 12f),
+                rippleColor = palette.ripple,
+                strokeColor = palette.panelBorder,
+                strokeWidthPx = dp(1).coerceAtLeast(1),
+            )
+            setPadding(dp(12), dp(9), dp(10), dp(9))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(10) }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                if (onOpenQqGroup != null) {
+                    onOpenQqGroup()
+                } else {
+                    QqGroupDialogController.show(activity, palette)
+                }
+            }
+        }
+        qqHintRow.addView(
+            ImageView(activity).apply {
+                setImageResource(R.drawable.ic_ui_community)
+                setColorFilter(palette.accent)
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply {
+                    marginEnd = dp(8)
+                }
+            },
+        )
+        qqHintRow.addView(
+            TextView(activity).apply {
+                text = activity.getString(R.string.feedback_qq_group_hint)
+                textSize = 12f
+                setTextColor(palette.textSecondary)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(6)
+                }
+            },
+        )
+        qqHintRow.addView(
+            ImageView(activity).apply {
+                setImageResource(R.drawable.ic_ui_chevron_right)
+                setColorFilter(palette.textTertiary)
+                layoutParams = LinearLayout.LayoutParams(dp(14), dp(14))
+            },
+        )
+        container.addView(qqHintRow)
 
         val scroll = ScrollView(activity).apply {
             isFillViewport = true

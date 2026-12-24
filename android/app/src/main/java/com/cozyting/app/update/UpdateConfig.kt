@@ -27,6 +27,12 @@ object UpdateConfig {
     const val PUBLIC_RELEASES_WEB_URL =
         "https://github.com/JasirVoriya/cozyting/releases"
 
+    /** 官方 QQ 用户群（纯本地静态信息，仅用户主动点击时跳外链或复制群号）。 */
+    const val QQ_GROUP_NAME = "窝爱听·CozyTing用户群"
+    const val QQ_GROUP_ID = "1135143212"
+    const val QQ_GROUP_JOIN_URL = "https://qm.qq.com/q/QzzN3p3neC"
+    const val QQ_GROUP_VERIFY_ANSWER = "窝爱听"
+
     /** 一键反馈网关（用户主动提交；服务端代开 GitHub Issue）。 */
     const val FEEDBACK_API_URL =
         "https://cozyting.pages.dev/v1/feedback"

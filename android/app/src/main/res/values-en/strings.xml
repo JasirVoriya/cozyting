@@ -298,8 +298,23 @@
     <string name="about_feedback_sub">Bugs / compatibility / ideas · one-tap GitHub Issues</string>
     <string name="about_releases_title">Releases &amp; Changelog</string>
     <string name="about_releases_sub">GitHub Releases · AGPL-3.0</string>
+    <string name="about_qq_group_title">Official QQ User Group</string>
+    <string name="about_qq_group_sub">Group 1135143212 · Chinese community Q&amp;A &amp; speaker tips</string>
+    <string name="about_qq_group_about_sub">窝爱听·CozyTing用户群 · ID 1135143212</string>
     <string name="about_sponsor_title">Support CozyTing</string>
     <string name="about_sponsor_sub" formatted="false">Buy the author a warm drink · 100% free &amp; optional</string>
+    <string name="qq_group_dialog_title">Official QQ User Group</string>
+    <string name="qq_group_dialog_desc">Join our Chinese user community for speaker setup tips, LAN troubleshooting, and everyday Q&amp;A.</string>
+    <string name="qq_group_id_line">Group ID: %1$s</string>
+    <string name="qq_group_verify_tip">Auto-approve tip: Answer “%1$s” when prompted for CozyTing’s Chinese name.</string>
+    <string name="qq_group_btn_join">One-Click Join</string>
+    <string name="qq_group_btn_copy_id">Copy Group ID (%1$s)</string>
+    <string name="qq_group_btn_save_qr">Save QR to Photos</string>
+    <string name="qq_group_copied_toast">Copied Group ID %1$s (answer: %2$s)</string>
+    <string name="qq_group_join_fallback_toast">No app available to open the link; Group ID %1$s copied</string>
+    <string name="qq_group_saved_qr_toast">QR code saved to Photos — scan in QQ to join</string>
+    <string name="qq_group_qr_content_desc">CozyTing Official QQ User Group QR code</string>
+    <string name="feedback_qq_group_hint">Quick usage question? Join Official QQ Group (1135143212)</string>
     <string name="feedback_dialog_title">Send Feedback</string>
     <string name="feedback_dialog_desc">Fill everything in the app. Network is used only when you tap Submit; an edge gateway opens a public GitHub Issue for you. Screenshots and logs are optional.</string>
     <string name="feedback_env_preview">Will include: version %1$s · device %2$s · %3$s</string>

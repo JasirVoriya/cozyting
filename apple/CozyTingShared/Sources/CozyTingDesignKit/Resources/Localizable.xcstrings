@@ -45,6 +45,28 @@
         }
       }
     },
+    "about_qq_group_title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Official QQ User Group"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "公式 QQ ユーザーグループ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "官方 QQ 用户群"
+          }
+        }
+      }
+    },
     "settings_title" : {
       "localizations" : {
         "en" : {

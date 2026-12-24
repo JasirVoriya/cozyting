@@ -34,6 +34,7 @@ public struct CozyFeedbackSheetView: View {
     public let logManager: CozyTingLogManager?
     public let onClose: () -> Void
     public let onOpenIssueURL: ((URL) -> Void)?
+    public let onOpenQQGroup: (() -> Void)?
 
     @State private var selected: Category = .bug
     @State private var descriptionText: String = ""
@@ -58,7 +59,8 @@ public struct CozyFeedbackSheetView: View {
         appVersion: String,
         logManager: CozyTingLogManager? = nil,
         onClose: @escaping () -> Void,
-        onOpenIssueURL: ((URL) -> Void)? = nil
+        onOpenIssueURL: ((URL) -> Void)? = nil,
+        onOpenQQGroup: (() -> Void)? = nil
     ) {
         self.language = language
         self.palette = palette
@@ -66,6 +68,7 @@ public struct CozyFeedbackSheetView: View {
         self.logManager = logManager
         self.onClose = onClose
         self.onOpenIssueURL = onOpenIssueURL
+        self.onOpenQQGroup = onOpenQQGroup
     }
 
     private func t(_ key: L10nKey) -> String {
@@ -168,6 +171,33 @@ public struct CozyFeedbackSheetView: View {
             .buttonStyle(.borderedProminent)
             .tint(palette.accent)
             .disabled(submitting)
+
+            if let onOpenQQGroup {
+                Button(action: onOpenQQGroup) {
+                    HStack(spacing: 8) {
+                        CozyTingIconView(.community, size: 13, weight: .semibold)
+                            .foregroundStyle(palette.accent)
+                        Text(t(.feedbackQqGroupHint))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(palette.textSecondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 4)
+                        CozyTingIconView(.chevronRight, size: 10, weight: .semibold)
+                            .foregroundStyle(palette.textTertiary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(palette.controlSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(palette.panelBorder, lineWidth: 1)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
+            }
         }
         .padding(20)
         .frame(width: 440)

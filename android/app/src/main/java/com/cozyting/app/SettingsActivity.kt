@@ -51,6 +51,7 @@ import com.cozyting.app.ui.AppLanguage
 import com.cozyting.app.ui.AppLocaleManager
 import com.cozyting.app.ui.FeedbackDialogController
 import com.cozyting.app.ui.PrefsCastSettingsStore
+import com.cozyting.app.ui.QqGroupDialogController
 import com.cozyting.app.ui.ThemeMode
 import com.cozyting.app.ui.UiComponents
 import com.cozyting.app.ui.UiPalette
@@ -90,6 +91,7 @@ class SettingsActivity : Activity() {
     private var localProbeBtn: TextView? = null
     private var quickTileDialog: Dialog? = null
     private var feedbackDialog: Dialog? = null
+    private var qqGroupDialog: Dialog? = null
     private var devicesChanged = false
     private var triggerDiscover = false
     private sealed class RootProbeUiState {
@@ -172,6 +174,8 @@ class SettingsActivity : Activity() {
         runCatching { quickTileDialog?.dismiss() }
         runCatching { feedbackDialog?.dismiss() }
         feedbackDialog = null
+        runCatching { qqGroupDialog?.dismiss() }
+        qqGroupDialog = null
         super.onDestroy()
     }
 
@@ -219,9 +223,22 @@ class SettingsActivity : Activity() {
         )
         root.addView(topBar)
 
-        // —— 顶部：问题反馈（最优先可达） ——
+        // —— 顶部：问题反馈与官方 QQ 用户群（最优先可达） ——
         val feedbackCard = UiComponents.panelCard(this, palette, padDp = 4)
         feedbackCard.addView(buildFeedbackEntryRow())
+        feedbackCard.addView(
+            View(this).apply {
+                setBackgroundColor(palette.panelBorder)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(1).coerceAtLeast(1),
+                ).apply {
+                    marginStart = dp(10)
+                    marginEnd = dp(10)
+                }
+            },
+        )
+        feedbackCard.addView(buildQqGroupEntryRow())
         root.addView(feedbackCard)
         root.addView(spacer(12))
 
@@ -1449,6 +1466,71 @@ class SettingsActivity : Activity() {
         return row
     }
 
+    private fun buildQqGroupEntryRow(): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiComponents.rippleSurface(
+                fillColor = Color.TRANSPARENT,
+                radiusPx = UiComponents.dpf(this@SettingsActivity, 10f),
+                rippleColor = palette.ripple,
+            )
+            setPadding(dp(10), dp(12), dp(10), dp(12))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showQqGroupDialog() }
+        }
+        row.addView(
+            ImageView(this).apply {
+                setImageResource(R.drawable.ic_ui_community)
+                setColorFilter(palette.accent)
+                background = UiComponents.roundedDrawable(palette.accentSoftBg, UiComponents.dpf(this@SettingsActivity, 999f))
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+                    marginEnd = dp(10)
+                }
+            },
+        )
+        val meta = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+        }
+        meta.addView(
+            TextView(this).apply {
+                text = getString(R.string.about_qq_group_title)
+                textSize = 14.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(palette.textPrimary)
+            },
+        )
+        meta.addView(
+            TextView(this).apply {
+                text = getString(R.string.about_qq_group_sub)
+                textSize = 11.5f
+                setTextColor(palette.textSecondary)
+                setPadding(0, dp(2), 0, 0)
+            },
+        )
+        row.addView(meta)
+        row.addView(
+            ImageView(this).apply {
+                setImageResource(R.drawable.ic_ui_chevron_right)
+                setColorFilter(palette.textTertiary)
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16))
+            },
+        )
+        return row
+    }
+
+    private fun showQqGroupDialog() {
+        runCatching { qqGroupDialog?.dismiss() }
+        qqGroupDialog = QqGroupDialogController.show(this, palette) {
+            qqGroupDialog = null
+        }
+    }
+
     private fun showFeedbackDialog() {
         runCatching { feedbackDialog?.dismiss() }
         feedbackDialog = FeedbackDialogController.show(
@@ -1466,6 +1548,7 @@ class SettingsActivity : Activity() {
                     REQ_FEEDBACK_IMAGES,
                 )
             },
+            onOpenQqGroup = { showQqGroupDialog() },
         ) {
             feedbackDialog = null
         }
