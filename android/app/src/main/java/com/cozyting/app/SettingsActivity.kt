@@ -1135,10 +1135,17 @@ class SettingsActivity : Activity() {
                 renderUi()
             },
         )
-        if (settingsStore.captureScopeMode == CaptureScopeMode.SINGLE_APP && !caps.supportsShellSingleAppPolicy) {
+        val scopeHintRes = when {
+            settingsStore.captureScopeMode == CaptureScopeMode.SINGLE_APP && !caps.supportsShellSingleAppPolicy ->
+                R.string.settings_scope_api30_hint
+            settingsStore.captureScopeMode == CaptureScopeMode.GLOBAL_MEDIA ->
+                R.string.settings_scope_global_media_hint
+            else -> 0
+        }
+        if (scopeHintRes != 0) {
             card.addView(
                 TextView(this).apply {
-                    text = getString(R.string.settings_scope_api30_hint)
+                    text = getString(scopeHintRes)
                     textSize = 11.5f
                     setTextColor(palette.statusWarning)
                     setPadding(dp(4), dp(6), dp(4), dp(2))

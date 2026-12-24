@@ -251,6 +251,73 @@ class SettingsScrollAndSwitchTest {
     }
 
     @Test
+    fun settingsCaptureScopeShowsGlobalMediaWarningOnAndroid13Plus() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val settings = PrefsCastSettingsStore(ctx)
+        settings.captureEngineMode = com.cozyting.app.capture.CaptureEngineMode.WIRELESS_DEBUG
+        settings.captureScopeMode = com.cozyting.app.capture.CaptureScopeMode.SINGLE_APP
+
+        val controller = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+        val activity = controller.get()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val globalHint = activity.getString(R.string.settings_scope_global_media_hint)
+        val api30Hint = activity.getString(R.string.settings_scope_api30_hint)
+        assertFalse("单 App 隔离态不应显示全局媒体警示", collectTexts(activity.window.decorView).contains(globalHint))
+        assertFalse("Android 13+ 不应显示 API 30-32 拒绝提示", collectTexts(activity.window.decorView).contains(api30Hint))
+
+        val globalSeg = findTextViewByText(activity.window.decorView, activity.getString(R.string.scope_global_media))
+        assertNotNull("应存在全局媒体（显式）分段按钮", globalSeg)
+        globalSeg!!.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(com.cozyting.app.capture.CaptureScopeMode.GLOBAL_MEDIA, settings.captureScopeMode)
+        val textsInGlobal = collectTexts(activity.window.decorView)
+        assertTrue("切至全局媒体（显式）后应展示警示提示", textsInGlobal.contains(globalHint))
+        assertFalse("Android 13+ 切至全局媒体后仍不应显示 API 30-32 提示", textsInGlobal.contains(api30Hint))
+
+        val singleSeg = findTextViewByText(activity.window.decorView, activity.getString(R.string.scope_single_app))
+        assertNotNull(singleSeg)
+        singleSeg!!.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(com.cozyting.app.capture.CaptureScopeMode.SINGLE_APP, settings.captureScopeMode)
+        assertFalse("切回单 App 隔离后应隐藏全局媒体警示", collectTexts(activity.window.decorView).contains(globalHint))
+
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    @Config(sdk = [31])
+    fun settingsCaptureScopePreservesApi30FailClosedHintAndShowsGlobalHintWhenSelected() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val settings = PrefsCastSettingsStore(ctx)
+        settings.captureEngineMode = com.cozyting.app.capture.CaptureEngineMode.WIRELESS_DEBUG
+        settings.captureScopeMode = com.cozyting.app.capture.CaptureScopeMode.SINGLE_APP
+
+        val controller = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+        val activity = controller.get()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val api30Hint = activity.getString(R.string.settings_scope_api30_hint)
+        val globalHint = activity.getString(R.string.settings_scope_global_media_hint)
+        val textsSingle = collectTexts(activity.window.decorView)
+        assertTrue("Android 11-12 选单 App 时应保留 Fail-Closed 提示", textsSingle.contains(api30Hint))
+        assertFalse("未选全局媒体时不应显示全局媒体警示", textsSingle.contains(globalHint))
+
+        val globalSeg = findTextViewByText(activity.window.decorView, activity.getString(R.string.scope_global_media))
+        assertNotNull(globalSeg)
+        globalSeg!!.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val textsGlobal = collectTexts(activity.window.decorView)
+        assertTrue("Android 11-12 选全局媒体时应展示全局媒体警示", textsGlobal.contains(globalHint))
+        assertFalse("选全局媒体后不再显示单 App 拒绝提示", textsGlobal.contains(api30Hint))
+
+        controller.pause().stop().destroy()
+    }
+
+    @Test
     fun wirelessGuideProvidesClearPairingWithConfirmationDialog() {
         val ctx = RuntimeEnvironment.getApplication()
         val keyStore = PairingNotificationGuide.keyStore(ctx)

@@ -92,7 +92,8 @@
     <string name="main_source_unselected_sub_manage">Tap to manage favorite sources or auto-detect</string>
     <string name="main_source_selected">Source · %1$s</string>
     <string name="main_source_global_title">Global Media (Silent Capture)</string>
-    <string name="main_source_global_sub">Captures all device media · Switch back to Single App in Settings</string>
+    <string name="main_source_global_sub">Captures all device media (including short videos) · Pick an app below or via Manage to restore Single App</string>
+    <string name="main_source_global_sub_api30">Captures all device media · Android 11–12 Seamless is global-only; use Compatibility in Settings for Single App</string>
     <string name="main_source_auto_badge">Auto</string>
     <string name="main_source_manage">Manage</string>
 
@@ -119,6 +120,9 @@
     <string name="main_status_projection_cancelled">Capture permission cancelled · Switched to This device</string>
     <string name="main_status_switching_source">Switching audio source to %1$s…</string>
     <string name="main_status_switched_standard">Switched to Standard Cast mode. Tap a speaker to cast.</string>
+    <string name="main_status_switched_single_app">Selected %1$s and switched back to Single App isolation</string>
+    <string name="main_alert_switched_single_app_next_cast">Selected %1$s and switched back to Single App; Global Media is still casting — stop and restart casting to apply</string>
+    <string name="main_alert_global_only_api30">Saved source %1$s; Android 11–12 Seamless supports Global Media only — use Compatibility in Settings for Single App</string>
 
     <!-- Volume Safety Guard Dialog -->
     <string name="volume_guard_title">Volume Above Safe Limit (%1$d%%)</string>
@@ -172,6 +176,7 @@
     <string name="settings_wireless_unsupported_hint">Seamless capture is not supported on this Android version. Switch to Compatibility (Older phones).</string>
     <string name="settings_capture_scope_title">Capture Scope</string>
     <string name="settings_scope_api30_hint">Note: Android 11–12 does not support shell single-app isolation (Fail-Closed). Choose Global Media or Compatibility (Older phones).</string>
+    <string name="settings_scope_global_media_hint">Note: Single-app isolation is off. All device media audio (including short videos and other apps) will be captured.</string>
     <string name="settings_wireless_pair_title">Wireless Debugging Pairing</string>
     <string name="settings_wireless_pair_sub_done">Open setup guide, test connection, or clear certificate</string>
     <string name="settings_wireless_pair_sub_todo">One-time 5-step setup on device, no PC needed</string>
