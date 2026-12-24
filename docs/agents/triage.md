@@ -41,11 +41,11 @@
      - **高影响产品/架构决策**（如新增 Root/Shizuku 授权方式、大功能、采集架构或协议变更）：不自动派单，保持 Issue Open 并在评论留下结构化可行性与风险摘要，等待维护者（`JasirVoriya`）拍板。
      - **无需开发的纯答疑或明确已知系统硬限制**（如华为/鸿蒙系统缺少「无线调试」开关，且已给出完整说明与替代方案、无进一步产品开发计划）：发表公开参考说明后，允许 `cozyting-triage[bot]` **直接关闭该 Issue**（纯咨询已答复用 `completed`，系统/硬件硬限制用 `not_planned`），并在评论末尾注明「如后续有新进展或误判，欢迎直接留言重新开启」。
 - **必须保持 Open（禁止 Bot 关闭）的 Issue**：
-  - 明确或疑似真实代码 bug（待修、开发中、或 PR 已合待发版/真机验收）；
-  - 已派单给开发的低风险产品体验优化；
+  - 明确或疑似真实代码 bug（待修或修复 PR 尚未合并；PR 合并后随合并自动关单）；
+  - 已派单给开发、修复 PR 尚未合并的低风险产品体验优化；
   - 待维护者评估或已纳入规划的功能需求（`enhancement`）与路线图/征集帖；
   - 根因未明、值得持续追踪的疑难机型/ROM 兼容问题（等待更多日志或真机复现）。
-- **PR 合并后的进展回写**：当关联某真实 bug 或产品优化的 PR 合并且原 Issue 仍为 Open 状态时，由 `cozyting-triage[bot]` 在原 Issue 下补一条简短进展评论（如「已在 PR #xx 修复，预计包含在下一版本」），供其他检索用户参考；真实 bug 仍由维护者在发版或真机验收后统一关闭。
+- **PR 合并后的进展回写与兜底关单**：当关联某真实 bug 或产品优化的 PR 合并到 `main` 后（无论由维护者还是 `cozyting-reviewer[bot]` 合并），由 webhook-router 驱动 `cozyting-triage[bot]` 在原 Issue 下补一条简短修复说明（如「已在 PR #xx 合并修复，预计包含在下一版本。如在新版本仍复现，欢迎直接留言重新开启。」），供其他检索用户参考；若原 Issue 仍处于 Open 状态（例如 PR 使用了 `Refs #<id>` 或 GitHub 未自动关单），同步以 `completed` 关闭原 Issue。
 
 ## 一键反馈与材料不足单收口
 
@@ -60,4 +60,4 @@
   2. **低风险产品体验优化**（`category: "product_ux"`）：文案澄清、引导提示、交互防呆、状态一致性修复等小颗粒优化。
 - **交接前必做两项防重检查**：① 检查仓库是否已有针对同一 issue 的 Open PR；② 检查该 issue 时间线是否已有进行中的交接/开工备注，避免并发重复派单。
 - **交接方式**：当运行环境提供 `router_meta.handoff_output_path` 且 `auto_developer_handoff_enabled == true` 时，写入严格结构的 Handoff JSON（含 `issue_number`、`category`、`summary`、`scope_paths`、`acceptance_criteria`、`touches_dev_forbidden_gate: false`），由 Router 纯代码完成编号一致校验、禁区路径校验、Open PR 防重与 SQLite 冷却校验后异步唤起 `cozyting-developer`；绝不通过公开评论文本直接触发自动开发。
-- 分诊自己不改代码、不推代码、不开 PR、不合并、不关闭真实 bug（仅允许关闭高置信度探测单、高置信度重复单，以及明确无需开发的纯答疑/已知系统硬限制单）。本 App 的权限也不够推代码或开 PR。
+- 分诊自己不改代码、不推代码、不开 PR、不合并、不关闭未修复的真实 bug（仅允许关闭高置信度探测单、高置信度重复单、明确无需开发的纯答疑/已知系统硬限制单，以及修复 PR 已合入 `main` 的关联单）。本 App 的权限也不够推代码或开 PR。

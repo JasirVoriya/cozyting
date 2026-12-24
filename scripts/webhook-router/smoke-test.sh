@@ -128,14 +128,14 @@ else
   FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 
-# 5. pull_request (closed && merged + Refs #123) -> pr_merged_writeback
-payload_5="{\"action\":\"closed\",\"repository\":{\"full_name\":\"${REPO}\"},\"pull_request\":{\"number\":888,\"merged\":true,\"body\":\"Fix audio routing edge case.\\n\\nRefs #123\"}}"
+# 5. pull_request (closed && merged + Fixes #456 / Refs #123; Related to #789 ignored) -> pr_merged_writeback
+payload_5="{\"action\":\"closed\",\"repository\":{\"full_name\":\"${REPO}\"},\"pull_request\":{\"number\":888,\"merged\":true,\"body\":\"Fix audio routing edge case.\\n\\nFixes #456\\nRefs #123\\nRelated to #789\"}}"
 sig_5=$(GITHUB_WEBHOOK_SECRET="$GITHUB_WEBHOOK_SECRET" sign_payload "$payload_5")
 resp_5=$(send_webhook "pull_request" "smoke-${run_id}-5" "$sig_5" "$payload_5")
 code_5=$(printf '%s\n' "$resp_5" | tail -n 1)
 body_5=$(printf '%s\n' "$resp_5" | sed '$d')
-if [ "$code_5" = "200" ] && printf '%s' "$body_5" | jq -e '.status == "dispatched" and .route == "pr_merged_writeback" and .role == "triage" and (.meta.refs_issues | index(123) != null)' >/dev/null; then
-  echo "[5/10] PASS: merged PR with Refs #123 routed to writeback (${body_5})"
+if [ "$code_5" = "200" ] && printf '%s' "$body_5" | jq -e '.status == "dispatched" and .route == "pr_merged_writeback" and .role == "triage" and (.meta.refs_issues | index(456) != null) and (.meta.refs_issues | index(123) != null) and (.meta.refs_issues | index(789) == null)' >/dev/null; then
+  echo "[5/10] PASS: merged PR with Fixes #456 and Refs #123 routed to writeback/auto-close (${body_5})"
   PASS_COUNT=$((PASS_COUNT + 1))
 else
   echo "[5/10] FAIL: unexpected response HTTP ${code_5} (${body_5})"
