@@ -639,6 +639,9 @@
     <string name="cast_action_devices_volume">Speakers &amp; Vol</string>
     <string name="quick_panel_open_app">Open full app ↗</string>
     <string name="quick_panel_done">Done</string>
+    <string name="quick_panel_source_title">Audio source</string>
+    <string name="quick_panel_source_choose">Choose audio app</string>
+    <string name="quick_panel_source_global_badge">Global media</string>
     <string name="settings_qs_tile_title">Quick Settings tile</string>
     <string name="settings_qs_tile_sub">Tap from Quick Settings for floating controls; long-press to open home</string>
     <string name="settings_qs_tile_add_btn">Add tile</string>

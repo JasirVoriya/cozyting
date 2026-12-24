@@ -639,6 +639,9 @@
     <string name="cast_action_devices_volume">機器と音量</string>
     <string name="quick_panel_open_app">アプリを開く ↗</string>
     <string name="quick_panel_done">完了</string>
+    <string name="quick_panel_source_title">音源アプリ</string>
+    <string name="quick_panel_source_choose">音源アプリを選択</string>
+    <string name="quick_panel_source_global_badge">全体メディア</string>
     <string name="settings_qs_tile_title">クイック設定タイル</string>
     <string name="settings_qs_tile_sub">タップでフローティングカード、長押しでホームを直接開く</string>
     <string name="settings_qs_tile_add_btn">ワンタップ追加</string>

@@ -639,6 +639,9 @@
     <string name="cast_action_devices_volume">设备与音量</string>
     <string name="quick_panel_open_app">打开完整应用 ↗</string>
     <string name="quick_panel_done">完成</string>
+    <string name="quick_panel_source_title">投送音源</string>
+    <string name="quick_panel_source_choose">选择音源 App</string>
+    <string name="quick_panel_source_global_badge">全局媒体</string>
     <string name="settings_qs_tile_title">控制中心快捷磁贴</string>
     <string name="settings_qs_tile_sub">从系统控制中心点击弹悬浮卡，长按直达首页</string>
     <string name="settings_qs_tile_add_btn">一键添加</string>
