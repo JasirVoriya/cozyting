@@ -33,16 +33,28 @@ import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import com.cozyting.app.capture.AndroidLaunchableApps
+import com.cozyting.app.capture.AndroidPackageIdentityLookup
 import com.cozyting.app.capture.CaptureEngineCapabilities
 import com.cozyting.app.capture.CaptureEngineMode
+import com.cozyting.app.capture.CaptureFailReason
 import com.cozyting.app.capture.CaptureScopeMode
+import com.cozyting.app.capture.CaptureTargetResolver
+import com.cozyting.app.capture.CaptureTargetResult
+import com.cozyting.app.capture.FavoriteAudioSource
+import com.cozyting.app.capture.LaunchableApp
+import com.cozyting.app.capture.LaunchableAppCatalog
+import com.cozyting.app.capture.ManualSourceSwitchPolicy
+import com.cozyting.app.capture.PackageIdentityLookup
 import com.cozyting.app.capture.PrefsTargetAppStore
+import com.cozyting.app.capture.TargetAppSelection
 import com.cozyting.app.capture.shell.PairingNotificationGuide
 import com.cozyting.app.capture.shell.WirelessDebugGuideActivity
 import com.cozyting.app.cast.CastRouteSelection
@@ -60,7 +72,9 @@ import com.cozyting.app.ui.AppLocaleManager
 import com.cozyting.app.ui.HardwareVolumeKeyController
 import com.cozyting.app.ui.NowPlayingCardController
 import com.cozyting.app.ui.PrefsCastSettingsStore
+import com.cozyting.app.ui.SharedUidConsentDialog
 import com.cozyting.app.ui.UiComponents
+import com.cozyting.app.ui.UiIconCache
 import com.cozyting.app.ui.UiPalette
 import com.cozyting.app.ui.VolumeSafetyGuard
 import org.json.JSONObject
@@ -69,7 +83,7 @@ import java.util.UUID
 /**
  * 快捷悬浮控制卡（由控制中心磁贴 [CastTileService] 或投送通知栏直达）：
  * - 独立透明任务栈（`taskAffinity=""` + `excludeFromRecents="true"`），点空白处或返回键即关闭，不打断原 App；
- * - 与 [MainActivity] 1:1 共享 [NowPlayingCardController]、总音量行、输出设备样式 B 列表与 [CastService] 状态。
+ * - 与 [MainActivity] 1:1 共享 [NowPlayingCardController]、总音量行、紧凑常用音源快捷切换、输出设备样式 B 列表与 [CastService] 状态。
  */
 class QuickCastPanelActivity : Activity() {
     companion object {
@@ -77,6 +91,7 @@ class QuickCastPanelActivity : Activity() {
         private const val REQ_PROJECTION = 52
         private const val REQ_APP_PICKER = 53
         private const val ALERT_DURATION_MS = 5_000L
+        internal const val TAG_SOURCE_CHIP_PREFIX = "quick_source_chip:"
 
         fun createLaunchIntent(context: Context): Intent =
             Intent(context, QuickCastPanelActivity::class.java).apply {
@@ -103,6 +118,10 @@ class QuickCastPanelActivity : Activity() {
     private lateinit var nowPlayingCard: NowPlayingCardController
     private lateinit var volumeBar: UiComponents.VolumeGuardSeekBar
     private lateinit var volumePctView: TextView
+    private lateinit var sourceAutoBadge: TextView
+    private lateinit var sourceGlobalBadge: TextView
+    private lateinit var sourceGlobalHint: TextView
+    private lateinit var quickSwitchRow: LinearLayout
     private lateinit var deviceCountView: TextView
     private lateinit var refreshBtn: FrameLayout
     private var restoreLastBtn: TextView? = null
@@ -138,6 +157,10 @@ class QuickCastPanelActivity : Activity() {
     private var selectedPackage: String = ""
     private var selectedLabel: String = ""
     private var selectedCert: String = ""
+    private var currentSelectionAutoDetected: Boolean = false
+    private var lastRenderedGlobalWireless: Boolean = false
+    private var cachedLaunchableApps: List<LaunchableApp> = emptyList()
+    private var favoriteSources: List<FavoriteAudioSource> = emptyList()
     private var lastSelectedSpeakerIds: List<String> = emptyList()
     private var masterVolume: Int = 35
     private val speakerVolume = mutableMapOf<String, Int>()
@@ -155,6 +178,9 @@ class QuickCastPanelActivity : Activity() {
     private var discoverInFlight = false
     private var refreshSpinnerAnim: ObjectAnimator? = null
     private var volumeConfirmDialog: Dialog? = null
+    private var sharedUidConsentDialog: Dialog? = null
+    internal var packageIdentityLookupForTest: PackageIdentityLookup? = null
+    internal var resolveExecutorForTest: ((Runnable) -> Unit)? = null
 
     private val clearAlertRunnable = Runnable {
         if (::alertBanner.isInitialized) alertBanner.visibility = View.GONE
@@ -186,6 +212,30 @@ class QuickCastPanelActivity : Activity() {
                         pendingDeviceListRender = true
                     }
                 }
+                if (CastService.source == "app") {
+                    val activePkg = CastService.targetPackage
+                    val activeLabel = CastService.targetLabel
+                    val activeAuto = CastService.targetAutoDetected
+                    if (activePkg.isNotBlank() &&
+                        (activePkg != selectedPackage || activeAuto != currentSelectionAutoDetected)
+                    ) {
+                        selectedPackage = activePkg
+                        selectedLabel = activeLabel.ifBlank { activePkg }
+                        currentSelectionAutoDetected = activeAuto
+                        targetStore.loadSelection()?.takeIf { it.packageName == activePkg }?.let {
+                            selectedCert = it.signingCertSha256
+                        }
+                        renderAudioSourceSection()
+                        nowPlayingTracker?.refresh()
+                        bindNowPlaying()
+                    }
+                }
+                CastService.consumeHotSwitchFeedback()?.let { feedback ->
+                    showAlert(feedback, isInfo = true)
+                }
+            }
+            if (lastRenderedGlobalWireless != isGlobalWirelessDisplay()) {
+                renderAudioSourceSection()
             }
             val stats = runCatching { JSONObject(CastService.lastStats) }.getOrNull()
             updateLatencyAndSubtitleIndicators(stats)
@@ -215,12 +265,14 @@ class QuickCastPanelActivity : Activity() {
         loadPersistedState()
         buildUi()
         bindNowPlaying()
+        renderAudioSourceSection()
         renderDevices()
         if (!isUiPreviewMode()) {
             scheduleEnterAnimation()
         }
 
         if (!isUiPreviewMode()) {
+            loadLaunchableAppsAsync()
             nowPlayingTracker = NowPlayingTracker(
                 context = this,
                 onUpdate = { info ->
@@ -255,6 +307,7 @@ class QuickCastPanelActivity : Activity() {
         }
         nowPlayingTracker?.refresh()
         bindNowPlaying()
+        renderAudioSourceSection()
         renderDevices()
     }
 
@@ -272,6 +325,7 @@ class QuickCastPanelActivity : Activity() {
         stopRefreshSpinner()
         nowPlayingTracker?.stop()
         runCatching { volumeConfirmDialog?.dismiss() }
+        runCatching { sharedUidConsentDialog?.dismiss() }
         super.onDestroy()
     }
 
@@ -315,19 +369,50 @@ class QuickCastPanelActivity : Activity() {
                 showAlert(getString(R.string.main_status_projection_cancelled))
             }
         } else if (requestCode == REQ_APP_PICKER) {
-            loadTargetSelection()
-            bindNowPlaying()
+            if (targetStore.hasInitializedFavoriteSources()) {
+                favoriteSources = targetStore.loadFavoriteSources()
+            }
+            if (resultCode != RESULT_OK || data == null) {
+                loadTargetSelection()
+                renderAudioSourceSection()
+                bindNowPlaying()
+                return
+            }
+            val pickedPkg = data.getStringExtra(AppPickerActivity.EXTRA_PACKAGE).orEmpty()
+            val pickedLabel = data.getStringExtra(AppPickerActivity.EXTRA_LABEL).orEmpty()
+            val pickedCert = data.getStringExtra(AppPickerActivity.EXTRA_CERT).orEmpty()
+            if (pickedPkg.isBlank()) {
+                renderAudioSourceSection()
+                return
+            }
+            applyManualTargetSelection(
+                TargetAppSelection(
+                    packageName = pickedPkg,
+                    label = pickedLabel.ifBlank { pickedPkg },
+                    signingCertSha256 = pickedCert,
+                ),
+            )
         }
     }
 
     private fun isUiPreviewMode(): Boolean = intent?.getBooleanExtra("ui_preview", false) == true
 
     private fun loadTargetSelection() {
+        if (targetStore.hasInitializedFavoriteSources()) {
+            favoriteSources = targetStore.loadFavoriteSources()
+        }
         val saved = targetStore.loadSelection()
         if (saved != null) {
             selectedPackage = saved.packageName
             selectedLabel = saved.label
             selectedCert = saved.signingCertSha256
+        }
+        if (CastService.running.get() && CastService.source == "app" && CastService.targetPackage.isNotBlank()) {
+            selectedPackage = CastService.targetPackage
+            selectedLabel = CastService.targetLabel.ifBlank { selectedLabel.ifBlank { CastService.targetPackage } }
+            currentSelectionAutoDetected = CastService.targetAutoDetected
+        } else {
+            currentSelectionAutoDetected = false
         }
     }
 
@@ -376,7 +461,7 @@ class QuickCastPanelActivity : Activity() {
         val cardMaxW = dp(360)
         val screenW = resources.displayMetrics.widthPixels
         val cardW = (screenW - dp(48)).coerceAtMost(cardMaxW).coerceAtLeast(dp(280))
-        val maxDeviceListH = (resources.displayMetrics.heightPixels * 0.44f).toInt().coerceAtLeast(dp(220))
+        val maxDeviceListH = (resources.displayMetrics.heightPixels * 0.38f).toInt().coerceAtLeast(dp(190))
 
         val cardFill = when {
             palette.isDark && supportsBlur -> Color.argb(148, 18, 24, 36)
@@ -505,7 +590,114 @@ class QuickCastPanelActivity : Activity() {
         volRow.addView(volumePctView)
         card.addView(volRow)
 
-        // 3. 输出设备标题栏（样式 B：左标题 + 右计数/恢复上次/刷新按钮）
+        // 3. 紧凑投送音源切换区（对齐 macOS 悬浮卡：标题 + 自动识别/全局媒体徽章 + 管理入口 + 横向常用音源胶囊）
+        val sourceSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        }
+        val sourceHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(4))
+        }
+        sourceHeader.addView(
+            TextView(this).apply {
+                text = getString(R.string.quick_panel_source_title)
+                setTextColor(palette.textSecondary)
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+            },
+        )
+        sourceAutoBadge = TextView(this).apply {
+            text = getString(R.string.main_source_auto_badge)
+            textSize = 9.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(palette.accentBright)
+            background = UiComponents.roundedDrawable(palette.accentSoftBg, dpf(999f))
+            setPadding(dp(6), dp(1), dp(6), dp(1))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(6) }
+            visibility = View.GONE
+        }
+        sourceHeader.addView(sourceAutoBadge)
+        sourceGlobalBadge = TextView(this).apply {
+            text = getString(R.string.quick_panel_source_global_badge)
+            textSize = 9.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(palette.accentBright)
+            background = UiComponents.roundedDrawable(palette.accentSoftBg, dpf(999f))
+            setPadding(dp(6), dp(1), dp(6), dp(1))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(6) }
+            visibility = View.GONE
+        }
+        sourceHeader.addView(sourceGlobalBadge)
+        sourceHeader.addView(
+            View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+            },
+        )
+        val manageBtn = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiComponents.rippleSurface(
+                fillColor = Color.TRANSPARENT,
+                radiusPx = dpf(999f),
+                rippleColor = palette.ripple,
+            )
+            setPadding(dp(6), dp(2), dp(2), dp(2))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { openAppPicker() }
+        }
+        manageBtn.addView(
+            TextView(this).apply {
+                text = getString(R.string.main_source_manage)
+                textSize = 11f
+                setTextColor(palette.textSecondary)
+            },
+        )
+        manageBtn.addView(
+            ImageView(this).apply {
+                setImageResource(R.drawable.ic_ui_chevron_right)
+                setColorFilter(palette.textTertiary)
+                layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply { marginStart = dp(1) }
+            },
+        )
+        sourceHeader.addView(manageBtn)
+        sourceSection.addView(sourceHeader)
+
+        sourceGlobalHint = TextView(this).apply {
+            textSize = 10.5f
+            setTextColor(palette.textSecondary)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, 0, 0, dp(5))
+            visibility = View.GONE
+        }
+        sourceSection.addView(sourceGlobalHint)
+
+        quickSwitchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(2), 0, dp(2))
+        }
+        val quickSwitchScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(quickSwitchRow)
+        }
+        sourceSection.addView(quickSwitchScroll)
+        card.addView(sourceSection)
+
+        // 4. 输出设备标题栏（样式 B：左标题 + 右计数/恢复上次/刷新按钮）
         val deviceHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -722,6 +914,323 @@ class QuickCastPanelActivity : Activity() {
             startActivity(launch)
             finishWithoutTransition()
         }
+    }
+
+    private fun isGlobalWirelessDisplay(): Boolean = GlobalMediaScopeUxPolicy.isDisplayingGlobalMedia(
+        configuredEngine = settingsStore.captureEngineMode,
+        configuredScope = settingsStore.captureScopeMode,
+        serviceRunning = CastService.running.get(),
+        activeServiceSource = CastService.source,
+        activeServiceScope = CastService.activeScopeMode,
+    )
+
+    private fun loadLaunchableAppsAsync() {
+        Thread {
+            val apps = AndroidLaunchableApps.list(this)
+            val favs = targetStore.ensureFavoriteSourcesInitialized(apps, selfPackage = packageName)
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                cachedLaunchableApps = apps
+                favoriteSources = favs
+                renderAudioSourceSection()
+            }
+        }.start()
+    }
+
+    private fun renderAudioSourceSection() {
+        if (!::quickSwitchRow.isInitialized) return
+        val globalWireless = isGlobalWirelessDisplay()
+        lastRenderedGlobalWireless = globalWireless
+
+        if (::sourceAutoBadge.isInitialized) {
+            sourceAutoBadge.visibility = if (!globalWireless && currentSelectionAutoDetected && selectedPackage.isNotBlank()) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+        }
+        if (::sourceGlobalBadge.isInitialized) {
+            sourceGlobalBadge.visibility = if (globalWireless) View.VISIBLE else View.GONE
+        }
+        if (::sourceGlobalHint.isInitialized) {
+            if (globalWireless) {
+                val supportsSingleApp = CaptureEngineCapabilities.forSdkInt(Build.VERSION.SDK_INT)
+                    .supportsShellSingleAppPolicy
+                sourceGlobalHint.text = getString(
+                    if (supportsSingleApp) R.string.main_source_global_sub else R.string.main_source_global_sub_api30,
+                )
+                sourceGlobalHint.visibility = View.VISIBLE
+            } else {
+                sourceGlobalHint.visibility = View.GONE
+            }
+        }
+
+        quickSwitchRow.removeAllViews()
+        val effectiveCurrentPkg = if (globalWireless) null else selectedPackage.takeIf { it.isNotBlank() }
+        val useFavorites = targetStore.hasInitializedFavoriteSources()
+        val candidates = if (useFavorites) {
+            LaunchableAppCatalog.quickSwitchCandidatesFromFavorites(
+                apps = cachedLaunchableApps,
+                favoriteSources = favoriteSources,
+                currentPackage = effectiveCurrentPkg,
+                limit = favoriteSources.size.coerceAtLeast(4),
+                selfPackage = packageName,
+            )
+        } else {
+            LaunchableAppCatalog.quickSwitchCandidates(
+                apps = cachedLaunchableApps,
+                recentPackages = targetStore.loadRecentSelections().map { it.packageName },
+                currentPackage = effectiveCurrentPkg,
+                limit = 4,
+                selfPackage = packageName,
+            )
+        }
+
+        val displayApps = when {
+            candidates.isNotEmpty() -> candidates
+            !globalWireless && selectedPackage.isNotBlank() -> listOf(
+                LaunchableApp(
+                    packageName = selectedPackage,
+                    label = selectedLabel.ifBlank { selectedPackage },
+                    hasMainLauncher = true,
+                ),
+            )
+            else -> emptyList()
+        }
+
+        if (displayApps.isEmpty()) {
+            quickSwitchRow.addView(buildChooseSourcePill())
+            return
+        }
+
+        displayApps.forEachIndexed { idx, app ->
+            val isCurrent = !globalWireless && app.packageName == selectedPackage
+            quickSwitchRow.addView(
+                buildQuickSourceChip(
+                    app = app,
+                    isCurrent = isCurrent,
+                    isLast = idx == displayApps.lastIndex,
+                ),
+            )
+        }
+    }
+
+    private fun buildChooseSourcePill(): View {
+        val bgColor = if (palette.isDark) Color.argb(34, 255, 255, 255) else Color.argb(156, 255, 255, 255)
+        val borderColor = if (palette.isDark) Color.argb(40, 255, 255, 255) else Color.argb(26, 15, 23, 42)
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiComponents.rippleSurface(
+                fillColor = bgColor,
+                radiusPx = dpf(999f),
+                rippleColor = palette.ripple,
+                strokeColor = borderColor,
+                strokeWidthPx = dp(1).coerceAtLeast(1),
+            )
+            setPadding(dp(10), dp(5), dp(12), dp(5))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { openAppPicker() }
+            addView(
+                ImageView(this@QuickCastPanelActivity).apply {
+                    setImageResource(R.drawable.ic_ui_music_note)
+                    setColorFilter(palette.accentBright)
+                    layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(5) }
+                },
+            )
+            addView(
+                TextView(this@QuickCastPanelActivity).apply {
+                    text = getString(R.string.quick_panel_source_choose)
+                    textSize = 11.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(palette.textPrimary)
+                },
+            )
+        }
+    }
+
+    private fun buildQuickSourceChip(app: LaunchableApp, isCurrent: Boolean, isLast: Boolean): View {
+        val bgColor = when {
+            isCurrent && palette.isDark -> Color.argb(228, 238, 244, 251)
+            isCurrent -> Color.argb(235, 235, 243, 255)
+            palette.isDark -> Color.argb(34, 255, 255, 255)
+            else -> Color.argb(156, 255, 255, 255)
+        }
+        val borderColor = when {
+            isCurrent && palette.isDark -> Color.argb(240, 255, 255, 255)
+            isCurrent -> palette.accent
+            palette.isDark -> Color.argb(40, 255, 255, 255)
+            else -> Color.argb(26, 15, 23, 42)
+        }
+        val borderW = if (isCurrent && !palette.isDark) dp(2).coerceAtLeast(2) else dp(1).coerceAtLeast(1)
+        val txtColor = if (isCurrent) palette.onSelectedPrimary else palette.textPrimary
+
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiComponents.rippleSurface(
+                fillColor = bgColor,
+                radiusPx = dpf(999f),
+                rippleColor = if (isCurrent) palette.rippleOnSelected else palette.ripple,
+                strokeColor = borderColor,
+                strokeWidthPx = borderW,
+            )
+            setPadding(dp(8), dp(5), dp(10), dp(5))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { marginEnd = if (isLast) 0 else dp(6) }
+            isClickable = true
+            isFocusable = true
+            tag = TAG_SOURCE_CHIP_PREFIX + app.packageName
+            setOnClickListener { quickSelectApp(app) }
+
+            val icon = ImageView(this@QuickCastPanelActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(5) }
+                setColorFilter(txtColor)
+            }
+            UiIconCache.bindAppIcon(this@QuickCastPanelActivity, icon, app.packageName)
+            addView(icon)
+
+            addView(
+                TextView(this@QuickCastPanelActivity).apply {
+                    text = app.label
+                    textSize = 11.5f
+                    setTypeface(null, if (isCurrent) Typeface.BOLD else Typeface.NORMAL)
+                    setTextColor(txtColor)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    maxWidth = dp(128)
+                },
+            )
+        }
+    }
+
+    private fun quickSelectApp(app: LaunchableApp) {
+        if (app.packageName == selectedPackage &&
+            settingsStore.sourceMode != "silent" &&
+            !isGlobalWirelessDisplay()
+        ) {
+            return
+        }
+        val task = Runnable {
+            val approvedShared = targetStore.loadSharedUidConsent(app.packageName)
+            val resolver = CaptureTargetResolver(packageIdentityLookupForTest ?: AndroidPackageIdentityLookup(this))
+            when (val r = resolver.resolveForCapture(app.packageName, approvedSharedUidPackages = approvedShared)) {
+                is CaptureTargetResult.Fail -> main.post {
+                    if (isFinishing || isDestroyed) return@post
+                    if (r.reason == CaptureFailReason.SHARED_UID && r.sharedPackages.size > 1) {
+                        runCatching { sharedUidConsentDialog?.dismiss() }
+                        sharedUidConsentDialog = SharedUidConsentDialog.show(
+                            activity = this,
+                            palette = palette,
+                            targetLabel = app.label,
+                            targetPackage = app.packageName,
+                            sharedPackages = r.sharedPackages,
+                            onAllow = {
+                                targetStore.saveSharedUidConsent(app.packageName, r.sharedPackages)
+                                quickSelectApp(app)
+                            },
+                            onDismissed = { sharedUidConsentDialog = null },
+                        )
+                    } else {
+                        showAlert(r.localizedMessage(this))
+                    }
+                }
+                is CaptureTargetResult.Ok -> {
+                    val sel = TargetAppSelection(
+                        packageName = r.packageName,
+                        label = app.label,
+                        signingCertSha256 = r.signingCertSha256,
+                    )
+                    main.post {
+                        if (isFinishing || isDestroyed) return@post
+                        applyManualTargetSelection(sel)
+                    }
+                }
+            }
+        }
+        resolveExecutorForTest?.invoke(task) ?: Thread(task).start()
+    }
+
+    private fun persistManualTargetSelection(selection: TargetAppSelection) {
+        selectedPackage = selection.packageName
+        selectedLabel = selection.label
+        selectedCert = selection.signingCertSha256
+        targetStore.saveSelection(selection)
+    }
+
+    private fun applyManualTargetSelection(selection: TargetAppSelection) {
+        val action = ManualSourceSwitchPolicy.decide(
+            ManualSourceSwitchPolicy.Input(
+                serviceRunning = CastService.running.get(),
+                activeServiceSource = CastService.source,
+                activeScopeMode = CastService.activeScopeMode,
+                activeTargetPackage = CastService.targetPackage,
+                pickedPackage = selection.packageName,
+            ),
+        )
+        val manualOverrideBlockedPkg = nowPlaying.sourcePackage?.takeIf {
+            it.isNotBlank() && it != selection.packageName
+        }
+        settingsStore.sourceMode = "app"
+        when (action) {
+            ManualSourceSwitchPolicy.Action.HOT_SWITCH_IN_CAST -> {
+                startService(
+                    Intent(this, CastService::class.java)
+                        .setAction(CastService.ACTION_SWITCH_SOURCE)
+                        .putExtra(CastService.EXTRA_TARGET_PACKAGE, selection.packageName)
+                        .putExtra(CastService.EXTRA_TARGET_LABEL, selection.label)
+                        .putExtra(CastService.EXTRA_MANUAL_OVERRIDE_BLOCKED_PKG, manualOverrideBlockedPkg.orEmpty()),
+                )
+                showAlert(getString(R.string.main_status_switching_source, selection.label), isInfo = true)
+                renderAudioSourceSection()
+            }
+            ManualSourceSwitchPolicy.Action.KEEP_ACTIVE_TARGET -> {
+                CastService.targetAutoDetected = false
+                currentSelectionAutoDetected = false
+                persistManualTargetSelection(selection)
+                renderAudioSourceSection()
+                bindNowPlaying()
+            }
+            ManualSourceSwitchPolicy.Action.PERSIST_SELECTION_ONLY -> {
+                val scopeOutcome = GlobalMediaScopeUxPolicy.decideManualAppPick(
+                    configuredEngine = settingsStore.captureEngineMode,
+                    configuredScope = settingsStore.captureScopeMode,
+                    supportsShellSingleAppPolicy = CaptureEngineCapabilities.forSdkInt(Build.VERSION.SDK_INT)
+                        .supportsShellSingleAppPolicy,
+                    serviceRunning = CastService.running.get(),
+                    activeServiceSource = CastService.source,
+                    activeServiceScope = CastService.activeScopeMode,
+                )
+                if (scopeOutcome == GlobalMediaScopeUxPolicy.PickOutcome.AUTO_SWITCH_TO_SINGLE_APP ||
+                    scopeOutcome == GlobalMediaScopeUxPolicy.PickOutcome.SWITCH_TO_SINGLE_APP_ON_NEXT_CAST
+                ) {
+                    settingsStore.captureScopeMode = CaptureScopeMode.SINGLE_APP
+                }
+                currentSelectionAutoDetected = false
+                persistManualTargetSelection(selection)
+                renderAudioSourceSection()
+                bindNowPlaying()
+                when (scopeOutcome) {
+                    GlobalMediaScopeUxPolicy.PickOutcome.AUTO_SWITCH_TO_SINGLE_APP -> {
+                        showAlert(getString(R.string.main_status_switched_single_app, selection.label), isInfo = true)
+                    }
+                    GlobalMediaScopeUxPolicy.PickOutcome.SWITCH_TO_SINGLE_APP_ON_NEXT_CAST -> {
+                        showAlert(getString(R.string.main_alert_switched_single_app_next_cast, selection.label))
+                    }
+                    GlobalMediaScopeUxPolicy.PickOutcome.KEEP_GLOBAL_MEDIA_API30_ONLY -> {
+                        showAlert(getString(R.string.main_alert_global_only_api30, selection.label))
+                    }
+                    GlobalMediaScopeUxPolicy.PickOutcome.NORMAL_SINGLE_APP_FLOW -> Unit
+                }
+            }
+        }
+    }
+
+    private fun openAppPicker() {
+        startActivityForResult(Intent(this, AppPickerActivity::class.java), REQ_APP_PICKER)
     }
 
     private fun renderDevices() {
@@ -1090,7 +1599,7 @@ class QuickCastPanelActivity : Activity() {
             showAlert(getString(R.string.main_err_select_app_first))
             routeState = CastRouteSelection.selectThisDevice(routeState).state
             renderDevices()
-            startActivityForResult(Intent(this, AppPickerActivity::class.java), REQ_APP_PICKER)
+            openAppPicker()
             return
         }
         if (appMode &&
@@ -1459,9 +1968,10 @@ class QuickCastPanelActivity : Activity() {
         }
     }
 
-    private fun showAlert(msg: String) {
+    private fun showAlert(msg: String, isInfo: Boolean = false) {
         if (!::alertBanner.isInitialized || msg.isBlank()) return
         alertText.text = msg
+        alertText.setTextColor(if (isInfo) palette.textPrimary else palette.statusWarning)
         alertBanner.visibility = View.VISIBLE
         main.removeCallbacks(clearAlertRunnable)
         main.postDelayed(clearAlertRunnable, ALERT_DURATION_MS)
@@ -1493,12 +2003,23 @@ class QuickCastPanelActivity : Activity() {
         previewSpeakerVolumes: Map<String, Int>,
         previewCasting: Boolean,
         previewStats: JSONObject?,
+        previewLaunchableApps: List<LaunchableApp> = emptyList(),
+        previewFavoriteSources: List<FavoriteAudioSource>? = null,
+        previewAutoDetected: Boolean = false,
     ) {
         palette = UiPalette.forMode(isDark)
         nowPlaying = previewNowPlaying
         nowPlayingUpdatedAtMs = System.currentTimeMillis()
+        cachedLaunchableApps = previewLaunchableApps
+        if (previewFavoriteSources != null) {
+            targetStore.saveFavoriteSources(previewFavoriteSources)
+            favoriteSources = previewFavoriteSources
+        } else {
+            favoriteSources = emptyList()
+        }
         selectedPackage = previewSelectedPackage
         selectedLabel = previewSelectedLabel
+        currentSelectionAutoDetected = previewAutoDetected
         masterVolume = previewMasterVolume.coerceIn(0, 100)
         speakerVolume.clear()
         speakerVolume.putAll(previewSpeakerVolumes)
@@ -1515,6 +2036,7 @@ class QuickCastPanelActivity : Activity() {
         volumeBar.progress = masterVolume
         applyMasterVolumeVisual(masterVolume)
         bindNowPlaying()
+        renderAudioSourceSection()
         renderDevices()
         updateLatencyAndSubtitleIndicators(previewStats)
     }

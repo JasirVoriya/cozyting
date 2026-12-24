@@ -903,6 +903,16 @@ class UiPreviewRenderTest {
             available = true,
             placeholderReasonZh = "",
         )
+        val mockApps = listOf(
+            LaunchableApp("com.example.music", fx.appMusic, hasMainLauncher = true),
+            LaunchableApp("com.example.podcast", fx.appPodcast, hasMainLauncher = true),
+            LaunchableApp("com.example.hifi", fx.appHifi, hasMainLauncher = true),
+        )
+        val mockFavorites = listOf(
+            FavoriteAudioSource("com.example.music", autoDetectEnabled = true),
+            FavoriteAudioSource("com.example.podcast", autoDetectEnabled = false),
+            FavoriteAudioSource("com.example.hifi", autoDetectEnabled = true),
+        )
         activity.applyUiPreviewStateForTest(
             isDark = isDark,
             previewNowPlaying = nowPlaying,
@@ -914,6 +924,9 @@ class UiPreviewRenderTest {
             previewSpeakerVolumes = mapOf("192.0.2.10" to 62, "192.0.2.11" to 48),
             previewCasting = true,
             previewStats = stats,
+            previewLaunchableApps = mockApps,
+            previewFavoriteSources = mockFavorites,
+            previewAutoDetected = true,
         )
 
         val dm = activity.resources.displayMetrics
