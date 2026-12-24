@@ -212,6 +212,7 @@ class MainActivity : Activity() {
     private var pendingDeviceListRender: Boolean = false
     private var refreshAnim: ObjectAnimator? = null
     private var lastRenderedDark: Boolean = true
+    private var lastRenderedGlobalWireless: Boolean? = null
     private var appliedLanguageId: String = ""
     private var lastPromptedWirelessError: String = ""
     private var lastStatusMessage: String = ""
@@ -2457,6 +2458,14 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun isGlobalWirelessDisplay(): Boolean = GlobalMediaScopeUxPolicy.isDisplayingGlobalMedia(
+        configuredEngine = settingsStore.captureEngineMode,
+        configuredScope = settingsStore.captureScopeMode,
+        serviceRunning = CastService.running.get(),
+        activeServiceSource = CastService.source,
+        activeServiceScope = CastService.activeScopeMode,
+    )
+
     private fun refreshTargetFromStore() {
         val sel = store.loadSelection()
         if (sel != null) {
@@ -2464,23 +2473,33 @@ class MainActivity : Activity() {
             selectedLabel = sel.label
             selectedCert = sel.signingCertSha256
         }
+        val globalWireless = isGlobalWirelessDisplay()
+        lastRenderedGlobalWireless = globalWireless
         if (::mainTargetTitle.isInitialized) {
-            val globalWireless = settingsStore.captureEngineMode == CaptureEngineMode.WIRELESS_DEBUG &&
-                settingsStore.captureScopeMode == CaptureScopeMode.GLOBAL_MEDIA
             if (globalWireless) {
+                val supportsSingleApp = CaptureEngineCapabilities.forSdkInt(Build.VERSION.SDK_INT)
+                    .supportsShellSingleAppPolicy
+                mainTargetTitle.maxLines = 2
                 mainTargetTitle.text = getString(R.string.main_source_global_title)
-                mainTargetSubtitle.text = getString(R.string.main_source_global_sub)
+                mainTargetSubtitle.maxLines = 3
+                mainTargetSubtitle.text = getString(
+                    if (supportsSingleApp) R.string.main_source_global_sub else R.string.main_source_global_sub_api30,
+                )
                 mainTargetIcon.setImageResource(R.drawable.ic_ui_music_note)
                 mainTargetIcon.setColorFilter(palette.accentBright)
                 if (::mainTargetAutoBadge.isInitialized) mainTargetAutoBadge.visibility = View.GONE
             } else if (selectedPackage.isBlank()) {
+                mainTargetTitle.maxLines = 1
                 mainTargetTitle.text = getString(R.string.main_source_unselected)
+                mainTargetSubtitle.maxLines = 2
                 mainTargetSubtitle.text = getString(R.string.main_source_unselected_sub_manage)
                 mainTargetIcon.setImageResource(R.drawable.ic_ui_music_note)
                 mainTargetIcon.setColorFilter(palette.accentBright)
                 if (::mainTargetAutoBadge.isInitialized) mainTargetAutoBadge.visibility = View.GONE
             } else {
+                mainTargetTitle.maxLines = 1
                 mainTargetTitle.text = getString(R.string.main_source_selected, selectedLabel)
+                mainTargetSubtitle.maxLines = 1
                 mainTargetSubtitle.text = selectedPackage
                 UiIconCache.bindAppIcon(this, mainTargetIcon, selectedPackage)
                 if (::mainTargetAutoBadge.isInitialized) {
@@ -2542,6 +2561,9 @@ class MainActivity : Activity() {
                     nowPlayingTracker?.refresh()
                 }
             }
+            if (lastRenderedGlobalWireless != isGlobalWirelessDisplay()) {
+                refreshTargetFromStore()
+            }
             if (lastStatusKind == StatusBannerKind.WARNING_ALERT) {
                 clearStatusBanner()
             }
@@ -2554,6 +2576,9 @@ class MainActivity : Activity() {
             val failMsg = CastService.lastFailMessage
             if (failMsg.isNotBlank()) {
                 castRequested = false
+                if (lastRenderedGlobalWireless != isGlobalWirelessDisplay()) {
+                    refreshTargetFromStore()
+                }
                 showAlertStatus(failMsg)
                 maybePromptWirelessRecovery(failMsg)
                 if (pendingStart == null && routeState.selectedSpeakerIds.isNotEmpty()) {
@@ -2568,6 +2593,7 @@ class MainActivity : Activity() {
                     if (::deviceList.isInitialized) renderDevices()
                 }
                 if (stoppedFromRunning) {
+                    refreshTargetFromStore()
                     clearStatusBanner()
                 }
             }
@@ -2665,12 +2691,14 @@ class MainActivity : Activity() {
         quickChipDragController?.cancel()
         quickChipSelectedFlags.clear()
         quickSwitchRow.removeAllViews()
+        val globalWireless = isGlobalWirelessDisplay()
+        val effectiveCurrentPkg = if (globalWireless) null else selectedPackage.takeIf { it.isNotBlank() }
         val useFavorites = store.hasInitializedFavoriteSources()
         val candidates = if (useFavorites) {
             LaunchableAppCatalog.quickSwitchCandidatesFromFavorites(
                 apps = cachedLaunchableApps,
                 favoriteSources = favoriteSources,
-                currentPackage = selectedPackage.takeIf { it.isNotBlank() },
+                currentPackage = effectiveCurrentPkg,
                 limit = favoriteSources.size.coerceAtLeast(4),
                 selfPackage = packageName,
             )
@@ -2678,7 +2706,7 @@ class MainActivity : Activity() {
             LaunchableAppCatalog.quickSwitchCandidates(
                 apps = cachedLaunchableApps,
                 recentPackages = store.loadRecentSelections().map { it.packageName },
-                currentPackage = selectedPackage.takeIf { it.isNotBlank() },
+                currentPackage = effectiveCurrentPkg,
                 limit = 4,
                 selfPackage = packageName,
             )
@@ -2690,7 +2718,7 @@ class MainActivity : Activity() {
         quickSwitchRow.visibility = View.VISIBLE
         val favoritePkgSet = if (useFavorites) favoriteSources.map { it.packageName }.toSet() else emptySet()
         candidates.forEach { app ->
-            val isCurrent = app.packageName == selectedPackage
+            val isCurrent = !globalWireless && app.packageName == selectedPackage
             val txtColor = if (isCurrent) palette.onSelectedPrimary else palette.textPrimary
             val chip = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -2727,12 +2755,15 @@ class MainActivity : Activity() {
     }
 
     private fun quickSelectApp(app: LaunchableApp) {
-        if (app.packageName == selectedPackage && settingsStore.sourceMode != "silent") {
+        if (app.packageName == selectedPackage &&
+            settingsStore.sourceMode != "silent" &&
+            !isGlobalWirelessDisplay()
+        ) {
             return
         }
         Thread {
             val approvedShared = store.loadSharedUidConsent(app.packageName)
-            val resolver = CaptureTargetResolver(AndroidPackageIdentityLookup(this))
+            val resolver = CaptureTargetResolver(packageIdentityLookupForTest ?: AndroidPackageIdentityLookup(this))
             when (val r = resolver.resolveForCapture(app.packageName, approvedSharedUidPackages = approvedShared)) {
                 is CaptureTargetResult.Fail -> main.post {
                     if (r.reason == com.cozyting.app.capture.CaptureFailReason.SHARED_UID && r.sharedPackages.size > 1) {
@@ -2767,6 +2798,21 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    private fun persistManualTargetSelection(selection: TargetAppSelection) {
+        selectedPackage = selection.packageName
+        selectedLabel = selection.label
+        selectedCert = selection.signingCertSha256
+        store.saveSelection(selection)
+    }
+
+    private fun clearAlertStatusIfAny() {
+        if (lastStatusKind == StatusBannerKind.WARNING_ALERT ||
+            lastStatusKind == StatusBannerKind.ACTION_ALERT
+        ) {
+            clearStatusBanner()
+        }
+    }
+
     private fun applyManualTargetSelection(selection: TargetAppSelection) {
         val action = ManualSourceSwitchPolicy.decide(
             ManualSourceSwitchPolicy.Input(
@@ -2798,29 +2844,44 @@ class MainActivity : Activity() {
                 // 点选当前已在投送的同一个 App：不断线、不重复重建采集后端。
                 CastService.targetAutoDetected = false
                 currentSelectionAutoDetected = false
-                selectedPackage = selection.packageName
-                selectedLabel = selection.label
-                selectedCert = selection.signingCertSha256
-                store.saveSelection(selection)
+                persistManualTargetSelection(selection)
                 refreshTargetFromStore()
-                if (lastStatusKind == StatusBannerKind.WARNING_ALERT ||
-                    lastStatusKind == StatusBannerKind.ACTION_ALERT
-                ) {
-                    clearStatusBanner()
-                }
+                clearAlertStatusIfAny()
             }
             ManualSourceSwitchPolicy.Action.PERSIST_SELECTION_ONLY -> {
-                selectedPackage = selection.packageName
-                selectedLabel = selection.label
-                selectedCert = selection.signingCertSha256
+                val scopeOutcome = GlobalMediaScopeUxPolicy.decideManualAppPick(
+                    configuredEngine = settingsStore.captureEngineMode,
+                    configuredScope = settingsStore.captureScopeMode,
+                    supportsShellSingleAppPolicy = CaptureEngineCapabilities.forSdkInt(Build.VERSION.SDK_INT)
+                        .supportsShellSingleAppPolicy,
+                    serviceRunning = CastService.running.get(),
+                    activeServiceSource = CastService.source,
+                    activeServiceScope = CastService.activeScopeMode,
+                )
+                if (scopeOutcome == GlobalMediaScopeUxPolicy.PickOutcome.AUTO_SWITCH_TO_SINGLE_APP ||
+                    scopeOutcome == GlobalMediaScopeUxPolicy.PickOutcome.SWITCH_TO_SINGLE_APP_ON_NEXT_CAST
+                ) {
+                    settingsStore.captureScopeMode = CaptureScopeMode.SINGLE_APP
+                }
                 currentSelectionAutoDetected = false
-                store.saveSelection(selection)
+                persistManualTargetSelection(selection)
                 lastGrantSession = null
                 refreshTargetFromStore()
-                if (lastStatusKind == StatusBannerKind.WARNING_ALERT ||
-                    lastStatusKind == StatusBannerKind.ACTION_ALERT
-                ) {
-                    clearStatusBanner()
+                when (scopeOutcome) {
+                    GlobalMediaScopeUxPolicy.PickOutcome.AUTO_SWITCH_TO_SINGLE_APP -> {
+                        showTransientStatus(getString(R.string.main_status_switched_single_app, selection.label))
+                    }
+                    GlobalMediaScopeUxPolicy.PickOutcome.SWITCH_TO_SINGLE_APP_ON_NEXT_CAST -> {
+                        showActionAlert(
+                            getString(R.string.main_alert_switched_single_app_next_cast, selection.label),
+                        )
+                    }
+                    GlobalMediaScopeUxPolicy.PickOutcome.KEEP_GLOBAL_MEDIA_API30_ONLY -> {
+                        showActionAlert(getString(R.string.main_alert_global_only_api30, selection.label))
+                    }
+                    GlobalMediaScopeUxPolicy.PickOutcome.NORMAL_SINGLE_APP_FLOW -> {
+                        clearAlertStatusIfAny()
+                    }
                 }
             }
         }
@@ -3385,6 +3446,95 @@ class MainActivity : Activity() {
         updateHeaderStatusPill()
         if (previewStatusText.contains("异常") || previewStatusText.contains("失败") || previewStatusText.contains("未授予")) {
             showAlertStatus(previewStatusText)
+        }
+    }
+
+    internal var packageIdentityLookupForTest: com.cozyting.app.capture.PackageIdentityLookup? = null
+
+    internal fun applyManualTargetSelectionForTest(selection: TargetAppSelection) {
+        applyManualTargetSelection(selection)
+    }
+
+    internal fun currentQuickChipStatesForTest(): List<Pair<String, Boolean>> {
+        if (!::quickSwitchRow.isInitialized) return emptyList()
+        return (0 until quickSwitchRow.childCount).mapNotNull { idx ->
+            val chip = quickSwitchRow.getChildAt(idx)
+            val selected = quickChipSelectedFlags[chip] ?: false
+            val labelView = (chip as? ViewGroup)?.let { vg ->
+                (0 until vg.childCount).firstNotNullOfOrNull { vg.getChildAt(it) as? TextView }
+            } ?: return@mapNotNull null
+            labelView.text.toString() to selected
+        }
+    }
+
+    internal fun currentStatusBannerForTest(): Pair<String, String> {
+        val kind = if (::statusBanner.isInitialized && statusBanner.visibility == View.VISIBLE) {
+            lastStatusKind.name
+        } else {
+            "HIDDEN"
+        }
+        val text = if (::statusLine.isInitialized) statusLine.text?.toString().orEmpty() else ""
+        return kind to text
+    }
+
+    internal fun currentTargetDisplayForTest(): Triple<String, String, Int> {
+        val title = if (::mainTargetTitle.isInitialized) mainTargetTitle.text?.toString().orEmpty() else ""
+        val sub = if (::mainTargetSubtitle.isInitialized) mainTargetSubtitle.text?.toString().orEmpty() else ""
+        val subMaxLines = if (::mainTargetSubtitle.isInitialized) mainTargetSubtitle.maxLines else 0
+        return Triple(title, sub, subMaxLines)
+    }
+}
+
+/**
+ * 主界面在无感「全局媒体（显式）」模式下的展示与切源防呆策略。
+ */
+internal object GlobalMediaScopeUxPolicy {
+    enum class PickOutcome {
+        NORMAL_SINGLE_APP_FLOW,
+        AUTO_SWITCH_TO_SINGLE_APP,
+        SWITCH_TO_SINGLE_APP_ON_NEXT_CAST,
+        KEEP_GLOBAL_MEDIA_API30_ONLY,
+    }
+
+    fun isDisplayingGlobalMedia(
+        configuredEngine: CaptureEngineMode,
+        configuredScope: CaptureScopeMode,
+        serviceRunning: Boolean,
+        activeServiceSource: String,
+        activeServiceScope: CaptureScopeMode,
+    ): Boolean {
+        val activeGlobalCast = serviceRunning &&
+            activeServiceSource == "app" &&
+            activeServiceScope == CaptureScopeMode.GLOBAL_MEDIA
+        return activeGlobalCast || (
+            configuredEngine == CaptureEngineMode.WIRELESS_DEBUG &&
+                configuredScope == CaptureScopeMode.GLOBAL_MEDIA
+            )
+    }
+
+    fun decideManualAppPick(
+        configuredEngine: CaptureEngineMode,
+        configuredScope: CaptureScopeMode,
+        supportsShellSingleAppPolicy: Boolean,
+        serviceRunning: Boolean,
+        activeServiceSource: String,
+        activeServiceScope: CaptureScopeMode,
+    ): PickOutcome {
+        val activeGlobalCast = serviceRunning &&
+            activeServiceSource == "app" &&
+            activeServiceScope == CaptureScopeMode.GLOBAL_MEDIA
+        val configuredGlobalWireless = configuredEngine == CaptureEngineMode.WIRELESS_DEBUG &&
+            configuredScope == CaptureScopeMode.GLOBAL_MEDIA
+        if (!activeGlobalCast && !configuredGlobalWireless) {
+            return PickOutcome.NORMAL_SINGLE_APP_FLOW
+        }
+        if (!supportsShellSingleAppPolicy) {
+            return PickOutcome.KEEP_GLOBAL_MEDIA_API30_ONLY
+        }
+        return if (activeGlobalCast) {
+            PickOutcome.SWITCH_TO_SINGLE_APP_ON_NEXT_CAST
+        } else {
+            PickOutcome.AUTO_SWITCH_TO_SINGLE_APP
         }
     }
 }

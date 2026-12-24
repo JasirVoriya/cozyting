@@ -92,7 +92,8 @@
     <string name="main_source_unselected_sub_manage">点击管理常用音源或自动识别正在播放的 App</string>
     <string name="main_source_selected">音源 · %1$s</string>
     <string name="main_source_global_title">全局媒体模式（无感采集）</string>
-    <string name="main_source_global_sub">当前将捕获本机所有媒体音频 · 可在设置中切回单 App 隔离</string>
+    <string name="main_source_global_sub">当前将捕获本机所有媒体音频（含短视频等）· 点下方或「管理」选 App 可切回单 App 隔离</string>
+    <string name="main_source_global_sub_api30">当前将捕获本机所有媒体音频 · Android 11–12 无感模式仅支持全局，单 App 隔离请在设置改用兼容模式</string>
     <string name="main_source_auto_badge">自动识别</string>
     <string name="main_source_manage">管理</string>
 
@@ -119,6 +120,9 @@
     <string name="main_status_projection_cancelled">播放捕获授权已取消 · 已切回本机播放</string>
     <string name="main_status_switching_source">正在切换投送音源为 %1$s…</string>
     <string name="main_status_switched_standard">已切回标准投屏模式，点击音箱即可投送</string>
+    <string name="main_status_switched_single_app">已选定「%1$s」并切回单 App 隔离</string>
+    <string name="main_alert_switched_single_app_next_cast">已选定「%1$s」并切回单 App 隔离；当前仍在全局媒体投送中，停止并重新开投后生效</string>
+    <string name="main_alert_global_only_api30">已记住音源「%1$s」；Android 11–12 无感模式仅支持全局媒体，如需单 App 隔离请在设置改用兼容模式</string>
 
     <!-- Volume Safety Guard Dialog -->
     <string name="volume_guard_title">音量超过安全上限（%1$d%%）</string>
@@ -172,6 +176,7 @@
     <string name="settings_wireless_unsupported_hint">当前系统不支持无感采集，请切换到「兼容模式（旧机投屏）」。</string>
     <string name="settings_capture_scope_title">捕获范围</string>
     <string name="settings_scope_api30_hint">提示：Android 11–12 不支持 shell 单 App 隔离（Fail-Closed 会拒绝启动），请选择「全局媒体（显式）」或改用「兼容模式（旧机投屏）」。</string>
+    <string name="settings_scope_global_media_hint">提示：已关闭单 App 隔离，将捕获本机所有媒体音频（短视频、游戏等其他应用的声音也会一并投送）。</string>
     <string name="settings_wireless_pair_title">无线调试配对</string>
     <string name="settings_wireless_pair_sub_done">点此查看向导、测试连接或清除配对</string>
     <string name="settings_wireless_pair_sub_todo">首次需 5 步配对，无需连接电脑</string>

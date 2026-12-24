@@ -92,7 +92,8 @@
     <string name="main_source_unselected_sub_manage">タップしてよく使う音源を管理・自動検出を設定</string>
     <string name="main_source_selected">音源 · %1$s</string>
     <string name="main_source_global_title">全体メディア（サイレントキャプチャ）</string>
-    <string name="main_source_global_sub">端末の全メディア音声をキャプチャ中 · 設定で単一アプリに戻せます</string>
+    <string name="main_source_global_sub">端末の全メディア音声（ショート動画等を含む）をキャプチャ中 · 下のアプリ選択または「管理」で単一アプリに戻せます</string>
+    <string name="main_source_global_sub_api30">端末の全メディア音声をキャプチャ中 · Android 11–12 のサイレントは全体のみ対応（単一アプリは設定の互換モードを利用）</string>
     <string name="main_source_auto_badge">自動検出</string>
     <string name="main_source_manage">管理</string>
 
@@ -119,6 +120,9 @@
     <string name="main_status_projection_cancelled">キャプチャ許可がキャンセルされました · 本機再生に戻しました</string>
     <string name="main_status_switching_source">音源を %1$s に切り替えています…</string>
     <string name="main_status_switched_standard">標準キャストモードに切り替えました。スピーカーをタップして開始できます。</string>
+    <string name="main_status_switched_single_app">「%1$s」を選択し、単一アプリ分離に戻しました</string>
+    <string name="main_alert_switched_single_app_next_cast">「%1$s」を選択し単一アプリ分離に戻しました（現在は全体メディアをキャスト中のため、停止後に再キャストで適用）</string>
+    <string name="main_alert_global_only_api30">「%1$s」を記録しました。Android 11–12 のサイレントは全体メディアのみ対応です（単一アプリ分離は設定で互換モードへ変更）</string>
 
     <!-- Volume Safety Guard Dialog -->
     <string name="volume_guard_title">安全音量の上限（%1$d%%）を超過</string>
@@ -172,6 +176,7 @@
     <string name="settings_wireless_unsupported_hint">この Android バージョンはサイレント収集に非対応です。「互換モード（旧機）」に切り替えてください。</string>
     <string name="settings_capture_scope_title">キャプチャ範囲</string>
     <string name="settings_scope_api30_hint">注意：Android 11–12 は shell 単一アプリ分離に非対応です（Fail-Closed）。「全体メディア」または「互換モード（旧機）」を選択してください。</string>
+    <string name="settings_scope_global_media_hint">注意：単一アプリ分離は無効です。端末のすべてのメディア音声（ショート動画など他アプリも含む）がキャプチャされます。</string>
     <string name="settings_wireless_pair_title">ワイヤレスペアリング</string>
     <string name="settings_wireless_pair_sub_done">ガイド表示・接続テスト・証明書リセット</string>
     <string name="settings_wireless_pair_sub_todo">初回 5 ステップ設定（PC 不要）</string>
