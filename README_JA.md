@@ -21,7 +21,7 @@
   <a href="https://github.com/JasirVoriya/cozyting/releases">GitHub Releases</a> ·
   <a href="https://github.com/JasirVoriya/cozyting/discussions">Discussions</a> ·
   <a href="https://github.com/JasirVoriya/cozyting/issues">Issues</a> ·
-  <a href="#コミュニティサポート">QQ グループ</a> ·
+  <a href="#qq-group">QQ グループ</a> ·
   <a href="https://jasirvoriya.github.io/cozyting/ja/architecture.html">アーキテクチャ図</a> ·
   <a href="docs/COMPATIBILITY.md">互換マトリクス</a> ·
   <a href="CHANGELOG.md">変更履歴</a> ·
@@ -41,6 +41,26 @@
   <img alt="Multi-Room Up to 63 Speakers" src="https://img.shields.io/badge/Multi--Room-Up%20to%2063%20Speakers-10B981?style=flat-square">
 </p>
 
+</div>
+
+<a id="qq-group"></a>
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center" valign="middle" width="164">
+      <a href="https://qm.qq.com/q/QzzN3p3neC" title="スキャンまたはクリックで CozyTing 公式 QQ ユーザーグループ（1135143212）に参加">
+        <img src="docs/assets/qq-group-qr.png" alt="CozyTing 公式 QQ ユーザーグループ QR コード（グループ番号：1135143212）" width="144" height="144">
+      </a>
+    </td>
+    <td align="left" valign="middle">
+      <strong>💬 公式 QQ ユーザーグループ：窝爱听·CozyTing用户群</strong><br><br>
+      • <strong>グループ番号</strong>：<code>1135143212</code> · <a href="https://qm.qq.com/q/QzzN3p3neC"><strong>👉 ワンクリック参加</strong></a><br>
+      • <strong>参加時の認証</strong>：質問「CozyTing中文名是？」に <code>窝爱听</code> と入力すると自動承認されます<br>
+      • <sub>中国語コミュニティを中心に、日常の使い方相談・Xiaomi / XiaoAi スピーカー実機レビュー・質問交換を行っています</sub>
+    </td>
+  </tr>
+</table>
 </div>
 
 > **CozyTing（窝爱听）とは？**
@@ -238,15 +258,9 @@ cd android && ./gradlew --no-daemon test lintStandardDebug
 
 ### コミュニティ・サポート
 
-- **公式 QQ ユーザーグループ**：**窝爱听·CozyTing用户群**（グループ番号：`1135143212`・[ワンクリック参加](https://qm.qq.com/q/QzzN3p3neC)・中国語コミュニティ）— 日常の使い方相談、スピーカー実機レビュー、ユーザー同士の質問交換に。
+- **公式 QQ ユーザーグループ**：**窝爱听·CozyTing用户群**（グループ番号：`1135143212`・[ワンクリック参加](https://qm.qq.com/q/QzzN3p3neC) · [ページ上部の QR コード](#qq-group)・中国語コミュニティ）— 参加質問に `窝爱听` と入力すると自動承認されます。日常の使い方相談、スピーカー実機レビュー、ユーザー同士の質問交換に。
 - **GitHub Discussions**：[質問・コミュニティディスカッション](https://github.com/JasirVoriya/cozyting/discussions)（自宅 LAN 相談・活用のコツ・機器構成シェア）。
 - **GitHub Issues**：[不具合報告・機器互換レポート](https://github.com/JasirVoriya/cozyting/issues)（報告前に [互換マトリクス](docs/COMPATIBILITY.md) と [既知の制約](docs/LIMITATIONS.md) をご確認ください）。
-
-<div align="center">
-  <a href="https://qm.qq.com/q/QzzN3p3neC" title="スキャンまたはクリックで CozyTing 公式 QQ ユーザーグループ（1135143212）に参加">
-    <img src="docs/assets/qq-group-qr.png" alt="CozyTing 公式 QQ ユーザーグループ QR コード（グループ番号：1135143212）" width="220" />
-  </a>
-</div>
 
 ### CozyTing を応援する
 

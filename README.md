@@ -21,7 +21,7 @@
   <a href="https://github.com/JasirVoriya/cozyting/releases">GitHub Releases</a> ·
   <a href="https://github.com/JasirVoriya/cozyting/discussions">交流讨论</a> ·
   <a href="https://github.com/JasirVoriya/cozyting/issues">问题反馈</a> ·
-  <a href="#社区与交流">QQ 用户群</a> ·
+  <a href="#qq-group">QQ 用户群</a> ·
   <a href="https://jasirvoriya.github.io/cozyting/architecture.html">交互式架构图</a> ·
   <a href="docs/COMPATIBILITY.md">设备兼容矩阵</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
@@ -41,6 +41,26 @@
   <img alt="Multi-Room Up to 63 Speakers" src="https://img.shields.io/badge/Multi--Room-Up%20to%2063%20Speakers-10B981?style=flat-square">
 </p>
 
+</div>
+
+<a id="qq-group"></a>
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center" valign="middle" width="164">
+      <a href="https://qm.qq.com/q/QzzN3p3neC" title="扫码或点击一键加入 窝爱听·CozyTing用户群（1135143212）">
+        <img src="docs/assets/qq-group-qr.png" alt="窝爱听·CozyTing用户群官方 QQ 群二维码（群号：1135143212）" width="144" height="144">
+      </a>
+    </td>
+    <td align="left" valign="middle">
+      <strong>💬 官方 QQ 用户交流群：窝爱听·CozyTing用户群</strong><br><br>
+      • <strong>群号</strong>：<code>1135143212</code> · <a href="https://qm.qq.com/q/QzzN3p3neC"><strong>👉 一键加群</strong></a><br>
+      • <strong>入群验证</strong>：申请入群回答「CozyTing中文名是？」填 <code>窝爱听</code> 即可自动通过<br>
+      • <sub>欢迎日常使用交流、分享小米 / 小爱音箱实测体验与互相答疑</sub>
+    </td>
+  </tr>
+</table>
 </div>
 
 > **窝爱听（CozyTing）是什么？**
@@ -311,15 +331,9 @@ cd android && ./gradlew --no-daemon test lintStandardDebug
 
 ### 社区与交流
 
-- **官方 QQ 用户群**：**窝爱听·CozyTing用户群**（群号：`1135143212`，[一键加群](https://qm.qq.com/q/QzzN3p3neC)）——欢迎日常使用交流、分享音箱实测体验与互相答疑。
+- **官方 QQ 用户群**：**窝爱听·CozyTing用户群**（群号：`1135143212`，[一键加群](https://qm.qq.com/q/QzzN3p3neC) · [查看顶部群二维码](#qq-group)）——申请入群填 `窝爱听` 自动通过，欢迎日常交流、分享音箱实测体验与互相答疑。
 - **GitHub Discussions**：[使用咨询与交流讨论](https://github.com/JasirVoriya/cozyting/discussions)（组网求助、使用心得分享与设备晒单）。
 - **GitHub Issues**：[Bug 反馈与设备兼容登记](https://github.com/JasirVoriya/cozyting/issues)（提交前建议先看 [设备兼容矩阵](docs/COMPATIBILITY.md) 与 [已知限制](docs/LIMITATIONS.md)）。
-
-<div align="center">
-  <a href="https://qm.qq.com/q/QzzN3p3neC" title="扫码或点击一键加入 窝爱听·CozyTing用户群（1135143212）">
-    <img src="docs/assets/qq-group-qr.png" alt="窝爱听·CozyTing用户群官方 QQ 群二维码（群号：1135143212）" width="220" />
-  </a>
-</div>
 
 ### 支持窝爱听
 
