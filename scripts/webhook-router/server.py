@@ -47,7 +47,7 @@ REV_MENTION_RE = re.compile(
     r"(?:^|[\s(（\[【>])@cozyting-reviewer(?=$|[\s.,!?;:：，。！？)）\]】])"
 )
 REFS_ISSUE_RE = re.compile(
-    r"(?i)\b(?:fix(?:es|ed)?|clos(?:e|es|ed)|resolv(?:e|es|ed)|refs?)\s*:?\s*#(\d+)\b"
+    r"(?i)\b(?:fix(?:es|ed)?|clos(?:e|es|ed)|resolv(?:e|es|ed)|refs?)(?::[ \t]*|[ \t]+)#(\d+)\b"
 )
 
 # Deterministic safety-gate path prefixes / filenames that forbid auto-merge
