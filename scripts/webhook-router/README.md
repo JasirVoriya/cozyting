@@ -7,6 +7,7 @@
 | 文件 | 作用 |
 | --- | --- |
 | `server.py` | 纯 Python 3 标准库实现的 Webhook 接收与看门狗服务（默认监听 `127.0.0.1:18765`） |
+| `orca-role-helper.py` | 供 Orca 原生三 Bot 调用的确定性本地辅助 CLI（复用 `server.py` 的 CI 等待、安全闸门、Handoff 硬校验与冷却、合并回写），见 [`docs/agents/orca-setup.md`](../../docs/agents/orca-setup.md) |
 | `run-role.sh` | 解耦的角色执行器（默认调用 `agy --print`；可选配置 `APP_BRIDGE_SOCKET` 优先投递到桌面端 App Sidecar 会话并在 App 离线时自动回退 CLI） |
 | `gh-app-token.sh` | 为 `triage` / `developer` / `reviewer` 三个 GitHub App 签发 1 小时 Installation Token |
 | `smoke-test.sh` | 10 项本地 `--dry-run` 烟雾测试脚本 |

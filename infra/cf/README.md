@@ -34,6 +34,7 @@
 - `GET /v1/feedback/:id/logs` — 读取该包日志
 - `GET /v1/feedback/:id/media/:name` — 读取该包媒体（`01.jpg` 等）
 - `GET /v1/feedback/by-issue/:number` — 按 Issue 号反查反馈包 meta（Issue→资源）
+- `POST /v1/github-webhook` — GitHub Webhook 门卫（校验 `X-Hub-Signature-256` HMAC、按 `X-GitHub-Delivery` 边缘去重、硬过滤 Bot/维护者普通评论与外部 fork PR 及非白名单 ChatOps，按角色分流转发到 Orca 三个 Bot 的私密 `webhook.call` URL；不托管任何 GitHub App 私钥）
 - 其余路径 — `env.ASSETS.fetch` 静态官网
 
 ### 反馈包布局（R2）
@@ -72,6 +73,22 @@ cd infra/cf
 # 仅在需要旧 PAT 兜底时配置
 echo -n "$GITHUB_FEEDBACK_PAT" | npm run secret:feedback
 ```
+
+### GitHub Webhook 门卫 Secrets（Pages）
+
+用于 `POST /v1/github-webhook` 转发到三个新建 Orca Bot 的专属 `webhook.call` URL（**不存放任何 `triage`/`developer`/`reviewer` 私钥**）：
+
+```bash
+cd infra/cf
+echo -n "<随机 HMAC Secret>" | npm run secret:webhook-secret
+echo -n "<Orca triage webhook URL>" | npm run secret:orca-triage-url
+echo -n "<Orca developer webhook URL>" | npm run secret:orca-developer-url
+echo -n "<Orca reviewer webhook URL>" | npm run secret:orca-reviewer-url
+```
+
+> 可选环境变量（在 Pages Dashboard → Settings → Environment variables 配置）：
+> - `CHATOPS_ALLOWED_USERS`：允许通过 `@cozyting-developer` / `@cozyting-reviewer` 派单的 GitHub 登录名，逗号分隔（默认 `JasirVoriya`）。
+> - `ENABLE_ISSUE_TRIAGE`：是否启用普通社区 Issue / 评论分诊（默认 `true`，设 `false` 可临时暂停）。
 
 ## 本地组装与部署
 
