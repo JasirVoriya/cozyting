@@ -18,6 +18,10 @@
 - **License**: GNU Affero General Public License v3.0 (`AGPL-3.0-only`)
 - **Supported App & Website Languages**: Simplified Chinese (`zh-CN`), English (`en`), Japanese (`ja`) — follow system language or switch in-app / via top-bar switcher
 - **Official GitHub Repository (Source, Issues, Releases & Docs)**: https://github.com/JasirVoriya/cozyting
+- **Official Community & Support**:
+  - GitHub Discussions: https://github.com/JasirVoriya/cozyting/discussions
+  - GitHub Issues: https://github.com/JasirVoriya/cozyting/issues
+  - Official QQ User Group (Chinese community): 窝爱听·CozyTing用户群 (Group ID: `1135143212`, Join: https://qm.qq.com/q/QzzN3p3neC)
 - **Official Website (Cloudflare Pages mirror, often faster)**:
   - 简体中文: https://cozyting.pages.dev/
   - English: https://cozyting.pages.dev/en/
