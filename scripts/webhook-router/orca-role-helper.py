@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Deterministic local helper CLI for Orca-native CozyTing bots.
 
-Reuses the pure validation, safety-gate, CI-wait, cooldown, and writeback
-helpers from server.py without running a local HTTP listener or Tailscale Funnel.
+Reuses the shared pure validation, safety-gate, CI-wait, cooldown, and writeback
+helpers from common.py without running a local HTTP listener or Tailscale Funnel.
 
 Subcommands:
   check-pr-gate --pr <n> [--head-sha <sha>] [--wait-ci]
@@ -36,7 +36,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-import server as router_server  # noqa: E402
+import common as router_server  # noqa: E402
 
 
 def build_helper_config() -> Any:
