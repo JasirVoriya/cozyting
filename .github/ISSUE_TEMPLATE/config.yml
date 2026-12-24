@@ -3,9 +3,12 @@
 
 blank_issues_enabled: false
 contact_links:
-  - name: 💬 使用咨询与交流讨论（GitHub Discussions / QQ 群 1135143212）
+  - name: 💬 使用咨询与交流讨论（GitHub Discussions）
     url: https://github.com/JasirVoriya/cozyting/discussions
-    about: 组网求助、使用心得分享、设备晒单与开放式讨论；也可搜索群号 1135143212 加入官方 QQ 群「窝爱听·CozyTing用户群」
+    about: 组网求助、使用心得分享、设备晒单与开放式讨论
+  - name: 👥 官方 QQ 用户群（窝爱听·CozyTing用户群 · 1135143212）
+    url: https://qm.qq.com/q/QzzN3p3neC
+    about: 点击一键加群或搜索群号 1135143212 加入官方 QQ 群，日常交流、分享音箱实测体验与互相答疑
   - name: 🔊 设备兼容矩阵（先看你的音箱/手机状态）
     url: https://github.com/JasirVoriya/cozyting/blob/main/docs/COMPATIBILITY.md
     about: 查看已实测与待验证的音箱/手机型号清单，及只读诊断采集方法

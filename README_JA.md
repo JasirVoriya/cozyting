@@ -238,9 +238,15 @@ cd android && ./gradlew --no-daemon test lintStandardDebug
 
 ### コミュニティ・サポート
 
-- **公式 QQ ユーザーグループ**：**窝爱听·CozyTing用户群**（グループ番号：`1135143212`・中国語コミュニティ）— 日常の使い方相談、スピーカー実機レビュー、ユーザー同士の質問交換に。
+- **公式 QQ ユーザーグループ**：**窝爱听·CozyTing用户群**（グループ番号：`1135143212`・[ワンクリック参加](https://qm.qq.com/q/QzzN3p3neC)・中国語コミュニティ）— 日常の使い方相談、スピーカー実機レビュー、ユーザー同士の質問交換に。
 - **GitHub Discussions**：[質問・コミュニティディスカッション](https://github.com/JasirVoriya/cozyting/discussions)（自宅 LAN 相談・活用のコツ・機器構成シェア）。
 - **GitHub Issues**：[不具合報告・機器互換レポート](https://github.com/JasirVoriya/cozyting/issues)（報告前に [互換マトリクス](docs/COMPATIBILITY.md) と [既知の制約](docs/LIMITATIONS.md) をご確認ください）。
+
+<div align="center">
+  <a href="https://qm.qq.com/q/QzzN3p3neC" title="スキャンまたはクリックで CozyTing 公式 QQ ユーザーグループ（1135143212）に参加">
+    <img src="docs/assets/qq-group-qr.png" alt="CozyTing 公式 QQ ユーザーグループ QR コード（グループ番号：1135143212）" width="220" />
+  </a>
+</div>
 
 ### CozyTing を応援する
 

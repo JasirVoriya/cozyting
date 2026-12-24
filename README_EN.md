@@ -253,9 +253,15 @@ cd android && ./gradlew --no-daemon test lintStandardDebug
 
 ### Community & Support
 
-- **Official QQ User Group**: **窝爱听·CozyTing用户群** (Group ID: `1135143212`, Chinese community) — everyday Q&A, speaker setup tips, and real-device experience sharing.
+- **Official QQ User Group**: **窝爱听·CozyTing用户群** (Group ID: `1135143212`, [One-Click Join](https://qm.qq.com/q/QzzN3p3neC), Chinese community) — everyday Q&A, speaker setup tips, and real-device experience sharing.
 - **GitHub Discussions**: [Questions & Open Discussions](https://github.com/JasirVoriya/cozyting/discussions) — LAN help, usage tips, and multi-room speaker showcases.
 - **GitHub Issues**: [Bug Reports & Device Compatibility](https://github.com/JasirVoriya/cozyting/issues) — please check the [Compatibility Matrix](docs/COMPATIBILITY.md) and [Known Limitations](docs/LIMITATIONS.md) first.
+
+<div align="center">
+  <a href="https://qm.qq.com/q/QzzN3p3neC" title="Scan or click to join CozyTing Official QQ User Group (1135143212)">
+    <img src="docs/assets/qq-group-qr.png" alt="CozyTing Official QQ User Group QR Code (Group ID: 1135143212)" width="220" />
+  </a>
+</div>
 
 ### Support CozyTing
 
