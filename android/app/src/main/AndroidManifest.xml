@@ -17,13 +17,27 @@
     <!-- 仅用于应用内下载并完成 SHA-256 + 签名证书双重校验后调起系统安装器升级 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <!-- 包可见性：声明可启动 MAIN/LAUNCHER 及可选 Shizuku 管理器检测；不申请 QUERY_ALL_PACKAGES -->
+    <!-- 包可见性：声明可启动 MAIN/LAUNCHER、可选 Shizuku 管理器及厂商后台保活设置入口；不申请 QUERY_ALL_PACKAGES -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
         <package android:name="moe.shizuku.privileged.api" />
+        <!-- 厂商 ROM 后台耗电 / 自启动 / 启动管理页包可见性声明，供 OemKeepAliveHelper.resolveActivity 校验 -->
+        <package android:name="com.iqoo.secure" />
+        <package android:name="com.vivo.abe" />
+        <package android:name="com.vivo.permissionmanager" />
+        <package android:name="com.oplus.battery" />
+        <package android:name="com.oplus.safecenter" />
+        <package android:name="com.coloros.oppoguardelf" />
+        <package android:name="com.coloros.safecenter" />
+        <package android:name="com.oppo.safe" />
+        <package android:name="com.miui.powerkeeper" />
+        <package android:name="com.miui.securitycenter" />
+        <package android:name="com.huawei.systemmanager" />
+        <package android:name="com.hihonor.systemmanager" />
+        <package android:name="com.meizu.safe" />
     </queries>
 
     <application

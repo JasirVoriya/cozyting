@@ -43,6 +43,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import com.cozyting.app.capture.AndroidLaunchableApps
 import com.cozyting.app.capture.AndroidPackageIdentityLookup
 import com.cozyting.app.capture.AutoSourceSelectionPolicy
@@ -76,6 +77,7 @@ import com.cozyting.app.cast.ProtocolBadge
 import com.cozyting.app.compat.AcceptanceAudioDefaults
 import com.cozyting.app.compat.BlurCompat
 import com.cozyting.app.compat.NotificationPermissionCompat
+import com.cozyting.app.compat.OemKeepAliveHelper
 import com.cozyting.app.compat.QuickSettingsTileCompat
 import com.cozyting.app.compat.WindowInsetsApplyCompat
 import com.cozyting.app.ui.AppLocaleManager
@@ -207,6 +209,7 @@ class MainActivity : Activity() {
     private var volumeConfirmDialog: Dialog? = null
     private var sharedUidConsentDialog: Dialog? = null
     private var qqGroupDialog: Dialog? = null
+    private var oemKeepAliveDialog: Dialog? = null
     private var settingsUpdateBadge: View? = null
     private var updateBanner: LinearLayout? = null
     private var updateBannerText: TextView? = null
@@ -248,6 +251,8 @@ class MainActivity : Activity() {
     private lateinit var statusBanner: LinearLayout
     private lateinit var statusDot: View
     private lateinit var statusLine: TextView
+    private lateinit var statusActionsRow: LinearLayout
+    private lateinit var statusKeepAliveLink: TextView
     private lateinit var statusHelpLink: TextView
     private var qsTileTipBanner: LinearLayout? = null
     private var qqGroupNudgeBanner: LinearLayout? = null
@@ -300,12 +305,15 @@ class MainActivity : Activity() {
     private var lastStatusMessage: String = ""
     private var lastStatusKind: StatusBannerKind = StatusBannerKind.HIDDEN
     private var lastStatusShowCommunityHelp: Boolean = false
+    private var lastStatusShowKeepAliveAction: Boolean = false
+    private var dismissedDisconnectHintForEpisode: Boolean = false
 
     private enum class StatusBannerKind {
         HIDDEN,
         TRANSIENT_INFO,
         ACTION_ALERT,
         WARNING_ALERT,
+        KEEPALIVE_HINT,
     }
 
     private val hideTransientStatusRunnable = Runnable {
@@ -446,6 +454,8 @@ class MainActivity : Activity() {
         quickTileDialog = null
         runCatching { qqGroupDialog?.dismiss() }
         qqGroupDialog = null
+        runCatching { oemKeepAliveDialog?.dismiss() }
+        oemKeepAliveDialog = null
         quickChipDragController?.cancel()
         volumeKeyController.cancel()
         main.removeCallbacks(refreshRunnable)
@@ -859,11 +869,15 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun clearStatusBanner() {
+    private fun clearStatusBanner(userDismissed: Boolean = false) {
+        if (userDismissed && lastStatusKind == StatusBannerKind.KEEPALIVE_HINT) {
+            dismissedDisconnectHintForEpisode = true
+        }
         main.removeCallbacks(hideTransientStatusRunnable)
         lastStatusMessage = ""
         lastStatusKind = StatusBannerKind.HIDDEN
         lastStatusShowCommunityHelp = false
+        lastStatusShowKeepAliveAction = false
         if (::statusBanner.isInitialized) {
             statusBanner.visibility = View.GONE
         }
@@ -878,6 +892,7 @@ class MainActivity : Activity() {
         lastStatusMessage = msg
         lastStatusKind = StatusBannerKind.TRANSIENT_INFO
         lastStatusShowCommunityHelp = false
+        lastStatusShowKeepAliveAction = false
         applyStatusBannerUi()
         main.postDelayed(hideTransientStatusRunnable, durationMs)
     }
@@ -891,11 +906,16 @@ class MainActivity : Activity() {
         lastStatusMessage = msg
         lastStatusKind = StatusBannerKind.ACTION_ALERT
         lastStatusShowCommunityHelp = false
+        lastStatusShowKeepAliveAction = false
         applyStatusBannerUi()
         main.postDelayed(hideTransientStatusRunnable, durationMs)
     }
 
-    private fun showAlertStatus(msg: String, showCommunityHelp: Boolean = false) {
+    private fun showAlertStatus(
+        msg: String,
+        showCommunityHelp: Boolean = false,
+        showKeepAliveAction: Boolean = false,
+    ) {
         if (msg.isBlank()) {
             clearStatusBanner()
             return
@@ -904,7 +924,53 @@ class MainActivity : Activity() {
         lastStatusMessage = msg
         lastStatusKind = StatusBannerKind.WARNING_ALERT
         lastStatusShowCommunityHelp = showCommunityHelp
+        lastStatusShowKeepAliveAction = showKeepAliveAction
         applyStatusBannerUi()
+    }
+
+    private fun showKeepAliveDisconnectHint(isCircuitBroken: Boolean) {
+        main.removeCallbacks(hideTransientStatusRunnable)
+        val rom = OemKeepAliveHelper.detectCurrentRom()
+        lastStatusMessage = getString(R.string.oem_keepalive_disconnect_hint, rom.localizedDisplayName(this))
+        lastStatusKind = StatusBannerKind.KEEPALIVE_HINT
+        lastStatusShowKeepAliveAction = true
+        lastStatusShowCommunityHelp = isCircuitBroken
+        applyStatusBannerUi()
+    }
+
+    private fun showOemKeepAliveDialog(): Dialog? {
+        if (isFinishing || isDestroyed) return null
+        val rom = OemKeepAliveHelper.detectCurrentRom()
+        val romLabel = rom.localizedDisplayName(this)
+        val steps = OemKeepAliveHelper.localizedSteps(this, rom.family).joinToString("\n")
+        runCatching { oemKeepAliveDialog?.dismiss() }
+        val dialog = UiComponents.showStyleBDialog(
+            activity = this,
+            palette = palette,
+            title = getString(R.string.oem_keepalive_dialog_title, romLabel),
+            message = steps,
+            footnote = getString(R.string.oem_keepalive_fallback_note),
+            primaryLabel = OemKeepAliveHelper.localizedOpenButtonLabel(this, rom),
+            onPrimary = {
+                val outcome = OemKeepAliveHelper.openKeepAliveSettings(this, rom)
+                val toastRes = when {
+                    !outcome.launched -> R.string.oem_keepalive_toast_open_failed
+                    outcome.targetKind == OemKeepAliveHelper.LaunchTargetKind.APP_DETAILS ->
+                        R.string.oem_keepalive_toast_fallback_app_details
+                    outcome.targetKind == OemKeepAliveHelper.LaunchTargetKind.BATTERY_OPTIMIZATION ->
+                        R.string.oem_keepalive_toast_fallback_battery
+                    else -> 0
+                }
+                if (toastRes != 0) {
+                    Toast.makeText(this, getString(toastRes), Toast.LENGTH_LONG).show()
+                }
+            },
+            secondaryLabel = getString(R.string.common_close),
+            onSecondary = {},
+            onDismissed = { oemKeepAliveDialog = null },
+        )
+        oemKeepAliveDialog = dialog
+        return dialog
     }
 
     private fun applyStatusBannerUi() {
@@ -914,7 +980,8 @@ class MainActivity : Activity() {
             return
         }
         val isWarning = lastStatusKind == StatusBannerKind.WARNING_ALERT ||
-            lastStatusKind == StatusBannerKind.ACTION_ALERT
+            lastStatusKind == StatusBannerKind.ACTION_ALERT ||
+            lastStatusKind == StatusBannerKind.KEEPALIVE_HINT
         val fgColor = if (isWarning) palette.statusWarning else palette.accentBright
         val bgColor = if (isWarning) {
             Color.argb(
@@ -941,8 +1008,16 @@ class MainActivity : Activity() {
         statusDot.background = UiComponents.roundedDrawable(fgColor, dp(7) / 2f)
         statusLine.setTextColor(fgColor)
         statusLine.text = lastStatusMessage
+        val showKeepAlive = lastStatusShowKeepAliveAction && isWarning
+        val showCommunity = lastStatusShowCommunityHelp && isWarning
+        if (::statusKeepAliveLink.isInitialized) {
+            statusKeepAliveLink.visibility = if (showKeepAlive) View.VISIBLE else View.GONE
+        }
         if (::statusHelpLink.isInitialized) {
-            statusHelpLink.visibility = if (lastStatusShowCommunityHelp && isWarning) View.VISIBLE else View.GONE
+            statusHelpLink.visibility = if (showCommunity) View.VISIBLE else View.GONE
+        }
+        if (::statusActionsRow.isInitialized) {
+            statusActionsRow.visibility = if (showKeepAlive || showCommunity) View.VISIBLE else View.GONE
         }
         statusBanner.visibility = View.VISIBLE
     }
@@ -964,6 +1039,8 @@ class MainActivity : Activity() {
         quickTileDialog = null
         runCatching { qqGroupDialog?.dismiss() }
         qqGroupDialog = null
+        runCatching { oemKeepAliveDialog?.dismiss() }
+        oemKeepAliveDialog = null
         val isDark = settingsStore.isDark(this)
         lastRenderedDark = isDark
         palette = UiPalette.forMode(isDark)
@@ -1488,6 +1565,24 @@ class MainActivity : Activity() {
             addView(statusDot)
             addView(statusLine)
         }
+        statusKeepAliveLink = TextView(this).apply {
+            text = getString(R.string.oem_keepalive_banner_action)
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(palette.accentBright)
+            background = UiComponents.rippleSurface(Color.TRANSPARENT, dpf(8f), palette.ripple)
+            setPadding(dp(4), dp(4), dp(8), dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginEnd = dp(8)
+            }
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showOemKeepAliveDialog() }
+        }
         statusHelpLink = TextView(this).apply {
             text = getString(R.string.qq_group_help_compat_link)
             textSize = 11.5f
@@ -1498,14 +1593,25 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showQqGroupDialog() }
+        }
+        statusActionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply {
                 marginStart = dp(11)
                 topMargin = dp(4)
             }
             visibility = View.GONE
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { showQqGroupDialog() }
+            addView(statusKeepAliveLink)
+            addView(statusHelpLink)
         }
         statusBanner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1518,9 +1624,9 @@ class MainActivity : Activity() {
             isClickable = true
             isFocusable = true
             contentDescription = getString(R.string.status_banner_dismiss_cd)
-            setOnClickListener { clearStatusBanner() }
+            setOnClickListener { clearStatusBanner(userDismissed = true) }
             addView(statusMsgRow)
-            addView(statusHelpLink)
+            addView(statusActionsRow)
         }
         mainCard.addView(statusBanner)
         applyStatusBannerUi()
@@ -3039,7 +3145,11 @@ class MainActivity : Activity() {
                 if (lastRenderedGlobalWireless != isGlobalWirelessDisplay()) {
                     refreshTargetFromStore()
                 }
-                showAlertStatus(failMsg, showCommunityHelp = true)
+                showAlertStatus(
+                    msg = failMsg,
+                    showCommunityHelp = true,
+                    showKeepAliveAction = OemKeepAliveHelper.isBackgroundDisconnectError(failMsg),
+                )
                 maybePromptWirelessRecovery(failMsg)
                 if (pendingStart == null && routeState.selectedSpeakerIds.isNotEmpty()) {
                     routeState = CastRouteSelection.selectThisDevice(routeState).state
@@ -3839,6 +3949,26 @@ class MainActivity : Activity() {
                 }
             }
         }
+        if (isCasting && !failed) {
+            val disconnectSignal = OemKeepAliveHelper.detectBackgroundDisconnectInStats(stats)
+            if (disconnectSignal != null) {
+                if (!dismissedDisconnectHintForEpisode &&
+                    (lastStatusKind == StatusBannerKind.HIDDEN || lastStatusKind == StatusBannerKind.KEEPALIVE_HINT)
+                ) {
+                    showKeepAliveDisconnectHint(disconnectSignal.isCircuitBroken)
+                }
+            } else if (stats != null) {
+                dismissedDisconnectHintForEpisode = false
+                if (lastStatusKind == StatusBannerKind.KEEPALIVE_HINT) {
+                    clearStatusBanner()
+                }
+            }
+        } else if (!isCasting) {
+            dismissedDisconnectHintForEpisode = false
+            if (lastStatusKind == StatusBannerKind.KEEPALIVE_HINT) {
+                clearStatusBanner()
+            }
+        }
     }
 
     /** 仅用于 JVM 截图预览单测注入确定性 UI 状态，不触发网络扫描或原生音频捕获。 */
@@ -3961,6 +4091,19 @@ class MainActivity : Activity() {
 
     internal fun isStatusHelpLinkVisibleForTest(): Boolean =
         ::statusHelpLink.isInitialized && statusHelpLink.visibility == View.VISIBLE
+
+    internal fun isStatusKeepAliveLinkVisibleForTest(): Boolean =
+        ::statusKeepAliveLink.isInitialized && statusKeepAliveLink.visibility == View.VISIBLE
+
+    internal fun showDisconnectAlertForTest(failMessage: String) {
+        showAlertStatus(
+            msg = failMessage,
+            showCommunityHelp = true,
+            showKeepAliveAction = OemKeepAliveHelper.isBackgroundDisconnectError(failMessage),
+        )
+    }
+
+    internal fun openOemKeepAliveDialogForTest(): Dialog? = showOemKeepAliveDialog()
 }
 
 /**
