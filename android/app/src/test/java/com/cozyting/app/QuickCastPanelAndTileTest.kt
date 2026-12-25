@@ -4,6 +4,11 @@ import android.content.Intent
 import android.os.Looper
 import android.service.quicksettings.TileService
 import android.view.View
+import android.view.ViewGroup
+import android.widget.ScrollView
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.cozyting.app.capture.CaptureEngineMode
 import com.cozyting.app.capture.CaptureScopeMode
 import com.cozyting.app.capture.FavoriteAudioSource
@@ -416,6 +421,376 @@ class QuickCastPanelAndTileTest {
         shadowOf(Looper.getMainLooper()).idle()
 
         assertEquals(CaptureScopeMode.SINGLE_APP, settings.captureScopeMode)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun computeViewportBudget_adaptsBetweenPortraitLandscapeAndSplitScreen() {
+        val portrait = QuickCastPanelActivity.computeViewportBudget(
+            availableWidthPx = 1236, // 412dp @ 3x
+            availableHeightPx = 2745, // 915dp @ 3x
+            density = 3f,
+        )
+        assertFalse(portrait.useWholeCardScroll)
+        assertEquals(1080, portrait.cardWidthPx) // 360dp
+        assertEquals(2673, portrait.maxCardHeightPx) // 915dp - 24dp
+
+        val landscapeRedMagic = QuickCastPanelActivity.computeViewportBudget(
+            availableWidthPx = 2480, // ~902dp @ 2.75x
+            availableHeightPx = 1116, // ~406dp @ 2.75x
+            density = 2.75f,
+        )
+        assertTrue(landscapeRedMagic.useWholeCardScroll)
+        assertEquals((360 * 2.75f).toInt(), landscapeRedMagic.cardWidthPx)
+        assertTrue(landscapeRedMagic.maxCardHeightPx < 1116)
+
+        val splitScreenNarrow = QuickCastPanelActivity.computeViewportBudget(
+            availableWidthPx = 780, // 260dp @ 3x
+            availableHeightPx = 1080, // 360dp @ 3x
+            density = 3f,
+        )
+        assertTrue(splitScreenNarrow.useWholeCardScroll)
+        assertTrue(splitScreenNarrow.cardWidthPx < 780)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w800dp-h360dp-land-xxhdpi")
+    fun quickCastPanelActivity_landscapeViewportFitsWithinBoundsAndScrollsToAllSpeakers() {
+        val app = RuntimeEnvironment.getApplication()
+        val intent = QuickCastPanelActivity.createLaunchIntent(app).putExtra("ui_preview", true)
+        val controller = Robolectric.buildActivity(QuickCastPanelActivity::class.java, intent).setup()
+        val activity = controller.get()
+
+        val devices = listOf(
+            CastRouteSelection.Device("this", "This device", CastRouteSelection.Kind.THIS_DEVICE, true, selected = false),
+            CastRouteSelection.Device("192.0.2.10", "Speaker-0001", CastRouteSelection.Kind.SPEAKER, castable = true, selected = true),
+            CastRouteSelection.Device("192.0.2.11", "Speaker-0002", CastRouteSelection.Kind.SPEAKER, castable = true, selected = true),
+            CastRouteSelection.Device("192.0.2.12", "Speaker-0003", CastRouteSelection.Kind.SPEAKER, castable = true, selected = false),
+            CastRouteSelection.Device("192.0.2.13", "Speaker-0004", CastRouteSelection.Kind.SPEAKER, castable = true, selected = false),
+        )
+        val apps = listOf(
+            LaunchableApp("com.example.music", "Mock Music", hasMainLauncher = true),
+            LaunchableApp("com.example.podcast", "Mock Podcast", hasMainLauncher = true),
+            LaunchableApp("com.example.hifi", "Mock HiFi", hasMainLauncher = true),
+        )
+        val favs = listOf(
+            FavoriteAudioSource("com.example.music", autoDetectEnabled = true),
+            FavoriteAudioSource("com.example.podcast", autoDetectEnabled = false),
+            FavoriteAudioSource("com.example.hifi", autoDetectEnabled = true),
+        )
+        activity.applyUiPreviewStateForTest(
+            isDark = true,
+            previewNowPlaying = NowPlayingInfo(
+                title = "Night Voyager",
+                artist = "Starlight Ensemble",
+                durationMs = 240_000L,
+                positionMs = 60_000L,
+                isPlaying = true,
+                artwork = null,
+                sourcePackage = "com.example.music",
+                available = true,
+                placeholderReasonZh = "",
+            ),
+            previewDevices = devices,
+            previewSelectedSpeakerIds = setOf("192.0.2.10", "192.0.2.11"),
+            previewSelectedPackage = "com.example.music",
+            previewSelectedLabel = "Mock Music",
+            previewMasterVolume = 45,
+            previewSpeakerVolumes = mapOf("192.0.2.10" to 45, "192.0.2.11" to 40),
+            previewCasting = true,
+            previewStats = null,
+            previewLaunchableApps = apps,
+            previewFavoriteSources = favs,
+            previewAutoDetected = true,
+        )
+
+        val dm = activity.resources.displayMetrics
+        val content = activity.findViewById<View>(android.R.id.content)
+        content.measure(
+            View.MeasureSpec.makeMeasureSpec(dm.widthPixels, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(dm.heightPixels, View.MeasureSpec.EXACTLY),
+        )
+        content.layout(0, 0, dm.widthPixels, dm.heightPixels)
+
+        val card = content.findViewWithTag<View>(QuickCastPanelActivity.TAG_PANEL_CARD)
+        val cardScroll = content.findViewWithTag<ScrollView>(QuickCastPanelActivity.TAG_CARD_SCROLL)
+        val nestedListScroll = content.findViewWithTag<ScrollView>(QuickCastPanelActivity.TAG_DEVICE_LIST_SCROLL)
+        val lastRow = content.findViewWithTag<View>(QuickCastPanelActivity.TAG_DEVICE_ROW_PREFIX + "192.0.2.13")
+
+        assertNotNull(card)
+        assertNotNull("Expected whole-card ScrollView in tight landscape viewport", cardScroll)
+        assertEquals("Should not nest vertical device list ScrollView inside card ScrollView", null, nestedListScroll)
+        assertNotNull(lastRow)
+
+        val expectedMargin = (12 * dm.density).toInt()
+        assertTrue(
+            "Card height (${card.height}) must fit inside landscape viewport (${dm.heightPixels - expectedMargin * 2})",
+            card.height <= dm.heightPixels - expectedMargin * 2,
+        )
+        assertTrue("Card top (${card.top}) must respect vertical margin", card.top >= expectedMargin)
+        assertTrue("Card bottom (${card.bottom}) must not clip off-screen", card.bottom <= dm.heightPixels - expectedMargin)
+
+        val scrollContent = cardScroll.getChildAt(0)
+        assertTrue(
+            "Whole-card content (${scrollContent.height}) should overflow scroll viewport (${cardScroll.height})",
+            scrollContent.height > cardScroll.height,
+        )
+        assertTrue("Card scroll container must be vertically scrollable downward", cardScroll.canScrollVertically(1))
+
+        val maxScrollY = scrollContent.height - cardScroll.height
+        cardScroll.scrollTo(0, maxScrollY)
+        assertTrue("Scrolled card should be able to scroll back up", cardScroll.canScrollVertically(-1))
+
+        // Verify the bottom-most speaker row is brought fully into the scroll viewport when scrolled to bottom
+        var rowTopInContent = 0
+        var cursor: View? = lastRow
+        while (cursor != null && cursor !== scrollContent) {
+            rowTopInContent += cursor.top
+            cursor = cursor.parent as? View
+        }
+        val visibleTop = rowTopInContent - cardScroll.scrollY
+        val visibleBottom = visibleTop + lastRow.height
+        assertTrue("Last speaker row top ($visibleTop) should be >= 0 after scrolling", visibleTop >= 0)
+        assertTrue(
+            "Last speaker row bottom ($visibleBottom) should fit inside scroll viewport (${cardScroll.height})",
+            visibleBottom <= cardScroll.height,
+        )
+        assertTrue("Last speaker row should remain clickable", lastRow.isClickable)
+
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w902dp-h406dp-land-440dpi")
+    fun quickCastPanelActivity_landscapeWithSystemInsetsAndCutoutFitsAndScrolls() {
+        val app = RuntimeEnvironment.getApplication()
+        val intent = QuickCastPanelActivity.createLaunchIntent(app).putExtra("ui_preview", true)
+        val controller = Robolectric.buildActivity(QuickCastPanelActivity::class.java, intent).setup()
+        val activity = controller.get()
+
+        val devices = listOf(
+            CastRouteSelection.Device("this", "This device", CastRouteSelection.Kind.THIS_DEVICE, true, selected = false),
+            CastRouteSelection.Device("192.0.2.10", "Speaker-0001", CastRouteSelection.Kind.SPEAKER, castable = true, selected = true),
+            CastRouteSelection.Device("192.0.2.11", "Speaker-0002", CastRouteSelection.Kind.SPEAKER, castable = true, selected = false),
+            CastRouteSelection.Device("192.0.2.12", "Speaker-0003", CastRouteSelection.Kind.SPEAKER, castable = true, selected = false),
+        )
+        val apps = listOf(
+            LaunchableApp("com.example.music", "Mock Music", hasMainLauncher = true),
+            LaunchableApp("com.example.podcast", "Mock Podcast", hasMainLauncher = true),
+        )
+        activity.applyUiPreviewStateForTest(
+            isDark = false,
+            previewNowPlaying = NowPlayingInfo(
+                title = "Night Voyager",
+                artist = "Starlight Ensemble",
+                durationMs = 240_000L,
+                positionMs = 30_000L,
+                isPlaying = true,
+                artwork = null,
+                sourcePackage = "com.example.music",
+                available = true,
+                placeholderReasonZh = "",
+            ),
+            previewDevices = devices,
+            previewSelectedSpeakerIds = setOf("192.0.2.10"),
+            previewSelectedPackage = "com.example.music",
+            previewSelectedLabel = "Mock Music",
+            previewMasterVolume = 35,
+            previewSpeakerVolumes = mapOf("192.0.2.10" to 35),
+            previewCasting = true,
+            previewStats = null,
+            previewLaunchableApps = apps,
+            previewFavoriteSources = listOf(
+                FavoriteAudioSource("com.example.music", autoDetectEnabled = true),
+                FavoriteAudioSource("com.example.podcast", autoDetectEnabled = false),
+            ),
+        )
+
+        val dm = activity.resources.displayMetrics
+        val content = activity.findViewById<ViewGroup>(android.R.id.content)
+        val scrim = content.getChildAt(0)
+        val topInset = (28 * dm.density).toInt()
+        val bottomInset = (16 * dm.density).toInt()
+        val leftCutout = (36 * dm.density).toInt()
+        val insets = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(0, topInset, 0, bottomInset))
+            .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(leftCutout, 0, 0, 0))
+            .build()
+        ViewCompat.dispatchApplyWindowInsets(scrim, insets)
+
+        content.measure(
+            View.MeasureSpec.makeMeasureSpec(dm.widthPixels, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(dm.heightPixels, View.MeasureSpec.EXACTLY),
+        )
+        content.layout(0, 0, dm.widthPixels, dm.heightPixels)
+
+        val card = content.findViewWithTag<View>(QuickCastPanelActivity.TAG_PANEL_CARD)
+        val cardScroll = content.findViewWithTag<ScrollView>(QuickCastPanelActivity.TAG_CARD_SCROLL)
+        val expectedMargin = (12 * dm.density).toInt()
+        val maxUsableCardHeight = dm.heightPixels - topInset - bottomInset - expectedMargin * 2
+
+        assertNotNull(card)
+        assertNotNull(cardScroll)
+        assertEquals(leftCutout, scrim.paddingLeft)
+        assertEquals(topInset, scrim.paddingTop)
+        assertEquals(bottomInset, scrim.paddingBottom)
+        assertTrue(
+            "Card height (${card.height}) must fit usable viewport minus insets ($maxUsableCardHeight)",
+            card.height <= maxUsableCardHeight,
+        )
+        assertTrue("Card top (${card.top}) must clear top inset + margin", card.top >= topInset + expectedMargin)
+        assertTrue(
+            "Card bottom (${card.bottom}) must clear bottom inset + margin",
+            card.bottom <= dm.heightPixels - bottomInset - expectedMargin,
+        )
+        assertTrue("Card scroll container must be vertically scrollable with 3 speakers", cardScroll.canScrollVertically(1))
+
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
+    fun quickCastPanelActivity_portraitKeepsPinnedHeaderAndConstrainedDeviceListScroll() {
+        val app = RuntimeEnvironment.getApplication()
+        val intent = QuickCastPanelActivity.createLaunchIntent(app).putExtra("ui_preview", true)
+        val controller = Robolectric.buildActivity(QuickCastPanelActivity::class.java, intent).setup()
+        val activity = controller.get()
+
+        val devices = buildList {
+            add(CastRouteSelection.Device("this", "This device", CastRouteSelection.Kind.THIS_DEVICE, true, selected = false))
+            for (i in 1..8) {
+                add(
+                    CastRouteSelection.Device(
+                        id = "192.0.2.${10 + i}",
+                        name = "Speaker-000$i",
+                        kind = CastRouteSelection.Kind.SPEAKER,
+                        castable = true,
+                        selected = i == 1,
+                    ),
+                )
+            }
+        }
+        activity.applyUiPreviewStateForTest(
+            isDark = true,
+            previewNowPlaying = NowPlayingInfo(
+                title = "Night Voyager",
+                artist = "Starlight Ensemble",
+                durationMs = 240_000L,
+                positionMs = 60_000L,
+                isPlaying = true,
+                artwork = null,
+                sourcePackage = "com.example.music",
+                available = true,
+                placeholderReasonZh = "",
+            ),
+            previewDevices = devices,
+            previewSelectedSpeakerIds = setOf("192.0.2.11"),
+            previewSelectedPackage = "com.example.music",
+            previewSelectedLabel = "Mock Music",
+            previewMasterVolume = 40,
+            previewSpeakerVolumes = mapOf("192.0.2.11" to 40),
+            previewCasting = true,
+            previewStats = null,
+            previewLaunchableApps = listOf(LaunchableApp("com.example.music", "Mock Music", hasMainLauncher = true)),
+            previewFavoriteSources = listOf(FavoriteAudioSource("com.example.music", autoDetectEnabled = true)),
+        )
+
+        val dm = activity.resources.displayMetrics
+        val content = activity.findViewById<View>(android.R.id.content)
+        content.measure(
+            View.MeasureSpec.makeMeasureSpec(dm.widthPixels, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(dm.heightPixels, View.MeasureSpec.EXACTLY),
+        )
+        content.layout(0, 0, dm.widthPixels, dm.heightPixels)
+
+        val card = content.findViewWithTag<View>(QuickCastPanelActivity.TAG_PANEL_CARD)
+        val listScroll = content.findViewWithTag<ScrollView>(QuickCastPanelActivity.TAG_DEVICE_LIST_SCROLL)
+        val wholeCardScroll = content.findViewWithTag<ScrollView>(QuickCastPanelActivity.TAG_CARD_SCROLL)
+
+        assertNotNull(card)
+        assertNotNull("Portrait should keep dedicated device-list ScrollView", listScroll)
+        assertEquals("Portrait should not wrap entire card in outer ScrollView", null, wholeCardScroll)
+        assertTrue("Portrait device list should scroll vertically with 8 speakers", listScroll.canScrollVertically(1))
+        assertTrue("Portrait card height must stay within viewport", card.height <= dm.heightPixels - (24 * dm.density).toInt())
+        assertTrue(
+            "Device list scroll must stay within card padded height",
+            listScroll.bottom <= card.height - card.paddingBottom,
+        )
+
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h560dp-xxhdpi")
+    fun quickCastPanelActivity_compactPortraitCapsListScrollToRemainingHeight() {
+        val app = RuntimeEnvironment.getApplication()
+        val intent = QuickCastPanelActivity.createLaunchIntent(app).putExtra("ui_preview", true)
+        val controller = Robolectric.buildActivity(QuickCastPanelActivity::class.java, intent).setup()
+        val activity = controller.get()
+
+        val devices = buildList {
+            add(CastRouteSelection.Device("this", "This device", CastRouteSelection.Kind.THIS_DEVICE, true, selected = false))
+            for (i in 1..6) {
+                add(
+                    CastRouteSelection.Device(
+                        id = "192.0.2.${20 + i}",
+                        name = "Speaker-000$i",
+                        kind = CastRouteSelection.Kind.SPEAKER,
+                        castable = true,
+                        selected = i == 1,
+                    ),
+                )
+            }
+        }
+        activity.applyUiPreviewStateForTest(
+            isDark = false,
+            previewNowPlaying = NowPlayingInfo(
+                title = "Night Voyager",
+                artist = "Starlight Ensemble",
+                durationMs = 240_000L,
+                positionMs = 60_000L,
+                isPlaying = true,
+                artwork = null,
+                sourcePackage = "com.example.music",
+                available = true,
+                placeholderReasonZh = "",
+            ),
+            previewDevices = devices,
+            previewSelectedSpeakerIds = setOf("192.0.2.21"),
+            previewSelectedPackage = "com.example.music",
+            previewSelectedLabel = "Mock Music",
+            previewMasterVolume = 40,
+            previewSpeakerVolumes = mapOf("192.0.2.21" to 40),
+            previewCasting = true,
+            previewStats = null,
+            previewLaunchableApps = listOf(LaunchableApp("com.example.music", "Mock Music", hasMainLauncher = true)),
+            previewFavoriteSources = listOf(FavoriteAudioSource("com.example.music", autoDetectEnabled = true)),
+        )
+
+        val dm = activity.resources.displayMetrics
+        val content = activity.findViewById<View>(android.R.id.content)
+        content.measure(
+            View.MeasureSpec.makeMeasureSpec(dm.widthPixels, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(dm.heightPixels, View.MeasureSpec.EXACTLY),
+        )
+        content.layout(0, 0, dm.widthPixels, dm.heightPixels)
+
+        val card = content.findViewWithTag<View>(QuickCastPanelActivity.TAG_PANEL_CARD)
+        val listScroll = content.findViewWithTag<ScrollView>(QuickCastPanelActivity.TAG_DEVICE_LIST_SCROLL)
+        val expectedMargin = (12 * dm.density).toInt()
+
+        assertNotNull(card)
+        assertNotNull("Compact 560dp portrait should stay in pinned-header list-scroll mode", listScroll)
+        assertTrue(
+            "Compact portrait card height (${card.height}) must fit viewport (${dm.heightPixels - expectedMargin * 2})",
+            card.height <= dm.heightPixels - expectedMargin * 2,
+        )
+        assertTrue("Compact portrait list must scroll vertically", listScroll.canScrollVertically(1))
+        assertTrue(
+            "Device list scroll (${listScroll.bottom}) must stay within card padded bounds (${card.height - card.paddingBottom})",
+            listScroll.bottom <= card.height - card.paddingBottom,
+        )
+
         controller.pause().stop().destroy()
     }
 }
