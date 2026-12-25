@@ -791,33 +791,51 @@ class WirelessDebugGuideActivity : Activity() {
         }
         val appCtx = applicationContext
         Thread({
-            val ep = WirelessAdbDiscovery(appCtx).discoverOnce(WirelessAdbDiscovery.SERVICE_CONNECT, 3_500L)
-            if (ep == null) {
-                main.post {
-                    testingConnection = false
-                    connectionVerified = false
-                    connectedPort = 0
-                    feedbackText = getString(R.string.guide_feedback_no_service)
-                    feedbackIsError = true
-                    renderUi()
-                }
-                return@Thread
-            }
-            val identity = store.getOrCreateIdentity()
-            val res = WirelessAdbShellClient.runShellCommand(ep.host, ep.port, identity, "id")
+            val identity by lazy(LazyThreadSafetyMode.NONE) { store.getOrCreateIdentity() }
+            val outcome = WirelessAdbDiscovery(appCtx).discoverAndRunShell(
+                serviceType = WirelessAdbDiscovery.SERVICE_CONNECT,
+                timeoutMs = 3_500L,
+                attempt = { ep ->
+                    WirelessAdbShellClient.runShellCommand(ep.host, ep.port, identity, "id")
+                },
+            )
             main.post {
                 testingConnection = false
-                when (res) {
-                    is WirelessAdbShellClient.ShellResult.Ok -> {
-                        connectionVerified = true
-                        connectedPort = ep.port
-                        feedbackText = getString(R.string.guide_feedback_conn_ok, ep.port, res.output.take(44))
-                        feedbackIsError = false
-                    }
-                    is WirelessAdbShellClient.ShellResult.Error -> {
+                when (outcome) {
+                    is WirelessAdbDiscovery.ShellDiscoveryResult.NoServiceFound -> {
                         connectionVerified = false
                         connectedPort = 0
-                        AppLog.w("WirelessDebugGuide", "testConnection failed (kind=${res.kind}): ${res.detail ?: res.messageZh}")
+                        feedbackText = getString(R.string.guide_feedback_no_service)
+                        feedbackIsError = true
+                    }
+                    is WirelessAdbDiscovery.ShellDiscoveryResult.Connected -> {
+                        if (outcome.failedAttempts > 0) {
+                            AppLog.i(
+                                "WirelessDebugGuide",
+                                "testConnection recovered via fallback endpoint " +
+                                    "${outcome.endpoint.host}:${outcome.endpoint.port} " +
+                                    "after ${outcome.failedAttempts} failed candidate(s)",
+                            )
+                        }
+                        connectionVerified = true
+                        connectedPort = outcome.endpoint.port
+                        feedbackText = getString(
+                            R.string.guide_feedback_conn_ok,
+                            outcome.endpoint.port,
+                            outcome.result.output.take(44),
+                        )
+                        feedbackIsError = false
+                    }
+                    is WirelessAdbDiscovery.ShellDiscoveryResult.Failed -> {
+                        val res = outcome.error
+                        connectionVerified = false
+                        connectedPort = 0
+                        AppLog.w(
+                            "WirelessDebugGuide",
+                            "testConnection failed after ${outcome.attemptedCount} candidate(s) " +
+                                "(endpoint=${outcome.endpoint.host}:${outcome.endpoint.port}, kind=${res.kind}): " +
+                                "${res.detail ?: res.messageZh}",
+                        )
                         feedbackText = ShellCaptureBackend.formatShellError(this, res)
                         feedbackIsError = true
                     }
