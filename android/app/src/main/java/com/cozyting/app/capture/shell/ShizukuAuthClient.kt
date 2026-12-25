@@ -117,7 +117,8 @@ object ShizukuAuthClient {
         onReceived: Shizuku.OnBinderReceivedListener,
         onDead: Shizuku.OnBinderDeadListener,
     ) {
-        runCatching { Shizuku.addBinderReceivedListener(onReceived) }
+        // 使用 Sticky 订阅，既覆盖冷启动后 Binder 异步到达，也避免注册晚于到达时错过刷新
+        runCatching { Shizuku.addBinderReceivedListenerSticky(onReceived) }
         runCatching { Shizuku.addBinderDeadListener(onDead) }
     }
 
