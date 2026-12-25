@@ -91,31 +91,53 @@ object WirelessAdbHelperLauncher : ShellHelperLauncher {
                 ShellHelperLaunchers.localizedString(context, R.string.shell_err_not_paired),
             )
         }
-        val endpoint = WirelessAdbDiscovery(context)
-            .discoverOnce(WirelessAdbDiscovery.SERVICE_CONNECT, timeoutMs = 3_500L)
-            ?: return ShellHelperLauncher.LaunchOutcome.Failed(
-                ShellHelperLaunchers.localizedString(context, R.string.shell_err_no_wireless_service),
-            )
-
         val apkPath = context.applicationInfo.sourceDir
         val cmd = ShellCaptureProtocol.buildAppProcessLaunchCommand(apkPath, ctlPort, pcmPort, tokenHex)
-        val identity = keyStore.getOrCreateIdentity()
-        if (!isRespawn) {
-            onEvent(
-                ShellHelperLaunchers.localizedString(
-                    context,
-                    R.string.shell_event_launching_wireless,
-                    endpoint.port,
-                ),
+        val identity by lazy(LazyThreadSafetyMode.NONE) { keyStore.getOrCreateIdentity() }
+        return when (
+            val outcome = WirelessAdbDiscovery(context).discoverAndRunShell(
+                serviceType = WirelessAdbDiscovery.SERVICE_CONNECT,
+                timeoutMs = 3_500L,
+                onAttempting = { endpoint ->
+                    if (!isRespawn) {
+                        onEvent(
+                            ShellHelperLaunchers.localizedString(
+                                context,
+                                R.string.shell_event_launching_wireless,
+                                endpoint.port,
+                            ),
+                        )
+                    }
+                },
+                attempt = { endpoint ->
+                    WirelessAdbShellClient.runShellCommand(endpoint.host, endpoint.port, identity, cmd)
+                },
             )
-        }
-        return when (val launch = WirelessAdbShellClient.runShellCommand(endpoint.host, endpoint.port, identity, cmd)) {
-            is WirelessAdbShellClient.ShellResult.Error -> {
-                AppLog.w(TAG, "wireless ADB ignite failed (kind=${launch.kind}): ${launch.detail ?: launch.messageZh}")
+        ) {
+            is WirelessAdbDiscovery.ShellDiscoveryResult.NoServiceFound ->
+                ShellHelperLauncher.LaunchOutcome.Failed(
+                    ShellHelperLaunchers.localizedString(context, R.string.shell_err_no_wireless_service),
+                )
+            is WirelessAdbDiscovery.ShellDiscoveryResult.Failed -> {
+                val launch = outcome.error
+                AppLog.w(
+                    TAG,
+                    "wireless ADB ignite failed after ${outcome.attemptedCount} candidate(s) " +
+                        "(endpoint=${outcome.endpoint.host}:${outcome.endpoint.port}, kind=${launch.kind}): " +
+                        "${launch.detail ?: launch.messageZh}",
+                )
                 ShellHelperLauncher.LaunchOutcome.Failed(ShellCaptureBackend.formatShellError(context, launch))
             }
-            is WirelessAdbShellClient.ShellResult.Ok -> {
-                val out = launch.output.trim()
+            is WirelessAdbDiscovery.ShellDiscoveryResult.Connected -> {
+                if (outcome.failedAttempts > 0) {
+                    AppLog.i(
+                        TAG,
+                        "wireless ADB ignite recovered via fallback endpoint " +
+                            "${outcome.endpoint.host}:${outcome.endpoint.port} " +
+                            "after ${outcome.failedAttempts} failed candidate(s)",
+                    )
+                }
+                val out = outcome.result.output.trim()
                 if (out.isNotEmpty() && !handshakeDone()) {
                     onEvent("无线调试点火输出：${out.take(120)}")
                 }
