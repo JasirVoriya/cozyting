@@ -38,7 +38,7 @@
   - English: https://jasirvoriya.github.io/cozyting/en/architecture.html
   - 日本語: https://jasirvoriya.github.io/cozyting/ja/architecture.html
 - **Supported Sender Platforms**: Android 10+ (API 29–36, `arm64-v8a`, 16KB ELF page-aligned); macOS 14.2+ native Menu Bar client (`apple/CozyTingShared` + `apple/macOS`, Core Audio Process Tap per-app capture & `mutedWhenTapped` local mute, no virtual audio driver — M1–M9 offline builds/tests/DMG verified, live TCC/DRM/speaker acoustics pending human verification in `docs/COMPATIBILITY.md`); iOS C ABI / XCFramework ready, SwiftUI client planned; macOS/Linux/Windows CLI (`cozyting-cli`)
-- **Supported Receivers**: LAN MiPlay-capable Xiaomi / XiaoAi Wi-Fi speakers and MiPlay-capable Xiaomi TVs. Not all Xiaomi/XiaoAi speaker models support MiPlay (e.g. Play/mini/1st-gen AI speaker/4-inch touch are officially unsupported); see official capability matrix `docs/MIPLAY_SPEAKERS.md`. CozyTing real-device verification status is tracked separately in `docs/COMPATIBILITY.md`.
+- **Supported Receivers**: Official LAN MiPlay-capable Xiaomi / XiaoAi Wi-Fi speakers and MiPlay-capable Xiaomi TVs only. Third-party reverse-engineered MiPlay receiver software (e.g. `myplay`, `FusionPlay-Android`) is not supported. Not all Xiaomi/XiaoAi speaker models support MiPlay (e.g. Play/mini/1st-gen AI speaker/4-inch touch are officially unsupported); see official capability matrix `docs/MIPLAY_SPEAKERS.md`. CozyTing real-device verification status and receiver scope boundaries are tracked separately in `docs/COMPATIBILITY.md`.
 - **Network & Privacy Model**: 100% pure LAN for discovery and audio streaming; zero cloud relay, zero Xiaomi account login, zero analytics/telemetry. Only outbound request is an anonymous read-only 24-hour HTTPS check (`ETag 304`) against the public static manifest `https://raw.githubusercontent.com/JasirVoriya/cozyting/main/update.json` (SHA-256 + APK signature verified); works fully offline.
 
 ## Key Problems Solved (Pain Points)
@@ -62,6 +62,7 @@
 
 - Cannot bypass third-party apps that explicitly set `android:allowAudioPlaybackCapture="false"`.
 - In Standard Mode (unprivileged Android permissions), public Android APIs cannot mute a single third-party app without muting `STREAM_MUSIC`; CozyTing provides explicit "Global Media Mute (default)" and "Keep Local Output" strategies. True per-app mute requires Silent Mode on Android 13+ and depends on real-device ROM support.
+- Targets official Xiaomi MiPlay hardware receivers only; third-party reverse-engineered MiPlay receiver software (such as `myplay` or `FusionPlay-Android`) is not supported due to protocol/handshake divergence from official speaker firmware (e.g. `SafetyAuth` frame sequences and reverse auxiliary connection expectations) and regression risk to L1 core hardware compatibility (see `docs/COMPATIBILITY.md`).
 - Specific speaker firmware quirks (such as XiaoAi Pro `LX06` late-join / reverse RTSP differences) and OEM background freezing (e.g., HyperOS Greeze) require real-device verification and are documented honestly in `docs/COMPATIBILITY.md` and `docs/LIMITATIONS.md`.
 - Independent third-party open-source project; not affiliated with, authorized by, or endorsed by Xiaomi Corporation.
 
