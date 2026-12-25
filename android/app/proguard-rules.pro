@@ -8,6 +8,10 @@
 -keep class com.cozyting.app.capture.shell.ShizukuShellHelperService { *; }
 -keep interface com.cozyting.app.capture.shell.IShellHelperService { *; }
 -keep class com.cozyting.app.capture.shell.IShellHelperService$** { *; }
+# Shizuku API v13 Provider / Binder / AIDL 通道（防止 R8 在 release 包中裁剪或混淆）
+-keep class rikka.shizuku.ShizukuProvider { *; }
+-keep class rikka.shizuku.** { *; }
+-keep class moe.shizuku.** { *; }
 -keep class com.cozyting.app.capture.shell.AudioPolicyReflector { *; }
 -keep class com.cozyting.app.capture.shell.ShellAudioFocusPolicyBridge { *; }
 -dontwarn android.media.AudioFocusInfo
