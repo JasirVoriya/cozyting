@@ -49,17 +49,8 @@ const OPS_MENTION_RE =
   /(?:^|[\s(（\[【>])@cozyting-ops(?=$|[\s.,!?;:：，。！？)）\]】])/;
 const REFS_ISSUE_RE =
   /\b(?:fix(?:es|ed)?|clos(?:e|es|ed)|resolv(?:e|es|ed)|refs?)(?::[ \t]*|[ \t]+)#(\d+)\b/gi;
-const USER_FACING_PR_TITLE_RE = /^(feat|fix)(\([^)\r\n]+\))?!?[\t ]*:/i;
-const INTERNAL_PR_TITLE_RE =
-  /^(chore|ci|docs|test|refactor|style)(\([^)\r\n]+\))?!?[\t ]*:/i;
 const OPS_EXPLICIT_LABELS = new Set(["announce", "roadmap"]);
-const OPS_SIGNAL_LABELS = new Set([
-  "announce",
-  "roadmap",
-  "user-facing",
-  "enhancement",
-  "bug",
-]);
+const OPS_MERGE_ANNOUNCE_LABEL = "announce";
 
 export default {
   async fetch(request, env, ctx) {
@@ -1287,33 +1278,8 @@ function isSameRepoMergedPr(pr, repo) {
   return true;
 }
 
-function isUserFacingMergedPr(pr) {
-  const title = String(pr?.title || "").trim();
-  const labelNames = extractLabelNames(pr?.labels);
-
-  // Explicit ops labels always opt in, even for maintenance / Dependabot PRs.
-  if (labelNames.some((name) => OPS_EXPLICIT_LABELS.has(name))) {
-    return true;
-  }
-
-  // Skip Dependabot and pure internal maintenance PRs unless explicitly opted in.
-  const authorLogin = String(pr?.user?.login || "").trim().toLowerCase();
-  const headRef = String(pr?.head?.ref || "").trim().toLowerCase();
-  if (
-    authorLogin === "dependabot[bot]" ||
-    authorLogin === "dependabot" ||
-    headRef.startsWith("dependabot/")
-  ) {
-    return false;
-  }
-  if (INTERNAL_PR_TITLE_RE.test(title)) {
-    return false;
-  }
-
-  if (USER_FACING_PR_TITLE_RE.test(title)) {
-    return true;
-  }
-  return labelNames.some((name) => OPS_SIGNAL_LABELS.has(name));
+function hasAnnounceLabel(pr) {
+  return extractLabelNames(pr?.labels).includes(OPS_MERGE_ANNOUNCE_LABEL);
 }
 
 export function classifyGitHubWebhook(event, payload, options = {}) {
@@ -1538,6 +1504,11 @@ export function classifyGitHubWebhook(event, payload, options = {}) {
       if (!allowedUsers.has(sender)) {
         return { action: "ignore", reason: "sender_not_whitelisted" };
       }
+      // Adding `announce` on an unmerged PR defers to `pr_merged_update` upon merge
+      // so a single PR never wakes cozyting-ops twice.
+      if (labelName === OPS_MERGE_ANNOUNCE_LABEL && pr?.merged !== true) {
+        return { action: "ignore", reason: "pr_announce_waits_for_merge" };
+      }
       return makeDispatchDecision([
         {
           role: "ops",
@@ -1587,7 +1558,7 @@ export function classifyGitHubWebhook(event, payload, options = {}) {
         });
       }
       const sameRepo = isSameRepoMergedPr(pr, repo);
-      if (sameRepo && isUserFacingMergedPr(pr)) {
+      if (sameRepo && hasAnnounceLabel(pr)) {
         dispatches.push({
           role: "ops",
           route: "pr_merged_update",

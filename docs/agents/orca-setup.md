@@ -9,7 +9,7 @@ GitHub Webhook（issues / issue_comment / pull_request / release）
   → Cloudflare Pages 门卫（POST https://cozyting.pages.dev/v1/github-webhook）
       ├─ HMAC-SHA256 验签（X-Hub-Signature-256）
       ├─ 按 X-GitHub-Delivery 边缘去重
-      ├─ 硬过滤：Bot / 维护者普通评论、外部 fork PR、非白名单 ChatOps、非用户向内部维护 PR
+      ├─ 硬过滤：Bot / 维护者普通评论、外部 fork PR、非白名单 ChatOps、未显式标记 `announce` 的常规合并 PR
       └─ 按角色转发到 Orca Bot 的专属 webhook.call URL（支持合并 PR 同时扇出到 triage 与 ops；不托管任何 GitHub App 私钥）
   → 本机 Orca（独立新建 Bot，全部设 --results-to chat）
       ├─ cozyting-triage     → 分诊 / 查重 / 复发 / 合并回写（orca-role-helper.py）/ 受控派单
@@ -103,10 +103,13 @@ GitHub Webhook（issues / issue_comment / pull_request / release）
 - **触发器**：`--on "webhook.call pick=body.cozyting_route.route,body.cozyting_route.delivery_id,body.cozyting_route.subject_key,body.cozyting_route.tag_name,body.cozyting_route.pr_number,body.cozyting_route.issue_number,body.cozyting_route.title,body.cozyting_route.html_url subject-from=body.cozyting_route.subject_key"`
 - **结果输出**：`--results-to chat`
 - **会话模式**：`--runs-in new`
-- **边缘路由规则（Cloudflare 门卫）**：
+- **边缘路由规则（Cloudflare 门卫，零重复唤醒、零日常噪音）**：
   1. `release_published`（`release` `published`）：`subject_key = release:<tag_name>`，含 `tag_name`、`title`、`html_url`。
-  2. `pr_merged_update`（同仓 `pull_request` `closed` 且 `merged === true`）：仅转发具用户可见信号的 PR（标题以 `feat` / `fix` 常规前缀开头，或带有 `announce` / `roadmap` / `user-facing` / `enhancement` / `bug` 标签），边缘跳过 `chore:` / `ci:` / `docs:` / `test:` / `refactor:` / `style:` 与 Dependabot PR（除非显式带 `announce` / `roadmap` 标签）；若该 PR 同时关联 `Fixes #N` / `Refs #N`，门卫会同时扇出到 `cozyting-triage`（`pr_merged_writeback`）与 `cozyting-ops`（`pr_merged_update`），互不抑制。
-  3. `ops_manual_trigger`：白名单维护者（`CHATOPS_ALLOWED_USERS`）在 Issue / PR 下评论 `@cozyting-ops`，或给 Issue / PR 添加 `announce` / `roadmap` 标签时触发（`subject_key = ops-issue:<n>` 或 `ops-pr:<n>`）。
+  2. `pr_merged_update`（同仓 `pull_request` `closed` 且 `merged === true`）：**仅当 PR 显式带有 `announce` 标签时触发**（普通 `feat:` / `fix:` / `bug` / `enhancement` 等常规合并 PR 不自动唤醒 `cozyting-ops`）；若该 PR 同时关联 `Fixes #N` / `Refs #N`，门卫会同时扇出到 `cozyting-triage`（`pr_merged_writeback`）与 `cozyting-ops`（`pr_merged_update`），互不抑制。
+  3. `ops_manual_trigger`（白名单 `CHATOPS_ALLOWED_USERS`）：
+     - 在任意 Issue / PR 下评论 `@cozyting-ops`；
+     - 给 Issue 添加 `announce` 或 `roadmap` 标签（`issues.labeled`）；
+     - 给**已合并** PR 添加 `announce` 标签，或给 Open / 已合并 PR 添加 `roadmap` 标签（`pull_request.labeled`）。合并前给 Open PR 打 `announce` 会静默等待合并时由 `pr_merged_update` 触发一次，杜绝重复唤醒。
 - **建议 Automation Prompt**：
 
 ```text

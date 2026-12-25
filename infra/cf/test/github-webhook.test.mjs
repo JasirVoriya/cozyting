@@ -366,7 +366,7 @@ test("classifyGitHubWebhook routes release.published to ops and ignores non-publ
   );
 });
 
-test("classifyGitHubWebhook filters merged PR user-facing signals and fans out triage + ops", () => {
+test("classifyGitHubWebhook routes merged PR ops only on explicit announce label and preserves triage fan-out", () => {
   const opts = { repo: REPO, allowedUsers: "JasirVoriya", enableIssueTriage: true };
   const sameRepoPr = (overrides) => ({
     action: "closed",
@@ -386,8 +386,12 @@ test("classifyGitHubWebhook filters merged PR user-facing signals and fans out t
     },
   });
 
-  // feat(android) + Fixes #42 -> fan-out BOTH triage and ops
-  const both = classifyGitHubWebhook("pull_request", sameRepoPr({}), opts);
+  // announce label + Fixes #42 -> fan-out BOTH triage and ops
+  const both = classifyGitHubWebhook(
+    "pull_request",
+    sameRepoPr({ labels: [{ name: "announce" }] }),
+    opts,
+  );
   assert.equal(both.action, "dispatch");
   assert.equal(both.dispatches.length, 2);
   assert.equal(both.dispatches[0].role, "triage");
@@ -399,120 +403,67 @@ test("classifyGitHubWebhook filters merged PR user-facing signals and fans out t
   assert.equal(both.dispatches[1].pr_number, 140);
   assert.equal(both.dispatches[1].title, "feat(android): add adaptive audio buffer");
 
-  // fix!: without Fixes #N -> ops only
-  const fixOnly = classifyGitHubWebhook(
+  // announce label without Fixes #N -> ops only
+  const announceOnly = classifyGitHubWebhook(
     "pull_request",
     sameRepoPr({
       number: 141,
-      title: "FIX!: resolve crash on reconnect",
-      body: "No linked issue",
-    }),
-    opts,
-  );
-  assert.equal(fixOnly.action, "dispatch");
-  assert.equal(fixOnly.dispatches.length, 1);
-  assert.equal(fixOnly.role, "ops");
-  assert.equal(fixOnly.route, "pr_merged_update");
-  assert.equal(fixOnly.subject_key, "ops-pr:141");
-
-  // Non-conventional title with user-facing label -> ops
-  const labeled = classifyGitHubWebhook(
-    "pull_request",
-    sameRepoPr({
-      number: 142,
-      title: "Improve speaker pairing screen",
-      body: "",
-      labels: [{ name: "enhancement" }],
-    }),
-    opts,
-  );
-  assert.equal(labeled.action, "dispatch");
-  assert.equal(labeled.role, "ops");
-  assert.equal(labeled.route, "pr_merged_update");
-
-  // chore(ci): without announce/roadmap -> ignored for ops (even if carrying bug label)
-  assert.deepEqual(
-    classifyGitHubWebhook(
-      "pull_request",
-      sameRepoPr({
-        number: 143,
-        title: "chore(ci): update workflow cache key",
-        body: "",
-        labels: [{ name: "bug" }],
-      }),
-      opts,
-    ),
-    { action: "ignore", reason: "no_refs_issues" },
-  );
-
-  // chore(ci): WITH Fixes #42 -> triage writeback only, no ops
-  const choreWithFix = classifyGitHubWebhook(
-    "pull_request",
-    sameRepoPr({
-      number: 144,
-      title: "chore(ci): fix labeler permission",
-      body: "Fixes #42",
-    }),
-    opts,
-  );
-  assert.equal(choreWithFix.action, "dispatch");
-  assert.equal(choreWithFix.dispatches.length, 1);
-  assert.equal(choreWithFix.role, "triage");
-  assert.equal(choreWithFix.route, "pr_merged_writeback");
-
-  // chore(ci): WITH announce label -> ops triggered
-  const choreAnnounce = classifyGitHubWebhook(
-    "pull_request",
-    sameRepoPr({
-      number: 145,
       title: "chore(ci): enable macOS DMG release pipeline",
-      body: "",
+      body: "No linked issue",
       labels: [{ name: "announce" }],
     }),
     opts,
   );
-  assert.equal(choreAnnounce.action, "dispatch");
-  assert.equal(choreAnnounce.role, "ops");
-  assert.equal(choreAnnounce.route, "pr_merged_update");
+  assert.equal(announceOnly.action, "dispatch");
+  assert.equal(announceOnly.dispatches.length, 1);
+  assert.equal(announceOnly.role, "ops");
+  assert.equal(announceOnly.route, "pr_merged_update");
+  assert.equal(announceOnly.subject_key, "ops-pr:141");
 
-  // docs / test / refactor / style / Dependabot skipped unless announce or roadmap
-  for (const title of [
-    "docs: clarify README",
-    "test(core): add fuzz test",
-    "refactor(android): extract helper",
-    "style: run rustfmt",
+  // Plain feat/fix PR with Fixes #42 (no announce label) -> triage writeback ONLY, no ops
+  const plainFeatWithFix = classifyGitHubWebhook(
+    "pull_request",
+    sameRepoPr({
+      number: 142,
+      title: "feat(android): add adaptive audio buffer",
+      body: "Fixes #42",
+      labels: [{ name: "enhancement" }],
+    }),
+    opts,
+  );
+  assert.equal(plainFeatWithFix.action, "dispatch");
+  assert.equal(plainFeatWithFix.dispatches.length, 1);
+  assert.equal(plainFeatWithFix.role, "triage");
+  assert.equal(plainFeatWithFix.route, "pr_merged_writeback");
+
+  // Plain feat / fix / bug / enhancement / roadmap / chore / Dependabot merged PRs without announce -> ignored
+  for (const overrides of [
+    { title: "feat(android): routine feature", body: "", labels: [] },
+    { title: "FIX!: routine bug fix", body: "", labels: [{ name: "bug" }] },
+    { title: "Improve speaker pairing", body: "", labels: [{ name: "enhancement" }] },
+    { title: "Major milestone", body: "", labels: [{ name: "roadmap" }] },
+    { title: "chore(ci): update workflow cache key", body: "", labels: [] },
+    {
+      title: "fix(deps): bump tokio from 1.0 to 1.1",
+      body: "",
+      user: { login: "dependabot[bot]" },
+      head: { repo: { full_name: REPO }, sha: "222", ref: "dependabot/cargo/tokio" },
+    },
   ]) {
     assert.deepEqual(
-      classifyGitHubWebhook(
-        "pull_request",
-        sameRepoPr({ title, body: "", labels: [] }),
-        opts,
-      ),
+      classifyGitHubWebhook("pull_request", sameRepoPr(overrides), opts),
       { action: "ignore", reason: "no_refs_issues" },
     );
   }
 
-  assert.deepEqual(
-    classifyGitHubWebhook(
-      "pull_request",
-      sameRepoPr({
-        title: "fix(deps): bump tokio from 1.0 to 1.1",
-        body: "",
-        user: { login: "dependabot[bot]" },
-        head: { repo: { full_name: REPO }, sha: "222", ref: "dependabot/cargo/tokio" },
-      }),
-      opts,
-    ),
-    { action: "ignore", reason: "no_refs_issues" },
-  );
-
-  // External fork merged PR does not trigger ops
+  // External fork merged PR even with announce label does not trigger ops
   assert.deepEqual(
     classifyGitHubWebhook(
       "pull_request",
       sameRepoPr({
         title: "feat(android): external contribution",
         body: "",
+        labels: [{ name: "announce" }],
         head: { repo: { full_name: "fork/cozyting" }, sha: "333", ref: "feat/ext" },
       }),
       opts,
@@ -620,8 +571,30 @@ test("classifyGitHubWebhook enforces whitelist on @cozyting-ops comment and anno
   assert.equal(issueLabeled.subject_key, "ops-issue:60");
   assert.equal(issueLabeled.issue_number, 60);
 
-  // Maintainer adds announce label on PR -> ops_manual_trigger
-  const prLabeled = classifyGitHubWebhook(
+  // Maintainer adds announce label on OPEN (unmerged) PR -> deferred until merge to avoid duplicate wakes
+  assert.deepEqual(
+    classifyGitHubWebhook(
+      "pull_request",
+      {
+        action: "labeled",
+        repository: { full_name: REPO },
+        sender: { login: "JasirVoriya" },
+        label: { name: "announce" },
+        pull_request: {
+          number: 150,
+          state: "open",
+          merged: false,
+          title: "feat(android): low-latency mode",
+          html_url: "https://github.com/JasirVoriya/cozyting/pull/150",
+        },
+      },
+      opts,
+    ),
+    { action: "ignore", reason: "pr_announce_waits_for_merge" },
+  );
+
+  // Maintainer adds announce label on ALREADY-MERGED PR -> ops_manual_trigger
+  const prLabeledMerged = classifyGitHubWebhook(
     "pull_request",
     {
       action: "labeled",
@@ -630,17 +603,43 @@ test("classifyGitHubWebhook enforces whitelist on @cozyting-ops comment and anno
       label: { name: "announce" },
       pull_request: {
         number: 150,
+        state: "closed",
+        merged: true,
         title: "feat(android): low-latency mode",
         html_url: "https://github.com/JasirVoriya/cozyting/pull/150",
       },
     },
     opts,
   );
-  assert.equal(prLabeled.action, "dispatch");
-  assert.equal(prLabeled.role, "ops");
-  assert.equal(prLabeled.route, "ops_manual_trigger");
-  assert.equal(prLabeled.subject_key, "ops-pr:150");
-  assert.equal(prLabeled.pr_number, 150);
+  assert.equal(prLabeledMerged.action, "dispatch");
+  assert.equal(prLabeledMerged.role, "ops");
+  assert.equal(prLabeledMerged.route, "ops_manual_trigger");
+  assert.equal(prLabeledMerged.subject_key, "ops-pr:150");
+  assert.equal(prLabeledMerged.pr_number, 150);
+
+  // Maintainer adds roadmap label on OPEN PR -> ops_manual_trigger immediately (and won't re-fire on merge)
+  const prLabeledRoadmap = classifyGitHubWebhook(
+    "pull_request",
+    {
+      action: "labeled",
+      repository: { full_name: REPO },
+      sender: { login: "JasirVoriya" },
+      label: { name: "roadmap" },
+      pull_request: {
+        number: 151,
+        state: "open",
+        merged: false,
+        title: "feat(macos): initial client milestone",
+        html_url: "https://github.com/JasirVoriya/cozyting/pull/151",
+      },
+    },
+    opts,
+  );
+  assert.equal(prLabeledRoadmap.action, "dispatch");
+  assert.equal(prLabeledRoadmap.role, "ops");
+  assert.equal(prLabeledRoadmap.route, "ops_manual_trigger");
+  assert.equal(prLabeledRoadmap.subject_key, "ops-pr:151");
+  assert.equal(prLabeledRoadmap.pr_number, 151);
 
   // Non-whitelisted sender adding announce label -> ignored
   assert.deepEqual(
@@ -739,7 +738,7 @@ test("handleGitHubWebhook fans out triage + ops, forwards release_published, and
   assert.equal(forwarded[0].body.untrusted_github_payload.release.tag_name, "v1.3.0");
   assert.ok(!JSON.stringify(relJson).includes("ops-secret"));
 
-  // 2. Merged feat PR with Fixes #42 -> fans out to BOTH triage AND ops
+  // 2. Merged PR with explicit `announce` label + Fixes #42 -> fans out to BOTH triage AND ops
   const mergedPayload = {
     action: "closed",
     repository: { full_name: REPO },
@@ -751,7 +750,7 @@ test("handleGitHubWebhook fans out triage + ops, forwards release_published, and
       body: "Added quick preset.\n\nFixes #42",
       html_url: "https://github.com/JasirVoriya/cozyting/pull/200",
       user: { login: "cozyting-developer[bot]" },
-      labels: [],
+      labels: [{ name: "announce" }],
       head: { repo: { full_name: REPO }, sha: "abc", ref: "feat/volume-preset" },
       base: { repo: { full_name: REPO } },
     },
@@ -782,6 +781,27 @@ test("handleGitHubWebhook fans out triage + ops, forwards release_published, and
     "https://github.com/JasirVoriya/cozyting/pull/200",
   );
 
+  // 2b. Routine merged feat PR without `announce` label + Fixes #42 -> triage ONLY, does NOT wake ops
+  const routineMergedPayload = {
+    ...mergedPayload,
+    pull_request: {
+      ...mergedPayload.pull_request,
+      number: 201,
+      labels: [{ name: "enhancement" }],
+    },
+  };
+  const routineRes = await handleGitHubWebhook(
+    makeRequest("pull_request", "ops-del-2b", routineMergedPayload),
+    baseEnv,
+    { fetchImpl, cache },
+  );
+  assert.equal(routineRes.status, 202);
+  const routineJson = await routineRes.json();
+  assert.equal(routineJson.forwarded.length, 1);
+  assert.equal(routineJson.forwarded[0].role, "triage");
+  assert.equal(forwarded.length, 4);
+  assert.equal(forwarded[3].url, baseEnv.ORCA_TRIAGE_WEBHOOK_URL);
+
   // 3. ORCA_OPS_WEBHOOK_URL unset: ops-only release event gracefully skipped (200)
   const envWithoutOps = {
     ...baseEnv,
@@ -796,7 +816,7 @@ test("handleGitHubWebhook fans out triage + ops, forwards release_published, and
   const skipOnlyJson = await skipOnlyRes.json();
   assert.equal(skipOnlyJson.status, "skipped");
   assert.equal(skipOnlyJson.reason, "ops_webhook_not_configured");
-  assert.equal(forwarded.length, 3);
+  assert.equal(forwarded.length, 4);
 
   // 4. ORCA_OPS_WEBHOOK_URL unset: fan-out PR still forwards triage without error
   const skipFanoutRes = await handleGitHubWebhook(
@@ -811,9 +831,9 @@ test("handleGitHubWebhook fans out triage + ops, forwards release_published, and
   assert.equal(skipFanoutJson.forwarded.length, 1);
   assert.equal(skipFanoutJson.skipped.length, 1);
   assert.equal(skipFanoutJson.skipped[0].role, "ops");
-  assert.equal(forwarded.length, 4);
-  assert.equal(forwarded[3].url, baseEnv.ORCA_TRIAGE_WEBHOOK_URL);
-  assert.equal(forwarded[3].body.cozyting_route.route, "pr_merged_writeback");
+  assert.equal(forwarded.length, 5);
+  assert.equal(forwarded[4].url, baseEnv.ORCA_TRIAGE_WEBHOOK_URL);
+  assert.equal(forwarded[4].body.cozyting_route.route, "pr_merged_writeback");
 
   // 5. Ops endpoint failure during fan-out never breaks triage writeback or leaks URL
   const partialRes = await handleGitHubWebhook(
@@ -846,7 +866,7 @@ test("handleGitHubWebhook fans out triage + ops, forwards release_published, and
   );
   assert.equal(dupFanoutRes.status, 200);
   assert.equal((await dupFanoutRes.json()).status, "duplicate");
-  assert.equal(forwarded.length, 4);
+  assert.equal(forwarded.length, 5);
 
   // 7. Whitelisted @cozyting-ops manual trigger forwards full cozyting_route envelope
   const manualPayload = {
@@ -869,17 +889,17 @@ test("handleGitHubWebhook fans out triage + ops, forwards release_published, and
     { fetchImpl, cache },
   );
   assert.equal(manualRes.status, 202);
-  assert.equal(forwarded.length, 5);
-  assert.equal(forwarded[4].url, baseEnv.ORCA_OPS_WEBHOOK_URL);
-  assert.equal(forwarded[4].body.cozyting_route.route, "ops_manual_trigger");
-  assert.equal(forwarded[4].body.cozyting_route.subject_key, "ops-issue:88");
-  assert.equal(forwarded[4].body.cozyting_route.issue_number, 88);
-  assert.equal(forwarded[4].body.cozyting_route.pr_number, null);
-  assert.equal(forwarded[4].body.cozyting_route.tag_name, null);
-  assert.equal(forwarded[4].body.cozyting_route.title, "Q3 release roadmap");
+  assert.equal(forwarded.length, 6);
+  assert.equal(forwarded[5].url, baseEnv.ORCA_OPS_WEBHOOK_URL);
+  assert.equal(forwarded[5].body.cozyting_route.route, "ops_manual_trigger");
+  assert.equal(forwarded[5].body.cozyting_route.subject_key, "ops-issue:88");
+  assert.equal(forwarded[5].body.cozyting_route.issue_number, 88);
+  assert.equal(forwarded[5].body.cozyting_route.pr_number, null);
+  assert.equal(forwarded[5].body.cozyting_route.tag_name, null);
+  assert.equal(forwarded[5].body.cozyting_route.title, "Q3 release roadmap");
   assert.equal(
-    forwarded[4].body.cozyting_route.html_url,
+    forwarded[5].body.cozyting_route.html_url,
     "https://github.com/JasirVoriya/cozyting/issues/88",
   );
-  assert.equal(forwarded[4].body.untrusted_github_payload.issue.number, 88);
+  assert.equal(forwarded[5].body.untrusted_github_payload.issue.number, 88);
 });

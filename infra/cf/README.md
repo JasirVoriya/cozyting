@@ -91,7 +91,7 @@ echo -n "<Orca ops webhook URL>" | npm run secret:orca-ops-url
 > 可选环境变量（在 Pages Dashboard → Settings → Environment variables 配置）：
 > - `CHATOPS_ALLOWED_USERS`：允许通过 `@cozyting-developer` / `@cozyting-reviewer` / `@cozyting-ops` 评论派单，或通过给 Issue/PR 打 `announce` / `roadmap` 标签触发 `ops_manual_trigger` 的 GitHub 登录名，逗号分隔（默认 `JasirVoriya`）。
 > - `ENABLE_ISSUE_TRIAGE`：是否启用普通社区 Issue / 评论分诊（默认 `true`，设 `false` 可临时暂停）。
-> - `ORCA_OPS_WEBHOOK_URL`（Secret，可选）：接收 `release.published`（`release_published`）、面向用户的同仓合并 PR（`pr_merged_update`，与 `pr_merged_writeback` 自动扇出互不干扰）以及白名单触发的 `ops_manual_trigger`；需在 GitHub Webhook 额外勾选 `release` 事件。
+> - `ORCA_OPS_WEBHOOK_URL`（Secret，可选）：接收 `release.published`（`release_published`）、带 `announce` 标签的同仓合并 PR（`pr_merged_update`，与 `pr_merged_writeback` 自动扇出互不干扰；普通 `feat:`/`fix:`/`bug`/`enhancement` 合并 PR 不再自动唤醒）以及白名单触发的 `ops_manual_trigger`（`@cozyting-ops` 评论、`issues.labeled` 加 `announce`/`roadmap`、已合并 PR 加 `announce` 或任意 PR 加 `roadmap`）；需在 GitHub Webhook 额外勾选 `release` 事件。
 
 ## 本地组装与部署
 
