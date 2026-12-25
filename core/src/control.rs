@@ -59,6 +59,69 @@ pub fn open_wfd_url(local: Ipv4Addr, reverse_port: u16) -> String {
     format!("wfd://{local}:{reverse_port}?mirrorMode=1\0")
 }
 
+fn describe_challenge_payload_shape(payload: &[u8]) -> &'static str {
+    if payload.is_empty() {
+        return "empty";
+    }
+    if payload.iter().all(u8::is_ascii_digit) {
+        return if payload.len() < 12 {
+            "ascii_digits_too_short"
+        } else if payload.len() > 17 {
+            "ascii_digits_too_long"
+        } else {
+            "ascii_digits"
+        };
+    }
+    if payload.ends_with(&[0]) {
+        let trimmed = match payload.iter().rposition(|&b| b != 0) {
+            Some(last_non_nul) => &payload[..=last_non_nul],
+            None => return "nul_only_binary",
+        };
+        let single_nul = payload.len() - trimmed.len() == 1;
+        if trimmed.iter().all(u8::is_ascii_digit) {
+            return if single_nul {
+                "nul_terminated_ascii_digits"
+            } else {
+                "trailing_nul_ascii_digits"
+            };
+        }
+        if trimmed.iter().all(|b| b.is_ascii_graphic() || *b == b' ') {
+            return "nul_terminated_printable_ascii";
+        }
+    }
+    if payload.iter().all(|b| b.is_ascii_graphic() || *b == b' ') {
+        return "printable_ascii_non_digits";
+    }
+    if payload.iter().all(u8::is_ascii) {
+        return "ascii_with_control_bytes";
+    }
+    "non_ascii_binary"
+}
+
+/// 格式化 `0x0028` 旧式数字挑战校验失败的安全诊断信息（绝不输出原始载荷字节、数字、文本或十六进制内容）。
+pub(crate) fn format_legacy_challenge_error(ch: &Frame) -> String {
+    if ch.command != c::LEGACY_CHALLENGE {
+        format!(
+            "expected 0x0028 numeric challenge, got {:#06x} (len={})",
+            ch.command,
+            ch.payload.len()
+        )
+    } else {
+        format!(
+            "invalid 0x0028 numeric challenge payload (len={}, shape={})",
+            ch.payload.len(),
+            describe_challenge_payload_shape(&ch.payload)
+        )
+    }
+}
+
+pub(crate) fn validate_legacy_challenge(ch: &Frame) -> Result<()> {
+    if ch.command != c::LEGACY_CHALLENGE || !legacy::is_valid_challenge(&ch.payload) {
+        return proto(format_legacy_challenge_error(ch));
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ReceiverStatus {
     pub volume: Option<u8>,
@@ -278,9 +341,7 @@ impl ControlSession {
     /// 旧式明文引导。
     pub fn bootstrap_legacy(&mut self, id: &SourceIdentity) -> Result<()> {
         let ch = self.read_skipping_notify()?;
-        if ch.command != c::LEGACY_CHALLENGE || !legacy::is_valid_challenge(&ch.payload) {
-            return proto(format!("expected 0x0028 numeric challenge, got {:#06x}", ch.command));
-        }
+        validate_legacy_challenge(&ch)?;
         self.send(&[
             Self::text(c::NATIVE_VERSION, 0, NATIVE_VERSION_STRING),
             Frame::new(c::LEGACY_CHALLENGE_ACK, ch.sequence, legacy::challenge_response(&ch.payload)),
@@ -323,9 +384,7 @@ impl ControlSession {
         use crate::auth::safety::*;
         let mut rep = SafetyReport::default();
         let ch = self.read_skipping_notify()?;
-        if ch.command != c::LEGACY_CHALLENGE || !legacy::is_valid_challenge(&ch.payload) {
-            return proto(format!("expected 0x0028 numeric challenge, got {:#06x}", ch.command));
-        }
+        validate_legacy_challenge(&ch)?;
         let mut ver = version.to_string();
         if !ver.ends_with('\0') { ver.push('\0'); }
         self.send(&[
@@ -654,9 +713,7 @@ fn fetch_device_info_meta_legacy(peer: SocketAddrV4, timeout: Duration) -> Resul
     let mut ctl = ControlSession::connect_peer_with_timeout(peer, timeout, timeout)?;
     let res = (|| -> Result<DeviceInfoMeta> {
         let ch = ctl.read_skipping_notify()?;
-        if ch.command != c::LEGACY_CHALLENGE || !legacy::is_valid_challenge(&ch.payload) {
-            return proto(format!("expected 0x0028 challenge, got {:#06x}", ch.command));
-        }
+        validate_legacy_challenge(&ch)?;
         ctl.send(&[
             ControlSession::text(c::NATIVE_VERSION, 0, NATIVE_VERSION_STRING),
             Frame::new(c::LEGACY_CHALLENGE_ACK, ch.sequence, legacy::challenge_response(&ch.payload)),
@@ -867,5 +924,112 @@ mod tests {
             started.elapsed()
         );
         server.join().unwrap();
+    }
+
+    #[test]
+    fn legacy_challenge_validation_accepts_valid_numeric_bounds() {
+        let min_ok = Frame::new(c::LEGACY_CHALLENGE, 1, b"123456789012".to_vec());
+        let max_ok = Frame::new(c::LEGACY_CHALLENGE, 2, b"12345678901234567".to_vec());
+        assert!(validate_legacy_challenge(&min_ok).is_ok());
+        assert!(validate_legacy_challenge(&max_ok).is_ok());
+    }
+
+    #[test]
+    fn legacy_challenge_error_distinguishes_wrong_command_and_hides_payload() {
+        let f = Frame::new(c::NATIVE_VERSION_ACK, 1, b"SecretPayload987654".to_vec());
+        let err = validate_legacy_challenge(&f).unwrap_err().to_string();
+        assert!(err.contains("expected 0x0028 numeric challenge, got 0x0037 (len=19)"), "{err}");
+        assert!(!err.contains("SecretPayload"), "{err}");
+        assert!(!err.contains("987654"), "{err}");
+    }
+
+    #[test]
+    fn legacy_challenge_error_reports_safe_payload_shapes_without_leaking_content() {
+        let cases: &[(&[u8], usize, &str, &[&str])] = &[
+            (b"", 0, "empty", &[]),
+            (b"1234567890123\0", 14, "nul_terminated_ascii_digits", &["1234567890123", "12345"]),
+            (b"1234567890123\0\0", 15, "trailing_nul_ascii_digits", &["1234567890123", "12345"]),
+            (b"98765432101", 11, "ascii_digits_too_short", &["98765432101", "9876"]),
+            (b"987654321012345678", 18, "ascii_digits_too_long", &["987654321012345678", "9876"]),
+            (
+                b"token=SecretValue42",
+                19,
+                "printable_ascii_non_digits",
+                &["token", "SecretValue", "42"],
+            ),
+            (b"hello-device\0", 13, "nul_terminated_printable_ascii", &["hello", "device"]),
+            (b"1234567890123\r\n", 15, "ascii_with_control_bytes", &["1234567890123"]),
+            (&[0x00, 0x00, 0x00, 0x00], 4, "nul_only_binary", &["0000", "0x00, 0x00"]),
+            (&[0x80, 0xde, 0xad, 0xbe, 0xef], 5, "non_ascii_binary", &["80", "dead", "beef", "deadbeef", "0x80", "0xde"]),
+            ("测试挑战载荷".as_bytes(), 18, "non_ascii_binary", &["测试", "挑战", "载荷"]),
+        ];
+
+        for &(payload, expected_len, expected_shape, forbidden) in cases {
+            let frame = Frame::new(c::LEGACY_CHALLENGE, 3, payload.to_vec());
+            let err = validate_legacy_challenge(&frame).unwrap_err().to_string();
+            let expected = format!(
+                "invalid 0x0028 numeric challenge payload (len={expected_len}, shape={expected_shape})"
+            );
+            assert!(err.contains(&expected), "expected `{expected}` in `{err}`");
+            assert!(!err.contains("got 0x0028"), "tautological message must not appear: {err}");
+            for secret in forbidden {
+                assert!(!err.contains(secret), "leaked `{secret}` in `{err}`");
+            }
+        }
+    }
+
+    #[test]
+    fn control_paths_emit_challenge_payload_diagnostics_on_invalid_0x0028() {
+        use std::net::TcpListener;
+
+        fn spawn_single_challenge_server(payload: Vec<u8>) -> (SocketAddrV4, std::thread::JoinHandle<()>) {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = match listener.local_addr().unwrap() {
+                SocketAddr::V4(v4) => v4,
+                _ => unreachable!(),
+            };
+            let handle = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                Frame::new(c::LEGACY_CHALLENGE, 1, payload)
+                    .write_to(&mut stream)
+                    .unwrap();
+            });
+            (addr, handle)
+        }
+
+        let payload = b"1234567890123\0".to_vec();
+        let expected = "invalid 0x0028 numeric challenge payload (len=14, shape=nul_terminated_ascii_digits)";
+
+        let (addr1, h1) = spawn_single_challenge_server(payload.clone());
+        let mut ctl1 = ControlSession::connect_peer_with_timeout(
+            addr1,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        let err1 = ctl1.bootstrap_legacy(&SourceIdentity::default()).unwrap_err().to_string();
+        h1.join().unwrap();
+        assert!(err1.contains(expected), "{err1}");
+        assert!(!err1.contains("1234567890123"), "{err1}");
+
+        let (addr2, h2) = spawn_single_challenge_server(payload.clone());
+        let mut ctl2 = ControlSession::connect_peer_with_timeout(
+            addr2,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        let err2 = ctl2.safety_handshake(SAFETY_NATIVE_VERSION, &[]).unwrap_err().to_string();
+        h2.join().unwrap();
+        assert!(err2.contains(expected), "{err2}");
+        assert!(!err2.contains("1234567890123"), "{err2}");
+
+        let (addr3, h3) = spawn_single_challenge_server(payload);
+        let err3 = fetch_device_info_meta_legacy(addr3, Duration::from_secs(2))
+            .unwrap_err()
+            .to_string();
+        h3.join().unwrap();
+        assert!(err3.contains(expected), "{err3}");
+        assert!(!err3.contains("1234567890123"), "{err3}");
     }
 }
