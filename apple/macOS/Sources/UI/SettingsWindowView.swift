@@ -3,10 +3,24 @@ import CozyTingCoreKit
 import CozyTingDesignKit
 import SwiftUI
 
+public extension Notification.Name {
+    static let cozyTingOpenQQGroupSheet = Notification.Name("com.cozyting.app.openQQGroupSheet")
+}
+
 /// Native macOS System Settings (`Form().formStyle(.grouped)`) over behind-window frosted glass.
 public struct SettingsWindowView: View {
+    private enum ActiveSheet: String, Identifiable {
+        case logViewer
+        case about
+        case feedback
+        case qqGroup
+
+        var id: String { rawValue }
+    }
+
     @Bindable public var coordinator: CastCoordinator
     public let updateService: UpdateService
+    public let openQQGroupOnAppear: Bool
     public let onAppearanceChanged: (ThemeMode) -> Void
     public let onLanguageChanged: ((AppLanguage) -> Void)?
     public let onOpenUpdateDetail: ((UpdateDecision) -> Void)?
@@ -17,9 +31,8 @@ public struct SettingsWindowView: View {
     @State private var manualIPFeedback: String?
     @State private var customDelayText: String = ""
     @State private var customDelayFeedback: String?
-    @State private var showLogViewer: Bool = false
-    @State private var showAboutSheet: Bool = false
-    @State private var showFeedbackSheet: Bool = false
+    @State private var activeSheet: ActiveSheet?
+    @State private var consumedInitialQQGroup: Bool = false
     @State private var logSizeLabel: String = "0 B"
     @State private var updateState: UpdateCheckState = .idle
     @State private var betaUpdatesEnabled: Bool = false
@@ -28,12 +41,14 @@ public struct SettingsWindowView: View {
     public init(
         coordinator: CastCoordinator,
         updateService: UpdateService,
+        openQQGroupOnAppear: Bool = false,
         onAppearanceChanged: @escaping (ThemeMode) -> Void,
         onLanguageChanged: ((AppLanguage) -> Void)? = nil,
         onOpenUpdateDetail: ((UpdateDecision) -> Void)? = nil
     ) {
         self.coordinator = coordinator
         self.updateService = updateService
+        self.openQQGroupOnAppear = openQQGroupOnAppear
         self.onAppearanceChanged = onAppearanceChanged
         self.onLanguageChanged = onLanguageChanged
         self.onOpenUpdateDetail = onOpenUpdateDetail
@@ -75,10 +90,10 @@ public struct SettingsWindowView: View {
             .ignoresSafeArea()
 
             Form {
-                // Top: Feedback entry (mirrors Android Settings)
+                // Top: Feedback & Official QQ Group entries (mirrors Android Settings)
                 Section {
                     Button {
-                        showFeedbackSheet = true
+                        activeSheet = .feedback
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "bubble.left.and.exclamationmark.bubble.right.fill")
@@ -90,6 +105,32 @@ public struct SettingsWindowView: View {
                                 Text(t(.aboutFeedbackTitle))
                                     .foregroundStyle(palette.textPrimary)
                                 Text(t(.aboutFeedbackSub))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+
+                    Button {
+                        activeSheet = .qqGroup
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "person.2.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(palette.accent)
+                                .frame(width: 28, height: 28)
+                                .background(palette.accent.opacity(0.14), in: Circle())
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(t(.aboutQqGroupTitle))
+                                    .foregroundStyle(palette.textPrimary)
+                                Text(t(.aboutQqGroupSub))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -286,7 +327,7 @@ public struct SettingsWindowView: View {
                 Section(t(.settingsSectionDebug)) {
                     Button {
                         refreshLogSize()
-                        showLogViewer = true
+                        activeSheet = .logViewer
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -404,7 +445,7 @@ public struct SettingsWindowView: View {
 
                 // Section 4: About & Updates
                 Section(t(.settingsSectionAbout)) {
-                    Button { showAboutSheet = true } label: {
+                    Button { activeSheet = .about } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(t(.aboutTitle))
@@ -444,6 +485,10 @@ public struct SettingsWindowView: View {
         .preferredColorScheme(PlatformAdapters.preferredColorScheme(for: coordinator.themeMode))
         .onAppear {
             refreshVolatileStates()
+            if openQQGroupOnAppear && !consumedInitialQQGroup {
+                consumedInitialQQGroup = true
+                activeSheet = .qqGroup
+            }
         }
         .onChange(of: coordinator.delayMs) { _, newDelay in
             customDelayText = newDelay == 0 ? "" : "\(newDelay)"
@@ -457,74 +502,106 @@ public struct SettingsWindowView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             accessibilityGranted = HardwareVolumeKeyInterceptor.isAccessibilityGranted()
         }
-        .sheet(isPresented: $showLogViewer, onDismiss: { refreshLogSize() }) {
-            CozyLogViewerView(
-                logManager: coordinator.logManager,
-                language: lang,
-                palette: palette,
-                appVersion: appVersion,
-                onExportedFile: { url in
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
-                },
-                onClose: { showLogViewer = false }
-            )
-            .frame(width: 620, height: 520)
+        .onReceive(NotificationCenter.default.publisher(for: .cozyTingOpenQQGroupSheet)) { _ in
+            activeSheet = .qqGroup
         }
-        .sheet(isPresented: $showAboutSheet) {
-            CozyAboutView(
-                appVersion: appVersion,
-                language: lang,
-                palette: palette,
-                updateStatusText: updateRowBadgeText,
-                hasUpdateAvailable: hasNewUpdate,
-                isCheckingUpdates: isCheckingUpdates,
-                betaChannelEnabled: betaUpdatesEnabled,
-                sponsorEntryEnabled: sponsorEnabled,
-                weChatQRImage: loadBundledQR(named: "wechat-tip"),
-                alipayQRImage: loadBundledQR(named: "alipay-tip"),
-                onCheckUpdates: {
-                    Task {
-                        if hasNewUpdate, case .ready(let decision, _, _) = updateState {
-                            showAboutSheet = false
-                            onOpenUpdateDetail?(decision)
-                        } else {
-                            let next = await updateService.checkManually()
-                            updateState = next
-                            await coordinator.syncUpdatePresentation(from: updateService)
-                            if case .ready(let decision, _, _) = next,
-                               decision.status == .updateAvailable {
-                                showAboutSheet = false
+        .sheet(item: $activeSheet, onDismiss: { refreshLogSize() }) { sheet in
+            switch sheet {
+            case .logViewer:
+                CozyLogViewerView(
+                    logManager: coordinator.logManager,
+                    language: lang,
+                    palette: palette,
+                    appVersion: appVersion,
+                    onExportedFile: { url in
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                    },
+                    onClose: { activeSheet = nil }
+                )
+                .frame(width: 620, height: 520)
+
+            case .about:
+                CozyAboutView(
+                    appVersion: appVersion,
+                    language: lang,
+                    palette: palette,
+                    updateStatusText: updateRowBadgeText,
+                    hasUpdateAvailable: hasNewUpdate,
+                    isCheckingUpdates: isCheckingUpdates,
+                    betaChannelEnabled: betaUpdatesEnabled,
+                    sponsorEntryEnabled: sponsorEnabled,
+                    weChatQRImage: loadBundledQR(named: "wechat-tip"),
+                    alipayQRImage: loadBundledQR(named: "alipay-tip"),
+                    qqGroupQRImage: loadBundledQR(named: "qq-group-qr"),
+                    onCheckUpdates: {
+                        Task {
+                            if hasNewUpdate, case .ready(let decision, _, _) = updateState {
+                                activeSheet = nil
                                 onOpenUpdateDetail?(decision)
+                            } else {
+                                let next = await updateService.checkManually()
+                                updateState = next
+                                await coordinator.syncUpdatePresentation(from: updateService)
+                                if case .ready(let decision, _, _) = next,
+                                   decision.status == .updateAvailable {
+                                    activeSheet = nil
+                                    onOpenUpdateDetail?(decision)
+                                }
                             }
                         }
+                    },
+                    onToggleBetaChannel: { enabled in
+                        betaUpdatesEnabled = enabled
+                        coordinator.preferences.updateChannelRaw = enabled ? UpdateChannel.prerelease.rawValue : UpdateChannel.stable.rawValue
+                        Task {
+                            updateState = await updateService.reevaluateFromCache(manual: false)
+                        }
+                    },
+                    onOpenReleases: {
+                        NSWorkspace.shared.open(UpdateConfig.publicReleasesWebURL)
+                    },
+                    onOpenQQGroupJoinURL: {
+                        NSWorkspace.shared.open(UpdateConfig.qqGroupJoinURL)
+                    },
+                    onSaveWeChatQR: { saveBundledQRToDownloads(named: "wechat-tip", outName: "cozyting-wechat-tip.png") },
+                    onSaveAlipayQR: { saveBundledQRToDownloads(named: "alipay-tip", outName: "cozyting-alipay-tip.png") },
+                    onSaveQQGroupQR: { saveBundledQRToDownloads(named: "qq-group-qr", outName: "cozyting-qq-group-qr.png") },
+                    onClose: { activeSheet = nil }
+                )
+
+            case .feedback:
+                CozyFeedbackSheetView(
+                    language: lang,
+                    palette: palette,
+                    appVersion: appVersion,
+                    logManager: coordinator.logManager,
+                    onClose: { activeSheet = nil },
+                    onOpenIssueURL: { url in
+                        NSWorkspace.shared.open(url)
+                    },
+                    onOpenQQGroup: {
+                        activeSheet = nil
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(220))
+                            activeSheet = .qqGroup
+                        }
                     }
-                },
-                onToggleBetaChannel: { enabled in
-                    betaUpdatesEnabled = enabled
-                    coordinator.preferences.updateChannelRaw = enabled ? UpdateChannel.prerelease.rawValue : UpdateChannel.stable.rawValue
-                    Task {
-                        updateState = await updateService.reevaluateFromCache(manual: false)
-                    }
-                },
-                onOpenReleases: {
-                    NSWorkspace.shared.open(UpdateConfig.publicReleasesWebURL)
-                },
-                onSaveWeChatQR: { saveBundledQRToDownloads(named: "wechat-tip", outName: "cozyting-wechat-tip.png") },
-                onSaveAlipayQR: { saveBundledQRToDownloads(named: "alipay-tip", outName: "cozyting-alipay-tip.png") },
-                onClose: { showAboutSheet = false }
-            )
-        }
-        .sheet(isPresented: $showFeedbackSheet) {
-            CozyFeedbackSheetView(
-                language: lang,
-                palette: palette,
-                appVersion: appVersion,
-                logManager: coordinator.logManager,
-                onClose: { showFeedbackSheet = false },
-                onOpenIssueURL: { url in
-                    NSWorkspace.shared.open(url)
-                }
-            )
+                )
+
+            case .qqGroup:
+                CozyQQGroupSheetView(
+                    language: lang,
+                    palette: palette,
+                    qrImage: loadBundledQR(named: "qq-group-qr"),
+                    onOpenJoinURL: {
+                        NSWorkspace.shared.open(UpdateConfig.qqGroupJoinURL)
+                    },
+                    onSaveQR: {
+                        saveBundledQRToDownloads(named: "qq-group-qr", outName: "cozyting-qq-group-qr.png")
+                    },
+                    onClose: { activeSheet = nil }
+                )
+            }
         }
     }
 

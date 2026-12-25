@@ -14,6 +14,7 @@ import SwiftUI
 public final class MenuBarStatusController: NSObject, NSPopoverDelegate {
     private let castCoordinator: CastCoordinator
     private let onOpenSettings: () -> Void
+    private let onOpenQQGroup: (() -> Void)?
     private let onOpenUpdateDetail: (UpdateDecision) -> Void
 
     private var statusItem: NSStatusItem?
@@ -24,10 +25,12 @@ public final class MenuBarStatusController: NSObject, NSPopoverDelegate {
     public init(
         castCoordinator: CastCoordinator,
         onOpenSettings: @escaping () -> Void,
+        onOpenQQGroup: (() -> Void)? = nil,
         onOpenUpdateDetail: @escaping (UpdateDecision) -> Void
     ) {
         self.castCoordinator = castCoordinator
         self.onOpenSettings = onOpenSettings
+        self.onOpenQQGroup = onOpenQQGroup
         self.onOpenUpdateDetail = onOpenUpdateDetail
         super.init()
         setupStatusItem()
@@ -207,6 +210,16 @@ public final class MenuBarStatusController: NSObject, NSPopoverDelegate {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
+        if onOpenQQGroup != nil {
+            let qqItem = NSMenuItem(
+                title: CozyTingL10n.text(.menuQqGroup, language: lang),
+                action: #selector(menuOpenQQGroup),
+                keyEquivalent: ""
+            )
+            qqItem.target = self
+            menu.addItem(qqItem)
+        }
+
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(
@@ -263,6 +276,10 @@ public final class MenuBarStatusController: NSObject, NSPopoverDelegate {
 
     @objc private func menuOpenSettings() {
         onOpenSettings()
+    }
+
+    @objc private func menuOpenQQGroup() {
+        onOpenQQGroup?()
     }
 
     @objc private func menuQuit() {

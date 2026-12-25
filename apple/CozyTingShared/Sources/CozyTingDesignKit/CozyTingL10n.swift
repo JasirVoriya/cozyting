@@ -38,6 +38,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case menuSwitchBackToMac
     case menuOpenApp
     case menuSettings
+    case menuQqGroup
     case menuQuitApp
 
     // Latency Tiers
@@ -156,8 +157,22 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case aboutFeedbackSub
     case aboutReleasesTitle
     case aboutReleasesSub
+    case aboutQqGroupTitle
+    case aboutQqGroupSub
+    case aboutQqGroupAboutSub
     case aboutSponsorTitle
     case aboutSponsorSub
+    case qqGroupDialogTitle
+    case qqGroupDialogDesc
+    case qqGroupIdLine
+    case qqGroupVerifyTip
+    case qqGroupBtnJoin
+    case qqGroupBtnCopyId
+    case qqGroupBtnSaveQr
+    case qqGroupCopiedToast
+    case qqGroupJoinFallbackToast
+    case qqGroupSavedToast
+    case feedbackQqGroupHint
     case sponsorDialogTitle
     case sponsorDialogDesc
     case sponsorWeChatLabel
@@ -341,6 +356,7 @@ public enum CozyTingL10n {
         .menuSwitchBackToMac: "切回本机播放",
         .menuOpenApp: "打开 %@",
         .menuSettings: "设置…",
+        .menuQqGroup: "官方 QQ 用户群…",
         .menuQuitApp: "退出 %@",
 
         .latencyStandard: "标准",
@@ -453,8 +469,22 @@ public enum CozyTingL10n {
         .aboutFeedbackSub: "故障 / 兼容实测 / 建议 · 一键提交到 GitHub Issues",
         .aboutReleasesTitle: "版本发布与更新日志",
         .aboutReleasesSub: "GitHub Releases · AGPL-3.0 开源",
+        .aboutQqGroupTitle: "官方 QQ 用户群",
+        .aboutQqGroupSub: "群号 1135143212 · 日常交流、音箱实测与互助答疑",
+        .aboutQqGroupAboutSub: "窝爱听·CozyTing用户群 · 群号 1135143212",
         .aboutSponsorTitle: "赞赏支持",
         .aboutSponsorSub: "请作者喝杯热茶 · 开源免费、纯属自愿",
+        .qqGroupDialogTitle: "官方 QQ 用户群",
+        .qqGroupDialogDesc: "欢迎加入官方交流群，分享小爱音箱实测体验、组网技巧与日常使用答疑。",
+        .qqGroupIdLine: "群号：%@",
+        .qqGroupVerifyTip: "自动通过提示：申请入群回答「CozyTing中文名是？」填「%@」即可自动通过。",
+        .qqGroupBtnJoin: "一键加群",
+        .qqGroupBtnCopyId: "复制群号（%@）",
+        .qqGroupBtnSaveQr: "保存二维码",
+        .qqGroupCopiedToast: "已复制群号 %@（验证答案：%@）",
+        .qqGroupJoinFallbackToast: "未能打开加群链接，已自动复制群号 %@",
+        .qqGroupSavedToast: "已保存群二维码至下载目录",
+        .feedbackQqGroupHint: "日常使用疑问？加入官方 QQ 群（1135143212）交流",
         .sponsorDialogTitle: "请作者喝杯热茶",
         .sponsorDialogDesc: "窝爱听所有功能永久免费开源、纯局域网零云端，绝无付费墙或隐藏特权。如果它帮你盘活了家里的小爱音箱，欢迎随心自愿支持。",
         .sponsorWeChatLabel: "微信赞赏码",
@@ -588,6 +618,7 @@ public enum CozyTingL10n {
         .menuSwitchBackToMac: "Switch Back to Mac",
         .menuOpenApp: "Open %@",
         .menuSettings: "Settings…",
+        .menuQqGroup: "Official QQ Group…",
         .menuQuitApp: "Quit %@",
 
         .latencyStandard: "Standard",
@@ -723,8 +754,22 @@ public enum CozyTingL10n {
         .feedbackDescTooShort: "Please add a bit more detail (about 8+ characters)",
         .aboutReleasesTitle: "Releases & Changelog",
         .aboutReleasesSub: "GitHub Releases · AGPL-3.0",
+        .aboutQqGroupTitle: "Official QQ User Group",
+        .aboutQqGroupSub: "Group 1135143212 · Chinese community Q&A & speaker tips",
+        .aboutQqGroupAboutSub: "窝爱听·CozyTing用户群 · ID 1135143212",
         .aboutSponsorTitle: "Support CozyTing",
         .aboutSponsorSub: "Buy the author a warm drink · 100% free & optional",
+        .qqGroupDialogTitle: "Official QQ User Group",
+        .qqGroupDialogDesc: "Join our Chinese user community for speaker setup tips, LAN troubleshooting, and everyday Q&A.",
+        .qqGroupIdLine: "Group ID: %@",
+        .qqGroupVerifyTip: "Auto-approve tip: Answer “%@” when prompted for CozyTing’s Chinese name.",
+        .qqGroupBtnJoin: "One-Click Join",
+        .qqGroupBtnCopyId: "Copy Group ID (%@)",
+        .qqGroupBtnSaveQr: "Save QR",
+        .qqGroupCopiedToast: "Copied Group ID %@ (answer: %@)",
+        .qqGroupJoinFallbackToast: "Could not open join link; copied Group ID %@",
+        .qqGroupSavedToast: "Saved QR code to Downloads",
+        .feedbackQqGroupHint: "Quick usage question? Join Official QQ Group (1135143212)",
         .sponsorDialogTitle: "Buy the Author a Warm Drink",
         .sponsorDialogDesc: "CozyTing is 100% free, open-source, and pure-LAN with no paywalls or locked features. A voluntary tip helps keep development going.",
         .sponsorWeChatLabel: "WeChat Pay Tip",
@@ -835,6 +880,7 @@ public enum CozyTingL10n {
         .menuSwitchBackToMac: "Mac 本機再生に戻す",
         .menuOpenApp: "%@ を開く",
         .menuSettings: "設定…",
+        .menuQqGroup: "公式 QQ グループ…",
         .menuQuitApp: "%@ を終了",
 
         .latencyStandard: "標準",
@@ -947,8 +993,22 @@ public enum CozyTingL10n {
         .aboutFeedbackSub: "不具合 / 互換 / 提案 · GitHub Issues に一発送信",
         .aboutReleasesTitle: "リリースと更新履歴",
         .aboutReleasesSub: "GitHub Releases · AGPL-3.0",
+        .aboutQqGroupTitle: "公式 QQ ユーザーグループ",
+        .aboutQqGroupSub: "グループ番号 1135143212 · 使い方相談・実機情報（中国語）",
+        .aboutQqGroupAboutSub: "窝爱听·CozyTing用户群 · 番号 1135143212",
         .aboutSponsorTitle: "CozyTing を応援",
         .aboutSponsorSub: "あたたかい一杯を贈る · 完全無料・任意",
+        .qqGroupDialogTitle: "公式 QQ ユーザーグループ",
+        .qqGroupDialogDesc: "スピーカー実機レビュー、LAN 設定のコツ、日常の使い方相談などにご参加いただけます（中国語コミュニティ）。",
+        .qqGroupIdLine: "グループ番号：%@",
+        .qqGroupVerifyTip: "自動承認のヒント：「CozyTing中文名是？」の質問に「%@」と入力すると自動承認されます。",
+        .qqGroupBtnJoin: "ワンクリック参加",
+        .qqGroupBtnCopyId: "グループ番号をコピー（%@）",
+        .qqGroupBtnSaveQr: "画像を保存",
+        .qqGroupCopiedToast: "グループ番号 %@ をコピーしました（回答：%@）",
+        .qqGroupJoinFallbackToast: "リンクを開けなかったため、番号 %@ をコピーしました",
+        .qqGroupSavedToast: "ダウンロードフォルダに保存しました",
+        .feedbackQqGroupHint: "使い方のご相談は公式 QQ グループ（1135143212）へ",
         .sponsorDialogTitle: "開発を応援する",
         .sponsorDialogDesc: "CozyTing の全機能は完全無料・オープンソース・完全 LAN 動作です。任意の応援で継続開発を支えていただけると嬉しいです。",
         .sponsorWeChatLabel: "WeChat Pay",

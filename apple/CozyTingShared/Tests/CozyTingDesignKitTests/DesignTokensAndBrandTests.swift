@@ -32,9 +32,9 @@ struct DesignTokensAndBrandTests {
         #expect(BrandStrings.appDisplayName(for: .system, locale: Locale(identifier: "ja-JP")) == "CozyTing")
     }
 
-    @Test("CozyTingIcon catalog covers all 28 semantic icons with non-empty symbol names")
+    @Test("CozyTingIcon catalog covers all 29 semantic icons with non-empty symbol names")
     func iconCatalogCompleteness() {
-        #expect(CozyTingIcon.allCases.count == 28)
+        #expect(CozyTingIcon.allCases.count == 29)
         for icon in CozyTingIcon.allCases {
             #expect(!icon.rawValue.isEmpty)
             #expect(!icon.sfSymbolName.isEmpty)

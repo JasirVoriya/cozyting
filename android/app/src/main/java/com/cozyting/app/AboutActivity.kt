@@ -19,6 +19,7 @@ import android.widget.TextView
 import com.cozyting.app.compat.WindowInsetsApplyCompat
 import com.cozyting.app.ui.AppLocaleManager
 import com.cozyting.app.ui.PrefsCastSettingsStore
+import com.cozyting.app.ui.QqGroupDialogController
 import com.cozyting.app.ui.SponsorDialogController
 import com.cozyting.app.ui.UiComponents
 import com.cozyting.app.ui.UiPalette
@@ -106,6 +107,7 @@ class AboutActivity : Activity() {
     private var pendingOpenDialogAfterManualCheck = false
     private var updateDialog: Dialog? = null
     private var sponsorDialog: Dialog? = null
+    private var qqGroupDialog: Dialog? = null
 
     private val updateListener: (UpdateCheckState) -> Unit = { st ->
         if (!isFinishing && !isDestroyed) {
@@ -144,6 +146,8 @@ class AboutActivity : Activity() {
         updateDialog = null
         runCatching { sponsorDialog?.dismiss() }
         sponsorDialog = null
+        runCatching { qqGroupDialog?.dismiss() }
+        qqGroupDialog = null
         super.onDestroy()
     }
 
@@ -232,6 +236,8 @@ class AboutActivity : Activity() {
         buildBetaChannelRow(card)
         card.addView(divider())
         buildReleasesRow(card)
+        card.addView(divider())
+        buildQqGroupRow(card)
         if (BuildConfig.ENABLE_SPONSOR_ENTRY) {
             card.addView(divider())
             buildSponsorRow(card)
@@ -453,6 +459,47 @@ class AboutActivity : Activity() {
         card.addView(row)
     }
 
+    private fun buildQqGroupRow(card: LinearLayout) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiComponents.rippleSurface(
+                fillColor = Color.TRANSPARENT,
+                radiusPx = UiComponents.dpf(this@AboutActivity, 10f),
+                rippleColor = palette.ripple,
+            )
+            setPadding(dp(2), dp(12), dp(2), dp(12))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showQqGroupDialog() }
+        }
+        val meta = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+        }
+        meta.addView(
+            TextView(this).apply {
+                text = getString(R.string.about_qq_group_title)
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(palette.textPrimary)
+            },
+        )
+        meta.addView(
+            TextView(this).apply {
+                text = getString(R.string.about_qq_group_about_sub)
+                textSize = 11.5f
+                setTextColor(palette.textSecondary)
+                setPadding(0, dp(2), 0, 0)
+            },
+        )
+        row.addView(meta)
+        row.addView(chevronView())
+        card.addView(row)
+    }
+
     private fun buildSponsorRow(card: LinearLayout) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -492,6 +539,13 @@ class AboutActivity : Activity() {
         row.addView(meta)
         row.addView(chevronView())
         card.addView(row)
+    }
+
+    private fun showQqGroupDialog() {
+        runCatching { qqGroupDialog?.dismiss() }
+        qqGroupDialog = QqGroupDialogController.show(this, palette) {
+            qqGroupDialog = null
+        }
     }
 
     private fun showSponsorDialog() {

@@ -34,6 +34,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             onOpenSettings: { [weak self] in
                 self?.openSettingsWindow()
             },
+            onOpenQQGroup: { [weak self] in
+                self?.openSettingsWindow(openQQGroup: true)
+            },
             onOpenUpdateDetail: { [weak self] decision in
                 self?.openUpdateWindow(decision: decision)
             }
@@ -80,7 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    func openSettingsWindow() {
+    func openSettingsWindow(openQQGroup: Bool = false) {
         NSApp.activate(ignoringOtherApps: true)
 
         if let existing = settingsWindowController?.window {
@@ -89,12 +92,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 existing.deminiaturize(nil)
             }
             existing.makeKeyAndOrderFront(nil)
+            if openQQGroup {
+                NotificationCenter.default.post(name: .cozyTingOpenQQGroupSheet, object: nil)
+            }
             return
         }
 
         let content = SettingsWindowView(
             coordinator: castCoordinator,
             updateService: updateService,
+            openQQGroupOnAppear: openQQGroup,
             onAppearanceChanged: { [weak self] mode in
                 self?.applyAppAppearance(mode)
             },

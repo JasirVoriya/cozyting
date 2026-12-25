@@ -15,14 +15,24 @@ public struct CozyAboutView: View {
     public let sponsorEntryEnabled: Bool
     public let weChatQRImage: Image?
     public let alipayQRImage: Image?
+    public let qqGroupQRImage: Image?
     public let onCheckUpdates: () -> Void
     public let onToggleBetaChannel: (Bool) -> Void
     public let onOpenReleases: () -> Void
+    public let onOpenQQGroupJoinURL: (() -> Bool)?
     public let onSaveWeChatQR: (() -> Void)?
     public let onSaveAlipayQR: (() -> Void)?
+    public let onSaveQQGroupQR: (() -> Void)?
     public let onClose: (() -> Void)?
 
-    @State private var showSponsorSheet: Bool = false
+    private enum ActiveSheet: String, Identifiable {
+        case sponsor
+        case qqGroup
+
+        var id: String { rawValue }
+    }
+
+    @State private var activeSheet: ActiveSheet?
     @State private var sponsorToast: String?
 
     public init(
@@ -36,11 +46,14 @@ public struct CozyAboutView: View {
         sponsorEntryEnabled: Bool,
         weChatQRImage: Image? = nil,
         alipayQRImage: Image? = nil,
+        qqGroupQRImage: Image? = nil,
         onCheckUpdates: @escaping () -> Void,
         onToggleBetaChannel: @escaping (Bool) -> Void,
         onOpenReleases: @escaping () -> Void,
+        onOpenQQGroupJoinURL: (() -> Bool)? = nil,
         onSaveWeChatQR: (() -> Void)? = nil,
         onSaveAlipayQR: (() -> Void)? = nil,
+        onSaveQQGroupQR: (() -> Void)? = nil,
         onClose: (() -> Void)? = nil
     ) {
         self.appVersion = appVersion
@@ -53,11 +66,14 @@ public struct CozyAboutView: View {
         self.sponsorEntryEnabled = sponsorEntryEnabled
         self.weChatQRImage = weChatQRImage
         self.alipayQRImage = alipayQRImage
+        self.qqGroupQRImage = qqGroupQRImage
         self.onCheckUpdates = onCheckUpdates
         self.onToggleBetaChannel = onToggleBetaChannel
         self.onOpenReleases = onOpenReleases
+        self.onOpenQQGroupJoinURL = onOpenQQGroupJoinURL
         self.onSaveWeChatQR = onSaveWeChatQR
         self.onSaveAlipayQR = onSaveAlipayQR
+        self.onSaveQQGroupQR = onSaveQQGroupQR
         self.onClose = onClose
     }
 
@@ -178,11 +194,34 @@ public struct CozyAboutView: View {
                 .buttonStyle(.plain)
                 .cozyFocusEffectDisabled()
 
+                Divider().opacity(0.25)
+
+                // Row 4: Official QQ User Group
+                Button { activeSheet = .qqGroup } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t(.aboutQqGroupTitle))
+                                .font(.system(size: DesignTokens.Typography.body, weight: .medium))
+                                .foregroundStyle(palette.textPrimary)
+                            Text(t(.aboutQqGroupAboutSub))
+                                .font(.system(size: DesignTokens.Typography.micro))
+                                .foregroundStyle(palette.textSecondary)
+                        }
+                        Spacer()
+                        CozyTingIconView(.chevronRight, size: 11, weight: .semibold)
+                            .foregroundStyle(palette.textTertiary)
+                    }
+                    .padding(DesignTokens.Spacing.md)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
+
                 if sponsorEntryEnabled {
                     Divider().opacity(0.25)
 
                     // Row 5: Voluntary Sponsor Support
-                    Button { showSponsorSheet = true } label: {
+                    Button { activeSheet = .sponsor } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(t(.aboutSponsorTitle))
@@ -219,8 +258,20 @@ public struct CozyAboutView: View {
         .padding(DesignTokens.Spacing.lg)
         .frame(width: 400)
         .background(PlatformFrostedBackground(style: .sheet))
-        .sheet(isPresented: $showSponsorSheet) {
-            sponsorSheetView
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .sponsor:
+                sponsorSheetView
+            case .qqGroup:
+                CozyQQGroupSheetView(
+                    language: language,
+                    palette: palette,
+                    qrImage: qqGroupQRImage,
+                    onOpenJoinURL: onOpenQQGroupJoinURL,
+                    onSaveQR: onSaveQQGroupQR,
+                    onClose: { activeSheet = nil }
+                )
+            }
         }
     }
 
@@ -231,7 +282,7 @@ public struct CozyAboutView: View {
                     .font(.system(size: DesignTokens.Typography.cardTitle, weight: .bold))
                     .foregroundStyle(palette.textPrimary)
                 Spacer()
-                Button { showSponsorSheet = false } label: {
+                Button { activeSheet = nil } label: {
                     CozyTingIconView(.close, size: 13, weight: .semibold)
                         .foregroundStyle(palette.textSecondary)
                         .frame(width: 26, height: 26)
