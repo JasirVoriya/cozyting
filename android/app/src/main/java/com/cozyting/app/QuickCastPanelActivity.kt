@@ -40,6 +40,8 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.cozyting.app.capture.AndroidLaunchableApps
 import com.cozyting.app.capture.AndroidPackageIdentityLookup
 import com.cozyting.app.capture.CaptureEngineCapabilities
@@ -69,6 +71,7 @@ import com.cozyting.app.cast.PrefsDiscoveredDeviceStore
 import com.cozyting.app.cast.ProtocolBadge
 import com.cozyting.app.compat.AcceptanceAudioDefaults
 import com.cozyting.app.compat.QuickSettingsTileCompat
+import com.cozyting.app.compat.WindowInsetsApplyCompat
 import com.cozyting.app.diag.AppLog
 import com.cozyting.app.ui.AppLocaleManager
 import com.cozyting.app.ui.HardwareVolumeKeyController
@@ -93,7 +96,45 @@ class QuickCastPanelActivity : Activity() {
         private const val REQ_PROJECTION = 52
         private const val REQ_APP_PICKER = 53
         private const val ALERT_DURATION_MS = 5_000L
+        private const val PANEL_VERTICAL_MARGIN_DP = 12
+        private const val WHOLE_CARD_SCROLL_THRESHOLD_DP = 500
         internal const val TAG_SOURCE_CHIP_PREFIX = "quick_source_chip:"
+        internal const val TAG_PANEL_CARD = "quick_panel_card"
+        internal const val TAG_CARD_SCROLL = "quick_panel_card_scroll"
+        internal const val TAG_DEVICE_LIST_SCROLL = "quick_panel_device_list_scroll"
+        internal const val TAG_DEVICE_LIST = "quick_panel_device_list"
+        internal const val TAG_DEVICE_ROW_PREFIX = "quick_device_row:"
+
+        internal data class PanelViewportBudget(
+            val cardWidthPx: Int,
+            val verticalMarginPx: Int,
+            val maxCardHeightPx: Int,
+            val preferredDeviceListMaxHeightPx: Int,
+            val useWholeCardScroll: Boolean,
+        )
+
+        internal fun computeViewportBudget(
+            availableWidthPx: Int,
+            availableHeightPx: Int,
+            density: Float,
+        ): PanelViewportBudget {
+            fun dpPx(v: Int): Int = (v * density).toInt()
+            val safeW = availableWidthPx.coerceAtLeast(0)
+            val safeH = availableHeightPx.coerceAtLeast(0)
+            val minCardW = minOf(dpPx(280), (safeW - dpPx(16)).coerceAtLeast(0))
+            val cardW = (safeW - dpPx(48)).coerceAtMost(dpPx(360)).coerceAtLeast(minCardW)
+            val verticalMargin = dpPx(PANEL_VERTICAL_MARGIN_DP)
+            val maxCardH = (safeH - verticalMargin * 2).coerceAtLeast(0)
+            val useWholeCardScroll = maxCardH < dpPx(WHOLE_CARD_SCROLL_THRESHOLD_DP)
+            val preferredListMaxH = (safeH * 0.38f).toInt().coerceAtLeast(dpPx(190))
+            return PanelViewportBudget(
+                cardWidthPx = cardW,
+                verticalMarginPx = verticalMargin,
+                maxCardHeightPx = maxCardH,
+                preferredDeviceListMaxHeightPx = preferredListMaxH,
+                useWholeCardScroll = useWholeCardScroll,
+            )
+        }
 
         fun createLaunchIntent(context: Context): Intent =
             Intent(context, QuickCastPanelActivity::class.java).apply {
@@ -116,7 +157,13 @@ class QuickCastPanelActivity : Activity() {
     private lateinit var palette: UiPalette
 
     private lateinit var scrimView: FrameLayout
-    private lateinit var cardView: LinearLayout
+    private lateinit var cardView: FrameLayout
+    private lateinit var topSectionView: FrameLayout
+    private lateinit var volRowView: LinearLayout
+    private lateinit var sourceSectionView: LinearLayout
+    private lateinit var deviceHeaderView: LinearLayout
+    private lateinit var deviceListScrollView: ScrollView
+    private lateinit var cardScrollView: ScrollView
     private lateinit var nowPlayingCard: NowPlayingCardController
     private lateinit var volumeBar: UiComponents.VolumeGuardSeekBar
     private lateinit var volumePctView: TextView
@@ -130,6 +177,10 @@ class QuickCastPanelActivity : Activity() {
     private lateinit var deviceList: LinearLayout
     private lateinit var alertBanner: LinearLayout
     private lateinit var alertText: TextView
+    private var currentViewportBudget: PanelViewportBudget? = null
+    private var currentWholeCardScroll: Boolean? = null
+    private var lastInsetHorizontalPx: Int = 0
+    private var lastInsetVerticalPx: Int = 0
     private var dismissing = false
     private val volumeKeyController by lazy {
         HardwareVolumeKeyController(
@@ -446,6 +497,12 @@ class QuickCastPanelActivity : Activity() {
     }
 
     private fun buildUi() {
+        WindowInsetsApplyCompat.applyEdgeToEdge(this, palette.isDark)
+        currentViewportBudget = null
+        currentWholeCardScroll = null
+        lastInsetHorizontalPx = 0
+        lastInsetVerticalPx = 0
+
         val supportsBlur = QuickSettingsTileCompat.supportsWindowBlurBehind()
         val scrimColor = when {
             palette.isDark && supportsBlur -> Color.argb(34, 6, 10, 18)
@@ -453,17 +510,26 @@ class QuickCastPanelActivity : Activity() {
             supportsBlur -> Color.argb(38, 226, 234, 246)
             else -> Color.argb(72, 15, 23, 42)
         }
-        val scrim = FrameLayout(this).apply {
+        val scrim = object : FrameLayout(this) {
+            override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+                super.onSizeChanged(w, h, oldw, oldh)
+                if (w > 0 && h > 0 && (w != oldw || h != oldh)) {
+                    post {
+                        if (!isFinishing && !isDestroyed && scrimView === this) {
+                            applyViewportBudgetFor(
+                                availableWidthPx = (width - paddingLeft - paddingRight).coerceAtLeast(0),
+                                availableHeightPx = (height - paddingTop - paddingBottom).coerceAtLeast(0),
+                            )
+                        }
+                    }
+                }
+            }
+        }.apply {
             setBackgroundColor(scrimColor)
             isClickable = true
             setOnClickListener { dismissAnimated() }
         }
         scrimView = scrim
-
-        val cardMaxW = dp(360)
-        val screenW = resources.displayMetrics.widthPixels
-        val cardW = (screenW - dp(48)).coerceAtMost(cardMaxW).coerceAtLeast(dp(280))
-        val maxDeviceListH = (resources.displayMetrics.heightPixels * 0.38f).toInt().coerceAtLeast(dp(190))
 
         val cardFill = when {
             palette.isDark && supportsBlur -> Color.argb(148, 18, 24, 36)
@@ -473,8 +539,19 @@ class QuickCastPanelActivity : Activity() {
         }
         val cardStroke = if (palette.isDark) Color.argb(56, 255, 255, 255) else Color.argb(198, 255, 255, 255)
         val cardPad = dp(14)
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val card = object : FrameLayout(this) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val effectiveHeightSpec = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) {
+                    val fallbackMaxH = currentViewportBudget?.maxCardHeightPx
+                        ?: (resources.displayMetrics.heightPixels - dp(PANEL_VERTICAL_MARGIN_DP * 2)).coerceAtLeast(0)
+                    MeasureSpec.makeMeasureSpec(fallbackMaxH, MeasureSpec.AT_MOST)
+                } else {
+                    heightMeasureSpec
+                }
+                super.onMeasure(widthMeasureSpec, effectiveHeightSpec)
+            }
+        }.apply {
+            tag = TAG_PANEL_CARD
             background = UiComponents.roundedDrawable(
                 fillColor = cardFill,
                 radiusPx = dpf(22f),
@@ -484,7 +561,6 @@ class QuickCastPanelActivity : Activity() {
             setPadding(cardPad, cardPad, cardPad, cardPad)
             isClickable = true
             elevation = dpf(14f)
-            layoutParams = FrameLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
         }
         cardView = card
 
@@ -520,7 +596,7 @@ class QuickCastPanelActivity : Activity() {
         }.apply {
             layoutParams = FrameLayout.LayoutParams(dp(28), dp(28), Gravity.TOP or Gravity.END)
         }
-        val topSection = FrameLayout(this).apply {
+        topSectionView = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -534,15 +610,18 @@ class QuickCastPanelActivity : Activity() {
             )
             addView(openAppBtn)
         }
-        card.addView(topSection)
 
         // 2. 总音量条（与 MainActivity volRow 布局一致，收紧垂直留白）
-        val volRow = LinearLayout(this).apply {
+        volRowView = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(4), 0, dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
         }
-        volRow.addView(
+        volRowView.addView(
             ImageView(this).apply {
                 setImageResource(R.drawable.ic_ui_volume)
                 setColorFilter(palette.textSecondary)
@@ -588,12 +667,11 @@ class QuickCastPanelActivity : Activity() {
                 }
             })
         }
-        volRow.addView(volumeBar)
-        volRow.addView(volumePctView)
-        card.addView(volRow)
+        volRowView.addView(volumeBar)
+        volRowView.addView(volumePctView)
 
         // 3. 紧凑投送音源切换区（对齐 macOS 悬浮卡：标题 + 自动识别/全局媒体徽章 + 管理入口 + 横向常用音源胶囊）
-        val sourceSection = LinearLayout(this).apply {
+        sourceSectionView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -674,7 +752,7 @@ class QuickCastPanelActivity : Activity() {
             },
         )
         sourceHeader.addView(manageBtn)
-        sourceSection.addView(sourceHeader)
+        sourceSectionView.addView(sourceHeader)
 
         sourceGlobalHint = TextView(this).apply {
             textSize = 10.5f
@@ -684,7 +762,7 @@ class QuickCastPanelActivity : Activity() {
             setPadding(0, 0, 0, dp(5))
             visibility = View.GONE
         }
-        sourceSection.addView(sourceGlobalHint)
+        sourceSectionView.addView(sourceGlobalHint)
 
         quickSwitchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -696,16 +774,19 @@ class QuickCastPanelActivity : Activity() {
             overScrollMode = View.OVER_SCROLL_NEVER
             addView(quickSwitchRow)
         }
-        sourceSection.addView(quickSwitchScroll)
-        card.addView(sourceSection)
+        sourceSectionView.addView(quickSwitchScroll)
 
         // 4. 输出设备标题栏（样式 B：左标题 + 右计数/恢复上次/刷新按钮）
-        val deviceHeader = LinearLayout(this).apply {
+        deviceHeaderView = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
         }
-        deviceHeader.addView(
+        deviceHeaderView.addView(
             TextView(this).apply {
                 text = getString(R.string.main_output_devices)
                 setTextColor(palette.textSecondary)
@@ -722,7 +803,7 @@ class QuickCastPanelActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { marginEnd = dp(6) }
         }
-        deviceHeader.addView(deviceCountView)
+        deviceHeaderView.addView(deviceCountView)
 
         restoreLastBtn = TextView(this).apply {
             text = getString(R.string.main_restore_last_speakers)
@@ -744,7 +825,7 @@ class QuickCastPanelActivity : Activity() {
             ).apply { marginEnd = dp(6) }
             setOnClickListener { restoreLastUsedSpeakers() }
         }
-        deviceHeader.addView(restoreLastBtn)
+        deviceHeaderView.addView(restoreLastBtn)
 
         refreshBtn = UiComponents.iconCircleButton(
             context = this,
@@ -756,26 +837,23 @@ class QuickCastPanelActivity : Activity() {
         ) {
             discover(forceRefreshNames = true)
         }
-        deviceHeader.addView(refreshBtn)
-        card.addView(deviceHeader)
+        deviceHeaderView.addView(refreshBtn)
 
-        // 4. 可滚动输出设备列表（限高防溢出，底部直接以最后一张设备卡干净收口）
+        // 4. 输出设备列表与滚动容器：竖屏/充裕视口保留顶栏固定 + 列表限高滚动；横屏/紧凑视口切换整卡单一垂直滚动避免嵌套冲突与截断
         deviceList = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            tag = TAG_DEVICE_LIST
         }
-        val listScroll = object : ScrollView(this) {
-            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                super.onMeasure(
-                    widthMeasureSpec,
-                    MeasureSpec.makeMeasureSpec(maxDeviceListH, MeasureSpec.AT_MOST),
-                )
-            }
-        }.apply {
+        deviceListScrollView = ScrollView(this).apply {
+            tag = TAG_DEVICE_LIST_SCROLL
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
-            addView(deviceList)
         }
-        card.addView(listScroll)
+        cardScrollView = ScrollView(this).apply {
+            tag = TAG_CARD_SCROLL
+            isVerticalScrollBarEnabled = true
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
 
         // 按需轻量提示条
         alertBanner = LinearLayout(this).apply {
@@ -802,10 +880,213 @@ class QuickCastPanelActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         alertBanner.addView(alertText)
-        card.addView(alertBanner)
 
+        applyViewportBudgetFor(
+            availableWidthPx = resources.displayMetrics.widthPixels,
+            availableHeightPx = resources.displayMetrics.heightPixels,
+        )
         scrim.addView(card)
+        ViewCompat.setOnApplyWindowInsetsListener(scrim) { v, windowInsets ->
+            val bars = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            lastInsetHorizontalPx = bars.left + bars.right
+            lastInsetVerticalPx = bars.top + bars.bottom
+            val baseW = v.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+            val baseH = v.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+            applyViewportBudgetFor(
+                availableWidthPx = (baseW - lastInsetHorizontalPx).coerceAtLeast(0),
+                availableHeightPx = (baseH - lastInsetVerticalPx).coerceAtLeast(0),
+            )
+            windowInsets
+        }
         setContentView(scrim)
+        ViewCompat.requestApplyInsets(scrim)
+    }
+
+    private fun applyViewportBudgetFor(availableWidthPx: Int, availableHeightPx: Int) {
+        if (!::cardView.isInitialized) return
+        val budget = computeViewportBudget(
+            availableWidthPx = availableWidthPx,
+            availableHeightPx = availableHeightPx,
+            density = resources.displayMetrics.density,
+        )
+        val prev = currentViewportBudget
+        currentViewportBudget = budget
+
+        val lp = (cardView.layoutParams as? FrameLayout.LayoutParams)
+            ?: FrameLayout.LayoutParams(budget.cardWidthPx, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+        val lpChanged = lp.width != budget.cardWidthPx ||
+            lp.topMargin != budget.verticalMarginPx ||
+            lp.bottomMargin != budget.verticalMarginPx
+        if (lpChanged || cardView.layoutParams == null) {
+            lp.width = budget.cardWidthPx
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+            lp.gravity = Gravity.CENTER
+            lp.topMargin = budget.verticalMarginPx
+            lp.bottomMargin = budget.verticalMarginPx
+            cardView.layoutParams = lp
+        }
+
+        if (currentWholeCardScroll != budget.useWholeCardScroll || cardView.childCount == 0) {
+            currentWholeCardScroll = budget.useWholeCardScroll
+            rebuildCardScrollHierarchy(wholeCardScroll = budget.useWholeCardScroll)
+        } else if (prev?.preferredDeviceListMaxHeightPx != budget.preferredDeviceListMaxHeightPx) {
+            cardView.requestLayout()
+        }
+    }
+
+    private fun detachFromParent(view: View) {
+        (view.parent as? ViewGroup)?.removeView(view)
+    }
+
+    private fun rebuildCardScrollHierarchy(wholeCardScroll: Boolean) {
+        cardView.removeAllViews()
+        detachFromParent(topSectionView)
+        detachFromParent(volRowView)
+        detachFromParent(sourceSectionView)
+        detachFromParent(deviceHeaderView)
+        detachFromParent(deviceList)
+        detachFromParent(deviceListScrollView)
+        detachFromParent(cardScrollView)
+        detachFromParent(alertBanner)
+
+        if (wholeCardScroll) {
+            val scrollContent = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(topSectionView)
+                addView(volRowView)
+                addView(sourceSectionView)
+                addView(deviceHeaderView)
+                addView(
+                    deviceList,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ),
+                )
+                addView(alertBanner)
+            }
+            cardScrollView.removeAllViews()
+            cardScrollView.scrollTo(0, 0)
+            cardScrollView.addView(
+                scrollContent,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+            cardView.addView(
+                cardScrollView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        } else {
+            deviceListScrollView.removeAllViews()
+            deviceListScrollView.scrollTo(0, 0)
+            deviceListScrollView.addView(
+                deviceList,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+            val pinnedContent = ConstrainedPanelLayout(
+                context = this,
+                scrollChild = deviceListScrollView,
+                maxScrollChildHeightProvider = {
+                    currentViewportBudget?.preferredDeviceListMaxHeightPx
+                        ?: (resources.displayMetrics.heightPixels * 0.38f).toInt().coerceAtLeast(dp(190))
+                },
+            ).apply {
+                addView(topSectionView)
+                addView(volRowView)
+                addView(sourceSectionView)
+                addView(deviceHeaderView)
+                addView(
+                    deviceListScrollView,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ),
+                )
+                addView(alertBanner)
+            }
+            cardView.addView(
+                pinnedContent,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+    }
+
+    /**
+     * 充裕视口（竖屏/平板）下保证顶栏与提示条优先完整测量，再按剩余可用高度与偏好上限双重约束列表滚动区，
+     * 避免 `LinearLayout` 在 `AT_MOST` 下让子列表撑破外层卡片高度并被裁切。
+     */
+    private class ConstrainedPanelLayout(
+        context: Context,
+        private val scrollChild: View,
+        private val maxScrollChildHeightProvider: () -> Int,
+    ) : LinearLayout(context) {
+        init {
+            orientation = VERTICAL
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val heightMode = MeasureSpec.getMode(heightMeasureSpec)
+            val availableHeight = MeasureSpec.getSize(heightMeasureSpec)
+            if (heightMode == MeasureSpec.UNSPECIFIED || availableHeight <= 0) {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                return
+            }
+
+            var fixedHeight = paddingTop + paddingBottom
+            for (i in 0 until childCount) {
+                val child = getChildAt(i)
+                if (child === scrollChild || child.visibility == View.GONE) continue
+                measureChildWithMargins(child, widthMeasureSpec, 0, heightMeasureSpec, 0)
+                val lp = child.layoutParams as MarginLayoutParams
+                fixedHeight += child.measuredHeight + lp.topMargin + lp.bottomMargin
+            }
+
+            var scrollTotalHeight = 0
+            if (scrollChild.visibility != View.GONE) {
+                val scrollLp = scrollChild.layoutParams as MarginLayoutParams
+                val remainingForScroll = (availableHeight - fixedHeight - scrollLp.topMargin - scrollLp.bottomMargin)
+                    .coerceAtLeast(0)
+                val capHeight = minOf(maxScrollChildHeightProvider(), remainingForScroll)
+                val childWidthSpec = getChildMeasureSpec(
+                    widthMeasureSpec,
+                    paddingLeft + paddingRight + scrollLp.leftMargin + scrollLp.rightMargin,
+                    scrollLp.width,
+                )
+                val childHeightSpec = MeasureSpec.makeMeasureSpec(capHeight, MeasureSpec.AT_MOST)
+                scrollChild.measure(childWidthSpec, childHeightSpec)
+                scrollTotalHeight = scrollChild.measuredHeight + scrollLp.topMargin + scrollLp.bottomMargin
+            }
+
+            val totalHeight = fixedHeight + scrollTotalHeight
+            val maxChildWidth = (0 until childCount)
+                .asSequence()
+                .map { getChildAt(it) }
+                .filter { it.visibility != View.GONE }
+                .maxOfOrNull { child ->
+                    val lp = child.layoutParams as MarginLayoutParams
+                    child.measuredWidth + lp.leftMargin + lp.rightMargin
+                } ?: 0
+            val desiredWidth = maxChildWidth + paddingLeft + paddingRight
+
+            setMeasuredDimension(
+                resolveSize(desiredWidth, widthMeasureSpec),
+                resolveSize(totalHeight, heightMeasureSpec),
+            )
+        }
     }
 
     private fun scheduleEnterAnimation() {
@@ -1327,6 +1608,7 @@ class QuickCastPanelActivity : Activity() {
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            tag = TAG_DEVICE_ROW_PREFIX + d.id
             background = UiComponents.rippleSurface(
                 fillColor = bgColor,
                 radiusPx = dpf(14f),
