@@ -249,7 +249,7 @@ public actor UpdateService {
         },
         clockMs: @escaping Clock = { Int64(Date().timeIntervalSince1970 * 1000) },
         currentVersionProvider: @escaping @Sendable () -> String = {
-            Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.9.14"
+            Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.9.15"
         },
         platform: String = "macos",
         abi: String = UpdateService.hostArchitecture(),
