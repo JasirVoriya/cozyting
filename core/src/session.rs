@@ -666,8 +666,9 @@ struct Inner {
     receivers: Mutex<Vec<ReceiverHandle>>,
     stop: AtomicBool,
     paused: AtomicBool,
-    /// 当前组 TIME_OFFSET（初值来自屏障；恢复播放或热更新延迟后更新）。0 = 尚未确定。
-    offset: AtomicI64,
+    /// 当前组 TIME_OFFSET（初值来自屏障；恢复播放或热更新延迟后更新）。
+    /// 有符号微秒偏移，运行期重锚后合法可为 `0` 或负数，用 `Option<i64>` 显式区分是否已初始化。
+    offset: Arc<Mutex<Option<i64>>>,
     /// 当前生效的播放缓冲延迟（µs），支持运行期热更新并随 TIME_OFFSET 重锚广播。
     playback_delay_us: AtomicI64,
     media: Arc<Mutex<MediaState>>,
@@ -1118,6 +1119,37 @@ fn connect_receiver(
 }
 
 impl Inner {
+    fn current_offset(&self) -> Option<i64> {
+        *self.offset.lock().unwrap()
+    }
+
+    fn set_offset(&self, offset: i64) {
+        *self.offset.lock().unwrap() = Some(offset);
+    }
+
+    fn require_time_offset(&self) -> Result<i64> {
+        self.current_offset()
+            .ok_or_else(|| Error::Protocol("no TIME_OFFSET yet".into()))
+    }
+
+    fn make_offset_provider(&self) -> Box<dyn FnOnce() -> Result<i64> + Send> {
+        let offset_arc = self.offset.clone();
+        Box::new(move || {
+            (*offset_arc.lock().unwrap())
+                .ok_or_else(|| Error::Protocol("no TIME_OFFSET yet".into()))
+        })
+    }
+
+    /// 若建连握手期间发生过运行期 `TIME_OFFSET` 重锚，则在入组前补发最新值。
+    fn sync_receiver_offset_if_stale(&self, h: &ReceiverHandle) {
+        let delivered = h.stats.lock().unwrap().time_offset_us;
+        if let Some(latest) = self.current_offset() {
+            if delivered != Some(latest) {
+                let _ = h.send_time_offset(latest);
+            }
+        }
+    }
+
     /// 中途加入/重连：复用当前组 TIME_OFFSET，从实时 AU 开始。
     fn add_receiver(&self, ip: Ipv4Addr, prior: Option<ReceiverStats>) -> Result<ReceiverStats> {
         if self.stop.load(Ordering::Relaxed) {
@@ -1137,8 +1169,7 @@ impl Inner {
         {
             return Ok(inflight.lock().unwrap().clone());
         }
-        let off = self.offset.load(Ordering::SeqCst);
-        if off == 0 { return Err(Error::Protocol("no TIME_OFFSET yet".into())) }
+        self.require_time_offset()?;
         let already = self.receivers.lock().unwrap().iter().filter(|r| r.alive.load(Ordering::Relaxed)).count();
         let mut cfg = self.cfg.clone();
         let before = cfg.identity.ref_function.clone();
@@ -1161,9 +1192,8 @@ impl Inner {
             c.retain(|(i, _, cancel)| *i != ip || !cancel.load(Ordering::SeqCst));
             c.push((ip, stats.clone(), cancelled.clone()));
         }
-        // offset 可能在连接期间因恢复播放而更新：provider 在 PLAY 时刻读取最新值
-        let off_now = self.offset.load(Ordering::SeqCst);
-        let mut conn_res = connect_receiver(ip, &cfg, stats.clone(), Box::new(move || Ok(off_now)));
+        // offset 可能在连接期间因恢复播放或切换延迟而更新：provider 在 PLAY 时刻读取最新值
+        let mut conn_res = connect_receiver(ip, &cfg, stats.clone(), self.make_offset_provider());
         if let Err(ref first_err) = conn_res {
             if is_initial_late_join
                 && !self.stop.load(Ordering::Relaxed)
@@ -1189,8 +1219,7 @@ impl Inner {
                     && !cancelled.load(Ordering::SeqCst)
                     && !self.removed.lock().unwrap().contains(&ip)
                 {
-                    let off_retry = self.offset.load(Ordering::SeqCst);
-                    conn_res = connect_receiver(ip, &cfg, stats.clone(), Box::new(move || Ok(off_retry)));
+                    conn_res = connect_receiver(ip, &cfg, stats.clone(), self.make_offset_provider());
                 }
             }
         }
@@ -1206,8 +1235,7 @@ impl Inner {
             return Err(Error::Protocol("receiver removed during connect".into()));
         }
         let h = conn_res?;
-        let latest = self.offset.load(Ordering::SeqCst);
-        if latest != off_now { let _ = h.send_time_offset(latest); }
+        self.sync_receiver_offset_if_stale(&h);
         self.pending.lock().unwrap().retain(|(i, _)| *i != ip);
         let mut rs = self.receivers.lock().unwrap();
         rs.retain(|r| r.ip != ip);
@@ -1274,7 +1302,7 @@ impl CastSession {
             receivers: Mutex::new(receivers),
             stop: AtomicBool::new(false),
             paused: AtomicBool::new(false),
-            offset: AtomicI64::new(barrier.current().unwrap_or(0)),
+            offset: Arc::new(Mutex::new(barrier.current())),
             playback_delay_us: AtomicI64::new(initial_delay_us),
             media,
             clock: Mutex::new(MediaClock::new(Instant::now())),
@@ -1457,7 +1485,7 @@ impl CastSession {
     /// 再发 `Resume`（8899 连发两次），最后重新锚定时间线并恢复发送。PTS 保持连续。
     pub fn resume(&self) -> Result<i64> {
         let _g = self.inner.control_lock.lock().unwrap();
-        if !self.inner.paused.load(Ordering::SeqCst) { return Ok(self.inner.offset.load(Ordering::SeqCst)) }
+        if !self.inner.paused.load(Ordering::SeqCst) { return self.inner.require_time_offset() }
         let new_offset = self.rebase_and_broadcast("resume");
         {
             let rs = self.inner.receivers.lock().unwrap();
@@ -1476,7 +1504,7 @@ impl CastSession {
         if self.inner.paused.load(Ordering::SeqCst) {
             // 暂停中切歌：只清缓冲，恢复时自然重锚
             self.inner.media.lock().unwrap().flush_all();
-            return Ok(self.inner.offset.load(Ordering::SeqCst));
+            return self.inner.require_time_offset();
         }
         Ok(self.rebase_and_broadcast("switch_source"))
     }
@@ -1489,7 +1517,7 @@ impl CastSession {
         self.inner.playback_delay_us.store(clamped, Ordering::SeqCst);
         if self.inner.paused.load(Ordering::SeqCst) {
             self.inner.media.lock().unwrap().flush_all();
-            return Ok((clamped, self.inner.offset.load(Ordering::SeqCst)));
+            return Ok((clamped, self.inner.require_time_offset()?));
         }
         let new_offset = self.rebase_and_broadcast("set_delay");
         Ok((clamped, new_offset))
@@ -1509,7 +1537,7 @@ impl CastSession {
         ck.timeline.reanchor(idx, now);
         // 发送节奏：下一个 AU 立即发，之后按 21.333 ms
         ck.reanchor_pacer(idx, Instant::now());
-        self.inner.offset.store(new_offset, Ordering::SeqCst);
+        self.inner.set_offset(new_offset);
         let rs = self.inner.receivers.lock().unwrap();
         for r in rs.iter().filter(|r| r.alive.load(Ordering::Relaxed)) {
             match r.send_time_offset(new_offset) {
@@ -1542,7 +1570,7 @@ impl CastSession {
     pub fn is_paused(&self) -> bool { self.inner.paused.load(Ordering::SeqCst) }
 
     pub fn stats(&self) -> Vec<ReceiverStats> {
-        let off = self.inner.offset.load(Ordering::SeqCst);
+        let off = self.inner.current_offset();
         let now = now_us();
         let auto_reconnect = self.inner.cfg.auto_reconnect;
         let stopped = self.inner.stop.load(Ordering::Relaxed);
@@ -1606,7 +1634,9 @@ impl CastSession {
             }
         }
         let rs_json: Vec<String> = rs.iter().map(|s| s.to_json()).collect();
-        let off = self.inner.offset.load(Ordering::SeqCst);
+        // 顶层 time_offset_us 保持非空整型 JSON 契约（兼容 Apple EngineStats.timeOffsetUs: Int64）；
+        // 运行中始终为已初始化的有符号 i64（含 0 与负值），仅极罕见未初始化态回落为 0。
+        let off = self.inner.current_offset().unwrap_or(0);
         let delay_us = self.inner.playback_delay_us.load(Ordering::SeqCst);
         let flushed = self.inner.feed_flushed_at_start.load(Ordering::Relaxed);
         // 总体端到端：各接收端估计的最大值（组共享时间线，通常接近；缺测时 null）
@@ -1726,7 +1756,7 @@ fn pending_insert(inner: &Inner, ip: Ipv4Addr, st: ReceiverStats) {
 fn normalize_active_receiver_stats(
     s: &mut ReceiverStats,
     alive: bool,
-    offset_us: i64,
+    offset_us: Option<i64>,
     now_us: i64,
     auto_reconnect: bool,
     stopped: bool,
@@ -2275,8 +2305,8 @@ mod tests {
                 now_inst_sim = step_st.next_due;
             }
 
-            let ahead_ms = latency::schedule_ahead_ms(time_offset_us, latest_pts_us, now_us_sim - au_us).unwrap();
-            let e2e_ms = latency::capture_to_play_est_ms(time_offset_us, latest_pts_us, latest_cap_us).unwrap();
+            let ahead_ms = latency::schedule_ahead_ms(Some(time_offset_us), latest_pts_us, now_us_sim - au_us).unwrap();
+            let e2e_ms = latency::capture_to_play_est_ms(Some(time_offset_us), latest_pts_us, latest_cap_us).unwrap();
             assert!(
                 (150..=300).contains(&ahead_ms),
                 "stall #{stall_idx}: schedule_ahead_ms should return near 200ms playback_delay, got {ahead_ms}ms"
@@ -2422,7 +2452,7 @@ mod tests {
         alive: bool,
         stopped: bool,
         paused: bool,
-        offset_us: i64,
+        offset_us: Option<i64>,
     ) -> (CastSession, TcpStream) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -2454,7 +2484,7 @@ mod tests {
             receivers: Mutex::new(vec![handle]),
             stop: AtomicBool::new(stopped),
             paused: AtomicBool::new(paused),
-            offset: AtomicI64::new(offset_us),
+            offset: Arc::new(Mutex::new(offset_us)),
             playback_delay_us: AtomicI64::new(400_000),
             media: Arc::new(Mutex::new(MediaState::new(Box::new(SilenceSource { remaining: Some(0) })))),
             clock: Mutex::new(MediaClock::new(Instant::now())),
@@ -2498,7 +2528,7 @@ mod tests {
             true,
             false,
             false,
-            off,
+            Some(off),
         );
         let snap_err = session_err.stats();
         assert_eq!(snap_err.len(), 1);
@@ -2533,7 +2563,7 @@ mod tests {
             false,
             false,
             false,
-            off,
+            Some(off),
         );
         let snap_dead = session_dead.stats();
         assert_eq!(snap_dead.len(), 1);
@@ -2571,7 +2601,7 @@ mod tests {
             true,
             false,
             false,
-            off,
+            Some(off),
         );
         let r1 = &s_no_reconn.stats()[0];
         assert_eq!(r1.phase, "streaming");
@@ -2588,7 +2618,7 @@ mod tests {
             false,
             false,
             false,
-            off,
+            Some(off),
         );
         let r2 = &s_failed.stats()[0];
         assert_eq!(r2.phase, "failed");
@@ -2605,7 +2635,7 @@ mod tests {
             false,
             true,
             false,
-            off,
+            Some(off),
         );
         let r3 = &s_stopped.stats()[0];
         assert_eq!(r3.phase, "streaming");
@@ -2621,7 +2651,7 @@ mod tests {
             true,
             false,
             true,
-            off,
+            Some(off),
         );
         let r4 = &s_paused.stats()[0];
         assert_eq!(r4.phase, "streaming");
@@ -2646,7 +2676,7 @@ mod tests {
             true,
             false,
             false,
-            off,
+            Some(off),
         );
         let r5 = &s_ok.stats()[0];
         assert_eq!(r5.phase, "streaming");
@@ -2657,5 +2687,253 @@ mod tests {
             latency::UiReceiverState::Streaming
         );
         s_ok.inner.stop.store(true, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn stats_and_json_handle_zero_negative_and_uninitialized_time_offset() {
+        let now = now_us();
+
+        // 1) 合法负值 TIME_OFFSET（复现 #107：-587_009）
+        let neg_off: i64 = -587_009;
+        let pts_neg = now - neg_off + 250_000;
+        let cap_neg = now - 20_000;
+        let (s_neg, _p1) = test_session_with_active_receiver(
+            CastConfig::default(),
+            ReceiverStats {
+                ip: "192.0.2.30".into(),
+                phase: "streaming".into(),
+                time_offset_us: Some(neg_off),
+                last_pts_us: Some(pts_neg),
+                last_capture_us: Some(cap_neg),
+                ..Default::default()
+            },
+            true,
+            false,
+            false,
+            Some(neg_off),
+        );
+        let r_neg = &s_neg.stats()[0];
+        assert_eq!(r_neg.latency_e2e_est_ms, Some(270));
+        assert!(
+            matches!(r_neg.latency_schedule_ahead_ms, Some(ms) if (100..=260).contains(&ms)),
+            "unexpected ahead={:?}",
+            r_neg.latency_schedule_ahead_ms
+        );
+        let json_neg = s_neg.stats_json();
+        assert!(json_neg.contains("\"time_offset_us\":-587009"), "{json_neg}");
+        assert!(json_neg.contains("\"ui_state\":\"streaming\""), "{json_neg}");
+        assert!(json_neg.contains("\"display_latency_ms\":270"), "{json_neg}");
+        assert!(json_neg.contains("\"e2e_est_ms\":270"), "{json_neg}");
+        assert!(!json_neg.contains("\"schedule_ahead_ms\":null"), "{json_neg}");
+        s_neg.inner.stop.store(true, Ordering::Relaxed);
+
+        // 2) 合法零值 TIME_OFFSET == 0
+        let pts_zero = now + 250_000;
+        let cap_zero = now - 15_000;
+        let (s_zero, _p2) = test_session_with_active_receiver(
+            CastConfig::default(),
+            ReceiverStats {
+                ip: "192.0.2.31".into(),
+                phase: "streaming".into(),
+                time_offset_us: Some(0),
+                last_pts_us: Some(pts_zero),
+                last_capture_us: Some(cap_zero),
+                ..Default::default()
+            },
+            true,
+            false,
+            false,
+            Some(0),
+        );
+        let r_zero = &s_zero.stats()[0];
+        assert_eq!(r_zero.latency_e2e_est_ms, Some(265));
+        assert!(
+            matches!(r_zero.latency_schedule_ahead_ms, Some(ms) if (100..=260).contains(&ms)),
+            "unexpected ahead={:?}",
+            r_zero.latency_schedule_ahead_ms
+        );
+        let json_zero = s_zero.stats_json();
+        assert!(json_zero.contains("\"time_offset_us\":0"), "{json_zero}");
+        assert!(json_zero.contains("\"ui_state\":\"streaming\""), "{json_zero}");
+        assert!(json_zero.contains("\"display_latency_ms\":265"), "{json_zero}");
+        s_zero.inner.stop.store(true, Ordering::Relaxed);
+
+        // 3) 真正未初始化 TIME_OFFSET == None：延迟为 None、UI 保持 connecting，且顶层 JSON 维持整型兼容
+        let (s_none, _p3) = test_session_with_active_receiver(
+            CastConfig::default(),
+            ReceiverStats {
+                ip: "192.0.2.32".into(),
+                phase: "streaming".into(),
+                time_offset_us: None,
+                last_pts_us: Some(now + 250_000),
+                last_capture_us: Some(now - 15_000),
+                ..Default::default()
+            },
+            true,
+            false,
+            false,
+            None,
+        );
+        let r_none = &s_none.stats()[0];
+        assert!(r_none.latency_e2e_est_ms.is_none());
+        assert!(r_none.latency_schedule_ahead_ms.is_none());
+        let json_none = s_none.stats_json();
+        assert!(json_none.contains("\"time_offset_us\":0"), "{json_none}");
+        assert!(json_none.contains("\"ui_state\":\"connecting\""), "{json_none}");
+        assert!(json_none.contains("\"display_latency_ms\":null"), "{json_none}");
+        assert!(json_none.contains("\"e2e_est_ms\":null"), "{json_none}");
+        assert!(json_none.contains("\"schedule_ahead_ms\":null"), "{json_none}");
+        s_none.inner.stop.store(true, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn set_playback_delay_rebase_to_negative_time_offset_keeps_streaming_state_and_broadcasts_rtsp() {
+        use std::io::Read;
+
+        let (session, mut rtsp_peer) = test_session_with_active_receiver(
+            CastConfig::default(),
+            ReceiverStats {
+                ip: "192.0.2.40".into(),
+                phase: "streaming".into(),
+                time_offset_us: Some(now_us() + 400_000),
+                ..Default::default()
+            },
+            true,
+            false,
+            false,
+            Some(now_us() + 400_000),
+        );
+        // 构造 send_pos > now_us() + 250_000，使热切低延迟（250ms）后重锚算出合法负值 TIME_OFFSET
+        let target_send_pos = now_us() + 1_000_000;
+        let sent_aus = (target_send_pos as u64 / 21_333) + 1;
+        {
+            let mut ck = session.inner.clock.lock().unwrap();
+            ck.sent = sent_aus;
+        }
+        let (applied_us, new_offset) = session.set_playback_delay_us(250_000).unwrap();
+        assert_eq!(applied_us, 250_000);
+        assert!(
+            new_offset < 0,
+            "expected negative TIME_OFFSET after rebase when send_pos > now + delay, got {new_offset}"
+        );
+        assert_eq!(session.inner.current_offset(), Some(new_offset));
+        assert_eq!(session.inner.require_time_offset().unwrap(), new_offset);
+
+        // 验证通过 RTSP 下发了该有符号负值 TIME_OFFSET
+        rtsp_peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut buf = [0u8; 512];
+        let n = rtsp_peer.read(&mut buf).unwrap();
+        let rtsp_text = String::from_utf8_lossy(&buf[..n]);
+        assert!(
+            rtsp_text.contains(&format!("TimeOffset:{new_offset}\r\n")),
+            "RTSP message missing signed TimeOffset: {rtsp_text}"
+        );
+
+        // 模拟重锚后写出下一帧 AU，验证 stats/JSON 保持 streaming 且延迟约 250ms（不卡在 connecting）
+        let post_pts = session.inner.clock.lock().unwrap().timeline.next_pts_us(sent_aus);
+        let post_cap = now_us() - 10_000;
+        {
+            let rs = session.inner.receivers.lock().unwrap();
+            let mut st = rs[0].stats.lock().unwrap();
+            st.last_pts_us = Some(post_pts);
+            st.last_capture_us = Some(post_cap);
+        }
+        let snap = session.stats();
+        assert_eq!(snap.len(), 1);
+        assert!(
+            matches!(snap[0].latency_e2e_est_ms, Some(ms) if (100..=320).contains(&ms)),
+            "expected ~260ms e2e latency after negative TIME_OFFSET rebase, got {:?}",
+            snap[0].latency_e2e_est_ms
+        );
+        assert!(
+            matches!(snap[0].latency_schedule_ahead_ms, Some(ms) if (100..=270).contains(&ms)),
+            "expected ~250ms schedule_ahead after negative TIME_OFFSET rebase, got {:?}",
+            snap[0].latency_schedule_ahead_ms
+        );
+        let json = session.stats_json();
+        assert!(json.contains("\"ui_state\":\"streaming\""), "{json}");
+        assert!(!json.contains("\"display_latency_ms\":null"), "{json}");
+        assert!(!json.contains("\"e2e_est_ms\":null"), "{json}");
+        assert!(!json.contains("\"schedule_ahead_ms\":null"), "{json}");
+        session.inner.stop.store(true, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn add_receiver_and_offset_sync_handle_none_zero_and_negative_time_offset() {
+        use std::io::Read;
+
+        // 1) offset == None：add_receiver 与 provider 均明确返回 "no TIME_OFFSET yet"
+        let (s_none, _p_none) = test_session_with_active_receiver(
+            CastConfig::default(),
+            ReceiverStats {
+                ip: "192.0.2.50".into(),
+                phase: "streaming".into(),
+                ..Default::default()
+            },
+            true,
+            false,
+            false,
+            None,
+        );
+        let err = s_none
+            .inner
+            .add_receiver("192.0.2.51".parse().unwrap(), None)
+            .unwrap_err();
+        assert!(err.to_string().contains("no TIME_OFFSET yet"), "got {err}");
+        assert!(s_none.inner.make_offset_provider()().is_err());
+        s_none.inner.stop.store(true, Ordering::Relaxed);
+
+        // 2) offset == Some(0) 与 Some(-587_009)：均被视为已初始化，provider 读取最新符号值，
+        //    且建连后同步检查能识别 0 ↔ 负值 变化并补发 RTSP TIME_OFFSET
+        let (s_signed, mut rtsp_peer) = test_session_with_active_receiver(
+            CastConfig::default(),
+            ReceiverStats {
+                ip: "192.0.2.52".into(),
+                phase: "streaming".into(),
+                time_offset_us: Some(0),
+                ..Default::default()
+            },
+            true,
+            false,
+            false,
+            Some(0),
+        );
+        assert_eq!(s_signed.inner.require_time_offset().unwrap(), 0);
+        let provider_zero = s_signed.inner.make_offset_provider();
+        assert_eq!(provider_zero().unwrap(), 0);
+
+        // 模拟建连握手期间发生 set_delay 重锚：0 → -587_009
+        let provider_live = s_signed.inner.make_offset_provider();
+        s_signed.inner.set_offset(-587_009);
+        assert_eq!(s_signed.inner.require_time_offset().unwrap(), -587_009);
+        assert_eq!(provider_live().unwrap(), -587_009);
+
+        // 已交付 0 而最新为 -587_009 → sync_receiver_offset_if_stale 必须补发 -587_009
+        {
+            let rs = s_signed.inner.receivers.lock().unwrap();
+            s_signed.inner.sync_receiver_offset_if_stale(&rs[0]);
+            assert_eq!(rs[0].stats.lock().unwrap().time_offset_us, Some(-587_009));
+            assert_eq!(rs[0].stats.lock().unwrap().runtime_time_offsets_sent, 1);
+            // 再次同步：值已一致，不重复发送
+            s_signed.inner.sync_receiver_offset_if_stale(&rs[0]);
+            assert_eq!(rs[0].stats.lock().unwrap().runtime_time_offsets_sent, 1);
+        }
+
+        // 反方向：-587_009 → 0 也必须识别并补发 0
+        s_signed.inner.set_offset(0);
+        {
+            let rs = s_signed.inner.receivers.lock().unwrap();
+            s_signed.inner.sync_receiver_offset_if_stale(&rs[0]);
+            assert_eq!(rs[0].stats.lock().unwrap().time_offset_us, Some(0));
+            assert_eq!(rs[0].stats.lock().unwrap().runtime_time_offsets_sent, 2);
+        }
+
+        rtsp_peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut buf = [0u8; 1024];
+        let n = rtsp_peer.read(&mut buf).unwrap();
+        let rtsp_text = String::from_utf8_lossy(&buf[..n]);
+        assert!(rtsp_text.contains("TimeOffset:-587009\r\n"), "{rtsp_text}");
+        assert!(rtsp_text.contains("TimeOffset:0\r\n"), "{rtsp_text}");
+        s_signed.inner.stop.store(true, Ordering::Relaxed);
     }
 }
