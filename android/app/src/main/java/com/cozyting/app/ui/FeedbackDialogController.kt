@@ -45,6 +45,13 @@ object FeedbackDialogController {
     @Volatile
     private var imageDelivery: ((List<Uri>) -> Unit)? = null
 
+    @Volatile
+    private var receiptSwitcherForTest: ((issueNumber: Int?, issueUrl: String?) -> Unit)? = null
+
+    internal fun triggerSuccessReceiptForTest(issueNumber: Int?, issueUrl: String? = null) {
+        receiptSwitcherForTest?.invoke(issueNumber, issueUrl)
+    }
+
     private enum class Category(val id: String, val titleRes: Int) {
         BUG("bug", R.string.feedback_cat_bug),
         COMPAT("compatibility", R.string.feedback_cat_compat),
@@ -115,7 +122,137 @@ object FeedbackDialogController {
         )
         container.addView(header)
 
-        container.addView(
+        val formBody = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        container.addView(formBody)
+
+        val receiptBody = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, dp(10), 0, 0)
+        }
+        container.addView(receiptBody)
+
+        fun showSuccessReceipt(headline: String, issueUrl: String?) {
+            formBody.visibility = View.GONE
+            receiptBody.removeAllViews()
+            receiptBody.visibility = View.VISIBLE
+
+            val okCard = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = UiComponents.roundedDrawable(
+                    fillColor = palette.controlSurface,
+                    radiusPx = UiComponents.dpf(activity, 14f),
+                    strokeColor = palette.panelBorder,
+                    strokeWidthPx = dp(1).coerceAtLeast(1),
+                )
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = dp(12) }
+            }
+            val titleRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val checkBadge = FrameLayout(activity).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(palette.statusSuccess)
+                }
+                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(10) }
+                addView(
+                    ImageView(activity).apply {
+                        setImageResource(R.drawable.ic_ui_check)
+                        setColorFilter(Color.WHITE)
+                        layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+                    },
+                )
+            }
+            titleRow.addView(checkBadge)
+            titleRow.addView(
+                TextView(activity).apply {
+                    text = headline
+                    textSize = 14.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(palette.textPrimary)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                },
+            )
+            okCard.addView(titleRow)
+            okCard.addView(
+                TextView(activity).apply {
+                    text = activity.getString(R.string.feedback_success_qq_receipt_note)
+                    textSize = 12.5f
+                    setTextColor(palette.textSecondary)
+                    setLineSpacing(UiComponents.dpf(activity, 2.5f), 1f)
+                    setPadding(0, dp(10), 0, 0)
+                },
+            )
+            receiptBody.addView(okCard)
+
+            receiptBody.addView(
+                UiComponents.tonalButton(
+                    context = activity,
+                    palette = palette,
+                    label = activity.getString(R.string.qq_group_home_nudge_cta),
+                    primary = true,
+                ) {
+                    dialog.dismiss()
+                    if (onOpenQqGroup != null) {
+                        onOpenQqGroup()
+                    } else {
+                        QqGroupDialogController.show(activity, palette)
+                    }
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply { bottomMargin = dp(8) }
+                },
+            )
+
+            val validUrl = issueUrl?.takeIf { UpdateConfig.isAllowedHttpsUrl(it) }
+            if (validUrl != null) {
+                receiptBody.addView(
+                    UiComponents.tonalButton(
+                        context = activity,
+                        palette = palette,
+                        label = activity.getString(R.string.feedback_success_view_issue),
+                        primary = false,
+                    ) {
+                        runCatching {
+                            activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(validUrl)))
+                        }
+                    }.apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ).apply { bottomMargin = dp(8) }
+                    },
+                )
+            }
+
+            receiptBody.addView(
+                UiComponents.tonalButton(
+                    context = activity,
+                    palette = palette,
+                    label = activity.getString(R.string.common_close),
+                    primary = false,
+                ) {
+                    dialog.dismiss()
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    )
+                },
+            )
+        }
+
+        formBody.addView(
             TextView(activity).apply {
                 text = activity.getString(R.string.feedback_dialog_desc)
                 textSize = 12.5f
@@ -125,9 +262,9 @@ object FeedbackDialogController {
             },
         )
 
-        container.addView(buildEnvCard(activity, palette, env, dp))
+        formBody.addView(buildEnvCard(activity, palette, env, dp))
 
-        container.addView(
+        formBody.addView(
             TextView(activity).apply {
                 text = activity.getString(R.string.feedback_category_label)
                 textSize = 12.5f
@@ -174,9 +311,9 @@ object FeedbackDialogController {
             chipRow.addView(chip)
         }
         paintChips()
-        container.addView(chipRow)
+        formBody.addView(chipRow)
 
-        container.addView(
+        formBody.addView(
             TextView(activity).apply {
                 text = activity.getString(R.string.feedback_desc_label)
                 textSize = 12.5f
@@ -195,9 +332,9 @@ object FeedbackDialogController {
             maxLines = 8
             gravity = Gravity.TOP or Gravity.START
         }
-        container.addView(input)
+        formBody.addView(input)
 
-        container.addView(
+        formBody.addView(
             TextView(activity).apply {
                 text = activity.getString(
                     R.string.feedback_screenshots_label,
@@ -209,7 +346,7 @@ object FeedbackDialogController {
                 setPadding(0, dp(12), 0, dp(6))
             },
         )
-        container.addView(
+        formBody.addView(
             TextView(activity).apply {
                 text = activity.getString(R.string.feedback_screenshots_hint)
                 textSize = 11.5f
@@ -226,7 +363,7 @@ object FeedbackDialogController {
             isHorizontalScrollBarEnabled = false
             addView(mediaRow)
         }
-        container.addView(mediaScroll)
+        formBody.addView(mediaScroll)
 
         fun refreshMediaRow() {
             mediaRow.removeAllViews()
@@ -342,7 +479,7 @@ object FeedbackDialogController {
             setPadding(0, dp(10), 0, dp(4))
             buttonTintList = android.content.res.ColorStateList.valueOf(palette.accent)
         }
-        container.addView(includeLogs)
+        formBody.addView(includeLogs)
 
         val status = TextView(activity).apply {
             textSize = 12f
@@ -350,7 +487,7 @@ object FeedbackDialogController {
             setPadding(0, dp(4), 0, dp(8))
             visibility = View.GONE
         }
-        container.addView(status)
+        formBody.addView(status)
 
         val submit = UiComponents.tonalButton(
             activity,
@@ -415,13 +552,12 @@ object FeedbackDialogController {
                     when (result) {
                         is FeedbackClient.Result.Ok -> {
                             val num = result.issueNumber
-                            status.setTextColor(palette.statusSuccess)
                             val base = if (num != null) {
                                 activity.getString(R.string.feedback_success_numbered, num)
                             } else {
                                 activity.getString(R.string.feedback_success)
                             }
-                            status.text = if (encodeFailed > 0) {
+                            val headline = if (encodeFailed > 0) {
                                 "$base · " + activity.getString(
                                     R.string.feedback_screenshots_encode_partial,
                                     encodeFailed,
@@ -429,13 +565,7 @@ object FeedbackDialogController {
                             } else {
                                 base
                             }
-                            Toast.makeText(activity, status.text, Toast.LENGTH_SHORT).show()
-                            result.htmlUrl?.takeIf { UpdateConfig.isAllowedHttpsUrl(it) }?.let { url ->
-                                runCatching {
-                                    activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                }
-                            }
-                            main.postDelayed({ if (dialog.isShowing) dialog.dismiss() }, 900L)
+                            showSuccessReceipt(headline, result.htmlUrl)
                         }
                         is FeedbackClient.Result.Err -> {
                             status.setTextColor(palette.statusWarning)
@@ -445,7 +575,7 @@ object FeedbackDialogController {
                 }
             }
         }
-        container.addView(submit)
+        formBody.addView(submit)
 
         // 底部克制的官方 QQ 群互助入口（日常使用咨询可快速加群）
         val qqHintRow = LinearLayout(activity).apply {
@@ -499,7 +629,16 @@ object FeedbackDialogController {
                 layoutParams = LinearLayout.LayoutParams(dp(14), dp(14))
             },
         )
-        container.addView(qqHintRow)
+        formBody.addView(qqHintRow)
+
+        receiptSwitcherForTest = { num, url ->
+            val headline = if (num != null) {
+                activity.getString(R.string.feedback_success_numbered, num)
+            } else {
+                activity.getString(R.string.feedback_success)
+            }
+            showSuccessReceipt(headline, url)
+        }
 
         val scroll = ScrollView(activity).apply {
             isFillViewport = true
@@ -516,6 +655,7 @@ object FeedbackDialogController {
             if (imageDelivery === localDelivery) {
                 imageDelivery = null
             }
+            receiptSwitcherForTest = null
             pickedImages.forEach { it.thumb?.recycle() }
             pickedImages.clear()
             onDismissed()

@@ -172,7 +172,16 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case qqGroupCopiedToast
     case qqGroupJoinFallbackToast
     case qqGroupSavedToast
+    case qqGroupHomeNudgeText
+    case qqGroupHomeNudgeCta
+    case qqGroupHomeNudgeDismissCd
+    case qqGroupHelpShortLink
+    case qqGroupHelpCompatLink
+    case qqGroupEmptySpeakersHint
     case feedbackQqGroupHint
+    case feedbackSuccessQqReceiptNote
+    case feedbackSuccessViewIssue
+    case updateDialogQqGroupLink
     case sponsorDialogTitle
     case sponsorDialogDesc
     case sponsorWeChatLabel
@@ -484,7 +493,16 @@ public enum CozyTingL10n {
         .qqGroupCopiedToast: "已复制群号 %@（验证答案：%@）",
         .qqGroupJoinFallbackToast: "未能打开加群链接，已自动复制群号 %@",
         .qqGroupSavedToast: "已保存群二维码至下载目录",
+        .qqGroupHomeNudgeText: "喜欢窝爱听吗？加入官方用户群，获取新版本、交流多音箱调教与机型实测",
+        .qqGroupHomeNudgeCta: "加入用户群",
+        .qqGroupHomeNudgeDismissCd: "关闭用户群引导提示",
+        .qqGroupHelpShortLink: "进群求助",
+        .qqGroupHelpCompatLink: "进群查兼容 / 求助 →",
+        .qqGroupEmptySpeakersHint: "未发现可投音箱？",
         .feedbackQqGroupHint: "日常使用疑问？加入官方 QQ 群（1135143212）交流",
+        .feedbackSuccessQqReceiptNote: "应用暂不支持站内回复提醒。欢迎加入官方 QQ 用户群（1135143212），方便跟进排查进展与获取修复测试版。",
+        .feedbackSuccessViewIssue: "查看 GitHub Issue",
+        .updateDialogQqGroupLink: "加入用户群交流新版本 / 获取测试版 →",
         .sponsorDialogTitle: "请作者喝杯热茶",
         .sponsorDialogDesc: "窝爱听所有功能永久免费开源、纯局域网零云端，绝无付费墙或隐藏特权。如果它帮你盘活了家里的小爱音箱，欢迎随心自愿支持。",
         .sponsorWeChatLabel: "微信赞赏码",
@@ -769,7 +787,16 @@ public enum CozyTingL10n {
         .qqGroupCopiedToast: "Copied Group ID %@ (answer: %@)",
         .qqGroupJoinFallbackToast: "Could not open join link; copied Group ID %@",
         .qqGroupSavedToast: "Saved QR code to Downloads",
+        .qqGroupHomeNudgeText: "Enjoying CozyTing? Join our official QQ group for early updates, multi-speaker tuning & device tips",
+        .qqGroupHomeNudgeCta: "Join Group",
+        .qqGroupHomeNudgeDismissCd: "Dismiss user group prompt",
+        .qqGroupHelpShortLink: "Ask in QQ group",
+        .qqGroupHelpCompatLink: "Check compatibility / ask in QQ group →",
+        .qqGroupEmptySpeakersHint: "No speaker found?",
         .feedbackQqGroupHint: "Quick usage question? Join Official QQ Group (1135143212)",
+        .feedbackSuccessQqReceiptNote: "CozyTing has no in-app reply inbox. Join our official QQ group (1135143212) to follow up on fixes & test builds.",
+        .feedbackSuccessViewIssue: "View GitHub Issue",
+        .updateDialogQqGroupLink: "Join QQ group to discuss updates & beta builds →",
         .sponsorDialogTitle: "Buy the Author a Warm Drink",
         .sponsorDialogDesc: "CozyTing is 100% free, open-source, and pure-LAN with no paywalls or locked features. A voluntary tip helps keep development going.",
         .sponsorWeChatLabel: "WeChat Pay Tip",
@@ -1008,7 +1035,16 @@ public enum CozyTingL10n {
         .qqGroupCopiedToast: "グループ番号 %@ をコピーしました（回答：%@）",
         .qqGroupJoinFallbackToast: "リンクを開けなかったため、番号 %@ をコピーしました",
         .qqGroupSavedToast: "ダウンロードフォルダに保存しました",
+        .qqGroupHomeNudgeText: "CozyTing を気に入りましたか？公式ユーザーグループで最新情報や複数台チューニング・実機情報をチェック",
+        .qqGroupHomeNudgeCta: "グループに参加",
+        .qqGroupHomeNudgeDismissCd: "ユーザーグループ案内を閉じる",
+        .qqGroupHelpShortLink: "QQ グループで相談",
+        .qqGroupHelpCompatLink: "互換確認・相談は QQ グループへ →",
+        .qqGroupEmptySpeakersHint: "スピーカーが見つかりませんか？",
         .feedbackQqGroupHint: "使い方のご相談は公式 QQ グループ（1135143212）へ",
+        .feedbackSuccessQqReceiptNote: "アプリ内返信通知には未対応です。進捗確認や修正テスト版の受け取りは公式 QQ グループ（1135143212）へご参加ください。",
+        .feedbackSuccessViewIssue: "GitHub Issue を開く",
+        .updateDialogQqGroupLink: "ユーザーグループで新バージョン・ベータ版をチェック →",
         .sponsorDialogTitle: "開発を応援する",
         .sponsorDialogDesc: "CozyTing の全機能は完全無料・オープンソース・完全 LAN 動作です。任意の応援で継続開発を支えていただけると嬉しいです。",
         .sponsorWeChatLabel: "WeChat Pay",

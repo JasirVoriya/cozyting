@@ -92,6 +92,7 @@ struct LocalizationM8Tests {
             )
             let fallbackToast = CozyTingL10n.format(.qqGroupJoinFallbackToast, language: lang, UpdateConfig.qqGroupId)
             let feedbackHint = CozyTingL10n.text(.feedbackQqGroupHint, language: lang)
+            let receiptNote = CozyTingL10n.text(.feedbackSuccessQqReceiptNote, language: lang)
 
             #expect(sub.contains(UpdateConfig.qqGroupId))
             #expect(aboutSub.contains(UpdateConfig.qqGroupId))
@@ -102,10 +103,46 @@ struct LocalizationM8Tests {
             #expect(copiedToast.contains(UpdateConfig.qqGroupVerifyAnswer))
             #expect(fallbackToast.contains(UpdateConfig.qqGroupId))
             #expect(feedbackHint.contains(UpdateConfig.qqGroupId))
+            #expect(receiptNote.contains(UpdateConfig.qqGroupId))
+        }
+
+        let planAKeys: [L10nKey] = [
+            .qqGroupHomeNudgeText,
+            .qqGroupHomeNudgeCta,
+            .qqGroupHomeNudgeDismissCd,
+            .qqGroupHelpShortLink,
+            .qqGroupHelpCompatLink,
+            .qqGroupEmptySpeakersHint,
+            .feedbackSuccessQqReceiptNote,
+            .feedbackSuccessViewIssue,
+            .updateDialogQqGroupLink,
+        ]
+        for key in planAKeys {
+            let values = Set([AppLanguage.zhCN, .en, .ja].map { CozyTingL10n.text(key, language: $0) })
+            #expect(values.count == 3, "Expected 3 distinct translations for \(key.rawValue)")
         }
     }
 
-    @Test("CozyQQGroupSheetView, CozyAboutView, and CozyFeedbackSheetView initialize cleanly with QQ group hooks")
+    @Test("CozyQQGroupSheetView interaction helper marks preferences dismissed and invokes callback")
+    @MainActor
+    func qqGroupInteractionMarksNudgeDismissed() {
+        let suiteName = "com.cozyting.tests.qqsheet.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = PreferencesStore(userDefaults: defaults)
+        #expect(store.qqGroupNudgeDismissed == false)
+
+        var callbackCalled = false
+        CozyQQGroupSheetView.markInteracted(preferences: store) {
+            callbackCalled = true
+        }
+        #expect(store.qqGroupNudgeDismissed == true)
+        #expect(callbackCalled == true)
+    }
+
+    @Test("CozyQQGroupSheetView, CozyAboutView, CozyFeedbackSheetView, and CozyUpdateDetailSheetView initialize cleanly with Plan A hooks")
     @MainActor
     func qqGroupViewsInitializeCleanly() {
         let palette = DesignTokens.ThemePalette.palette(for: .dark)
@@ -115,6 +152,7 @@ struct LocalizationM8Tests {
             qrImage: nil,
             onOpenJoinURL: { true },
             onSaveQR: {},
+            onUserInteraction: {},
             onClose: {}
         )
         _ = CozyAboutView(
@@ -132,6 +170,7 @@ struct LocalizationM8Tests {
             onOpenReleases: {},
             onOpenQQGroupJoinURL: { true },
             onSaveQQGroupQR: {},
+            onQQGroupInteraction: {},
             onClose: {}
         )
         _ = CozyFeedbackSheetView(
@@ -139,8 +178,48 @@ struct LocalizationM8Tests {
             palette: palette,
             appVersion: "0.9.14",
             logManager: nil,
+            initialReceipt: CozyFeedbackSheetView.SubmittedReceipt(
+                issueNumber: 142,
+                issueURL: URL(string: "https://github.com/JasirVoriya/cozyting/issues/142")
+            ),
             onClose: {},
             onOpenIssueURL: nil,
+            onOpenQQGroup: {}
+        )
+        let decisionJSON = """
+        {
+          "status": "update_available",
+          "current_version": "0.9.13",
+          "latest_tag": "v0.9.14",
+          "latest_version": "0.9.14",
+          "is_prerelease": false,
+          "published_at": "2026-12-25T00:00:00Z",
+          "release_notes": "### Added\\n- QQ group guidance",
+          "notes_is_fallback": false,
+          "changelog_entries": [],
+          "versions_behind": 1,
+          "changelog_truncated": false,
+          "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.14",
+          "asset_name": "CozyTing-v0.9.14.dmg",
+          "download_url": "https://github.com/JasirVoriya/cozyting/releases/download/v0.9.14/CozyTing-v0.9.14.dmg",
+          "asset_size_bytes": 5000000,
+          "sha256": "",
+          "sha256sums_url": "",
+          "installable": true,
+          "error": "",
+          "error_code": "",
+          "error_detail": ""
+        }
+        """
+        let decision = try! JSONDecoder().decode(UpdateDecision.self, from: Data(decisionJSON.utf8))
+        _ = CozyUpdateDetailSheetView(
+            decision: decision,
+            language: .zhCN,
+            palette: palette,
+            onOpenReleasePage: { _ in },
+            onOpenDownloadedDMG: { _ in },
+            onSkipVersion: {},
+            onDismiss: {},
             onOpenQQGroup: {}
         )
     }

@@ -23,6 +23,7 @@ public struct CozyAboutView: View {
     public let onSaveWeChatQR: (() -> Void)?
     public let onSaveAlipayQR: (() -> Void)?
     public let onSaveQQGroupQR: (() -> Void)?
+    public let onQQGroupInteraction: (() -> Void)?
     public let onClose: (() -> Void)?
 
     private enum ActiveSheet: String, Identifiable {
@@ -54,6 +55,7 @@ public struct CozyAboutView: View {
         onSaveWeChatQR: (() -> Void)? = nil,
         onSaveAlipayQR: (() -> Void)? = nil,
         onSaveQQGroupQR: (() -> Void)? = nil,
+        onQQGroupInteraction: (() -> Void)? = nil,
         onClose: (() -> Void)? = nil
     ) {
         self.appVersion = appVersion
@@ -74,6 +76,7 @@ public struct CozyAboutView: View {
         self.onSaveWeChatQR = onSaveWeChatQR
         self.onSaveAlipayQR = onSaveAlipayQR
         self.onSaveQQGroupQR = onSaveQQGroupQR
+        self.onQQGroupInteraction = onQQGroupInteraction
         self.onClose = onClose
     }
 
@@ -269,6 +272,7 @@ public struct CozyAboutView: View {
                     qrImage: qqGroupQRImage,
                     onOpenJoinURL: onOpenQQGroupJoinURL,
                     onSaveQR: onSaveQQGroupQR,
+                    onUserInteraction: onQQGroupInteraction,
                     onClose: { activeSheet = nil }
                 )
             }

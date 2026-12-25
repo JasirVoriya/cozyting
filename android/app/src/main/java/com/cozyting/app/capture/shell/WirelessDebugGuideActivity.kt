@@ -29,6 +29,7 @@ import com.cozyting.app.compat.WindowInsetsApplyCompat
 import com.cozyting.app.diag.AppLog
 import com.cozyting.app.ui.AppLocaleManager
 import com.cozyting.app.ui.PrefsCastSettingsStore
+import com.cozyting.app.ui.QqGroupDialogController
 import com.cozyting.app.ui.UiComponents
 import com.cozyting.app.ui.UiPalette
 
@@ -66,6 +67,7 @@ class WirelessDebugGuideActivity : Activity() {
     private var feedbackIsError = false
     private var autoCheckPending = false
     private var clearPairingDialog: Dialog? = null
+    private var qqGroupDialog: Dialog? = null
 
     // 供 Robolectric UI 预览单测注入状态
     private var previewStateOverride: WirelessDebugOnboardingState? = null
@@ -91,6 +93,8 @@ class WirelessDebugGuideActivity : Activity() {
     override fun onDestroy() {
         runCatching { clearPairingDialog?.dismiss() }
         clearPairingDialog = null
+        runCatching { qqGroupDialog?.dismiss() }
+        qqGroupDialog = null
         super.onDestroy()
     }
 
@@ -618,6 +622,51 @@ class WirelessDebugGuideActivity : Activity() {
             )
         }
         card.addView(body)
+
+        // 底部轻求助链接：配对卡住时一键唤起官方 QQ 用户群弹窗
+        card.addView(
+            View(this).apply {
+                setBackgroundColor(palette.panelBorder)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(1).coerceAtLeast(1),
+                ).apply {
+                    topMargin = dp(10)
+                    bottomMargin = dp(8)
+                }
+            },
+        )
+        val stuckLinkRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiComponents.rippleSurface(Color.TRANSPARENT, dpf(10f), palette.ripple)
+            setPadding(dp(2), dp(4), dp(4), dp(2))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                runCatching { qqGroupDialog?.dismiss() }
+                qqGroupDialog = QqGroupDialogController.show(this@WirelessDebugGuideActivity, palette) {
+                    qqGroupDialog = null
+                }
+            }
+        }
+        stuckLinkRow.addView(
+            ImageView(this).apply {
+                setImageResource(R.drawable.ic_ui_community)
+                setColorFilter(palette.accentBright)
+                layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(6) }
+            },
+        )
+        stuckLinkRow.addView(
+            TextView(this).apply {
+                text = getString(R.string.guide_qq_group_stuck_link)
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(palette.accentBright)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            },
+        )
+        card.addView(stuckLinkRow)
         return card
     }
 

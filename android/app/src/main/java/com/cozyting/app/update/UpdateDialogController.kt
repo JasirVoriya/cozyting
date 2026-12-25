@@ -21,6 +21,7 @@ import android.widget.TextView
 import com.cozyting.app.BuildConfig
 import com.cozyting.app.R
 import com.cozyting.app.compat.ApkInstallerCompat
+import com.cozyting.app.ui.QqGroupDialogController
 import com.cozyting.app.ui.UiComponents
 import com.cozyting.app.ui.UiPalette
 import java.io.File
@@ -44,6 +45,7 @@ object UpdateDialogController {
         activity: Activity,
         palette: UiPalette,
         decision: UpdateDecision,
+        onOpenQqGroup: (() -> Unit)? = null,
         onDismissed: () -> Unit = {},
     ): Dialog {
         val main = Handler(Looper.getMainLooper())
@@ -301,6 +303,45 @@ object UpdateDialogController {
             addView(notesContainer)
         }
         card.addView(notesScroll)
+
+        // —— 社区轻链接：交流新版本 / 获取测试版（复用统一 QQ 群弹窗） ——
+        val communityRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiComponents.rippleSurface(Color.TRANSPARENT, dpf(8f), palette.ripple)
+            setPadding(dp(4), dp(4), dp(6), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                bottomMargin = dp(8)
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                if (onOpenQqGroup != null) {
+                    onOpenQqGroup()
+                } else {
+                    QqGroupDialogController.show(activity, palette)
+                }
+            }
+        }
+        communityRow.addView(
+            ImageView(activity).apply {
+                setImageResource(R.drawable.ic_ui_community)
+                setColorFilter(palette.accentBright)
+                layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(6) }
+            },
+        )
+        communityRow.addView(
+            TextView(activity).apply {
+                text = activity.getString(R.string.update_dialog_qq_group_link)
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(palette.accentBright)
+            },
+        )
+        card.addView(communityRow)
 
         // —— 下载与校验进度区（默认隐藏，点击下载后显示） ——
         val progressBox = LinearLayout(activity).apply {

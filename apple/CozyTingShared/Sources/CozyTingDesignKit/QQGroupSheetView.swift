@@ -12,6 +12,8 @@ public struct CozyQQGroupSheetView: View {
     public let qrImage: Image?
     public let onOpenJoinURL: (() -> Bool)?
     public let onSaveQR: (() -> Void)?
+    public let onUserInteraction: (() -> Void)?
+    public let preferences: PreferencesStore?
     public let onClose: () -> Void
 
     @State private var feedbackMessage: String?
@@ -22,6 +24,8 @@ public struct CozyQQGroupSheetView: View {
         qrImage: Image? = nil,
         onOpenJoinURL: (() -> Bool)? = nil,
         onSaveQR: (() -> Void)? = nil,
+        onUserInteraction: (() -> Void)? = nil,
+        preferences: PreferencesStore? = nil,
         onClose: @escaping () -> Void
     ) {
         self.language = language
@@ -29,7 +33,22 @@ public struct CozyQQGroupSheetView: View {
         self.qrImage = qrImage
         self.onOpenJoinURL = onOpenJoinURL
         self.onSaveQR = onSaveQR
+        self.onUserInteraction = onUserInteraction
+        self.preferences = preferences
         self.onClose = onClose
+    }
+
+    private func recordInteraction() {
+        Self.markInteracted(preferences: preferences, onUserInteraction: onUserInteraction)
+    }
+
+    /// Marks the home QQ group nudge permanently dismissed after any Join / Copy / Save QR action.
+    public static func markInteracted(
+        preferences: PreferencesStore? = nil,
+        onUserInteraction: (() -> Void)? = nil
+    ) {
+        preferences?.markQQGroupNudgeDismissed()
+        onUserInteraction?()
     }
 
     private func t(_ key: L10nKey) -> String {
@@ -94,6 +113,7 @@ public struct CozyQQGroupSheetView: View {
 
                 if let onSaveQR {
                     Button {
+                        recordInteraction()
                         onSaveQR()
                         feedbackMessage = t(.qqGroupSavedToast)
                     } label: {
@@ -140,6 +160,7 @@ public struct CozyQQGroupSheetView: View {
             // Primary & secondary actions
             VStack(spacing: 8) {
                 Button {
+                    recordInteraction()
                     let opened = onOpenJoinURL?() ?? false
                     if !opened {
                         PlatformAdapters.copyToPasteboard(UpdateConfig.qqGroupId)
@@ -160,6 +181,7 @@ public struct CozyQQGroupSheetView: View {
                 .cozyFocusEffectDisabled()
 
                 Button {
+                    recordInteraction()
                     PlatformAdapters.copyToPasteboard(UpdateConfig.qqGroupId)
                     feedbackMessage = CozyTingL10n.format(
                         .qqGroupCopiedToast,

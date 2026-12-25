@@ -14,6 +14,7 @@ public struct PopoverControlCardView: View {
     @Bindable public var coordinator: CastCoordinator
     public let onOpenSettings: () -> Void
     public let onOpenUpdateDetail: (UpdateDecision) -> Void
+    public let onOpenQQGroup: (() -> Void)?
 
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.appearsActive) private var appearsActive
@@ -22,11 +23,13 @@ public struct PopoverControlCardView: View {
     public init(
         coordinator: CastCoordinator,
         onOpenSettings: @escaping () -> Void,
-        onOpenUpdateDetail: @escaping (UpdateDecision) -> Void
+        onOpenUpdateDetail: @escaping (UpdateDecision) -> Void,
+        onOpenQQGroup: (() -> Void)? = nil
     ) {
         self.coordinator = coordinator
         self.onOpenSettings = onOpenSettings
         self.onOpenUpdateDetail = onOpenUpdateDetail
+        self.onOpenQQGroup = onOpenQQGroup
     }
 
     private var lang: AppLanguage { coordinator.appLanguage }
@@ -232,10 +235,67 @@ public struct PopoverControlCardView: View {
             nowPlayingAndMasterVolumeModule
             audioSourceSection
             outputDevicesSection
+
+            if coordinator.shouldShowQQGroupHomeNudge, let onOpenQQGroup {
+                qqGroupHomeNudgeStrip(onOpenQQGroup: onOpenQQGroup)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.top, 14)
         .padding(.bottom, 14)
+    }
+
+    @ViewBuilder
+    private func qqGroupHomeNudgeStrip(onOpenQQGroup: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(palette.accentSoftBg)
+                        .frame(width: 24, height: 24)
+                    CozyTingIconView(.community, size: 12, weight: .semibold)
+                        .foregroundStyle(palette.accentBright)
+                }
+
+                Text(t(.qqGroupHomeNudgeText))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                Button {
+                    coordinator.dismissQQGroupHomeNudge()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .accessibilityLabel(t(.qqGroupHomeNudgeDismissCd))
+            }
+
+            HStack {
+                Spacer()
+                Button(action: onOpenQQGroup) {
+                    Text(t(.qqGroupHomeNudgeCta))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(palette.accent, in: Capsule())
+                }
+                .buttonStyle(GlassPressButtonStyle())
+                .focusEffectDisabled()
+            }
+        }
+        .padding(10)
+        .background(.regularMaterial.opacity(0.62), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+        )
     }
 
     private func openSourcePicker() {
@@ -725,6 +785,28 @@ public struct PopoverControlCardView: View {
                 idealHeight: estimatedDevicesListHeight,
                 maxHeight: 360
             )
+
+            if coordinator.hasCompletedDiscovery
+                && !coordinator.isDiscovering
+                && !coordinator.hasCastableSpeakers
+                && coordinator.errorNotice == nil,
+               let onOpenQQGroup {
+                HStack(spacing: 6) {
+                    Text(t(.qqGroupEmptySpeakersHint))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Button(action: onOpenQQGroup) {
+                        Text(t(.qqGroupHelpCompatLink))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(palette.accentBright)
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                }
+                .padding(.horizontal, 4)
+                .padding(.top, 2)
+            }
         }
     }
 
@@ -755,13 +837,32 @@ public struct PopoverControlCardView: View {
                 .focusEffectDisabled()
             }
 
-            if let buttonTitle = actionTitle(for: notice.action) {
-                GlassPillButton {
-                    Task { await coordinator.performErrorAction(notice.action) }
-                } content: {
-                    Text(buttonTitle)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.primary)
+            if actionTitle(for: notice.action) != nil || onOpenQQGroup != nil {
+                HStack(spacing: 8) {
+                    if let buttonTitle = actionTitle(for: notice.action) {
+                        GlassPillButton {
+                            Task { await coordinator.performErrorAction(notice.action) }
+                        } content: {
+                            Text(buttonTitle)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if let onOpenQQGroup {
+                        Button(action: onOpenQQGroup) {
+                            HStack(spacing: 3) {
+                                CozyTingIconView(.community, size: 10.5, weight: .semibold)
+                                Text(t(.qqGroupHelpShortLink))
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .foregroundStyle(palette.accentBright)
+                        }
+                        .buttonStyle(.plain)
+                        .focusEffectDisabled()
+                    }
                 }
             }
         }

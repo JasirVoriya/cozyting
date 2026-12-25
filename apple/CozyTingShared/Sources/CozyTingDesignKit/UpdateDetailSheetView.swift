@@ -75,6 +75,7 @@ public struct CozyUpdateDetailSheetView: View {
     public let onOpenDownloadedDMG: (URL) -> Void
     public let onSkipVersion: () -> Void
     public let onDismiss: () -> Void
+    public let onOpenQQGroup: (() -> Void)?
 
     @State private var downloadProgress: Double?
     @State private var isVerifying: Bool = false
@@ -88,7 +89,8 @@ public struct CozyUpdateDetailSheetView: View {
         onOpenReleasePage: @escaping (URL) -> Void,
         onOpenDownloadedDMG: @escaping (URL) -> Void,
         onSkipVersion: @escaping () -> Void,
-        onDismiss: @escaping () -> Void
+        onDismiss: @escaping () -> Void,
+        onOpenQQGroup: (() -> Void)? = nil
     ) {
         self.decision = decision
         self.language = language
@@ -97,6 +99,7 @@ public struct CozyUpdateDetailSheetView: View {
         self.onOpenDownloadedDMG = onOpenDownloadedDMG
         self.onSkipVersion = onSkipVersion
         self.onDismiss = onDismiss
+        self.onOpenQQGroup = onOpenQQGroup
     }
 
     private func t(_ key: L10nKey) -> String {
@@ -183,6 +186,21 @@ public struct CozyUpdateDetailSheetView: View {
                 }
             }
             .frame(maxHeight: 260)
+
+            // Subtle community link for update discussion & beta testing
+            if let onOpenQQGroup {
+                Button(action: onOpenQQGroup) {
+                    HStack(spacing: 5) {
+                        CozyTingIconView(.community, size: 12, weight: .semibold)
+                        Text(t(.updateDialogQqGroupLink))
+                            .font(.system(size: DesignTokens.Typography.micro, weight: .medium))
+                    }
+                    .foregroundStyle(palette.accentBright)
+                    .padding(.vertical, 2)
+                }
+                .buttonStyle(.plain)
+                .cozyFocusEffectDisabled()
+            }
 
             // Download progress / error status
             if let progress = downloadProgress {

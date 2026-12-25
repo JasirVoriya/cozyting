@@ -39,7 +39,12 @@ object QqGroupDialogController {
         COPIED_FALLBACK,
     }
 
+    fun markUserInteracted(context: Context) {
+        PrefsCastSettingsStore(context).qqGroupNudgeDismissed = true
+    }
+
     fun copyGroupId(context: Context): Boolean = runCatching {
+        markUserInteracted(context)
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             ?: return false
         cm.setPrimaryClip(ClipData.newPlainText("CozyTing QQ Group ID", UpdateConfig.QQ_GROUP_ID))
@@ -50,6 +55,7 @@ object QqGroupDialogController {
         context: Context,
         launcher: (Intent) -> Unit = { intent -> context.startActivity(intent) },
     ): JoinActionResult {
+        markUserInteracted(context)
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(UpdateConfig.QQ_GROUP_JOIN_URL))
         val opened = runCatching {
             launcher(intent)
@@ -69,6 +75,7 @@ object QqGroupDialogController {
     fun show(
         activity: Activity,
         palette: UiPalette,
+        onUserInteracted: () -> Unit = {},
         onDismissed: () -> Unit = {},
     ): Dialog {
         val dialog = Dialog(activity)
@@ -201,6 +208,8 @@ object QqGroupDialogController {
                 isClickable = true
                 isFocusable = true
                 setOnClickListener {
+                    markUserInteracted(activity)
+                    onUserInteracted()
                     val ok = saveQrToGallery(activity)
                     val msg = if (ok) {
                         activity.getString(R.string.qq_group_saved_qr_toast)
@@ -243,6 +252,7 @@ object QqGroupDialogController {
                 primary = true,
             ) {
                 openJoinLinkOrFallback(activity)
+                onUserInteracted()
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -260,6 +270,7 @@ object QqGroupDialogController {
                 primary = false,
             ) {
                 copyGroupId(activity)
+                onUserInteracted()
                 Toast.makeText(
                     activity,
                     activity.getString(

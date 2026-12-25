@@ -123,6 +123,10 @@ public final class MenuBarStatusController: NSObject, NSPopoverDelegate {
             onOpenUpdateDetail: { [weak self] decision in
                 self?.closePopover()
                 self?.onOpenUpdateDetail(decision)
+            },
+            onOpenQQGroup: onOpenQQGroup == nil ? nil : { [weak self] in
+                self?.closePopover()
+                self?.onOpenQQGroup?()
             }
         )
         let hosting = NSHostingController(rootView: rootView)
