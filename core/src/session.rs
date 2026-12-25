@@ -2788,9 +2788,7 @@ mod tests {
 
     #[test]
     fn set_playback_delay_rebase_to_negative_time_offset_keeps_streaming_state_and_broadcasts_rtsp() {
-        use std::io::Read;
-
-        let (session, mut rtsp_peer) = test_session_with_active_receiver(
+        let (session, rtsp_peer) = test_session_with_active_receiver(
             CastConfig::default(),
             ReceiverStats {
                 ip: "192.0.2.40".into(),
@@ -2821,12 +2819,12 @@ mod tests {
 
         // 验证通过 RTSP 下发了该有符号负值 TIME_OFFSET
         rtsp_peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-        let mut buf = [0u8; 512];
-        let n = rtsp_peer.read(&mut buf).unwrap();
-        let rtsp_text = String::from_utf8_lossy(&buf[..n]);
-        assert!(
-            rtsp_text.contains(&format!("TimeOffset:{new_offset}\r\n")),
-            "RTSP message missing signed TimeOffset: {rtsp_text}"
+        let mut br = BufReader::new(rtsp_peer);
+        let rtsp_msg = read_message(&mut br).unwrap();
+        assert_eq!(rtsp_msg.method(), "TIME_OFFSET");
+        assert_eq!(
+            rtsp_msg.headers.get("timeoffset").map(String::as_str),
+            Some(new_offset.to_string().as_str())
         );
 
         // 模拟重锚后写出下一帧 AU，验证 stats/JSON 保持 streaming 且延迟约 250ms（不卡在 connecting）
@@ -2860,8 +2858,6 @@ mod tests {
 
     #[test]
     fn add_receiver_and_offset_sync_handle_none_zero_and_negative_time_offset() {
-        use std::io::Read;
-
         // 1) offset == None：add_receiver 与 provider 均明确返回 "no TIME_OFFSET yet"
         let (s_none, _p_none) = test_session_with_active_receiver(
             CastConfig::default(),
@@ -2885,7 +2881,7 @@ mod tests {
 
         // 2) offset == Some(0) 与 Some(-587_009)：均被视为已初始化，provider 读取最新符号值，
         //    且建连后同步检查能识别 0 ↔ 负值 变化并补发 RTSP TIME_OFFSET
-        let (s_signed, mut rtsp_peer) = test_session_with_active_receiver(
+        let (s_signed, rtsp_peer) = test_session_with_active_receiver(
             CastConfig::default(),
             ReceiverStats {
                 ip: "192.0.2.52".into(),
@@ -2929,11 +2925,13 @@ mod tests {
         }
 
         rtsp_peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-        let mut buf = [0u8; 1024];
-        let n = rtsp_peer.read(&mut buf).unwrap();
-        let rtsp_text = String::from_utf8_lossy(&buf[..n]);
-        assert!(rtsp_text.contains("TimeOffset:-587009\r\n"), "{rtsp_text}");
-        assert!(rtsp_text.contains("TimeOffset:0\r\n"), "{rtsp_text}");
+        let mut br = BufReader::new(rtsp_peer);
+        let msg1 = read_message(&mut br).unwrap();
+        let msg2 = read_message(&mut br).unwrap();
+        assert_eq!(msg1.method(), "TIME_OFFSET");
+        assert_eq!(msg1.headers.get("timeoffset").map(String::as_str), Some("-587009"));
+        assert_eq!(msg2.method(), "TIME_OFFSET");
+        assert_eq!(msg2.headers.get("timeoffset").map(String::as_str), Some("0"));
         s_signed.inner.stop.store(true, Ordering::Relaxed);
     }
 }
