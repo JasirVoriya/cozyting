@@ -89,7 +89,7 @@ jobs:
           if echo "${CHANGED}" | grep -Eq '^(Cargo\.(toml|lock)|core/|android/|scripts/(build-debug|build-release|ui-preview|verify-acceptance-apk)\.sh|\.github/workflows/ci\.yml)'; then
             ANDROID="true"
           fi
-          if echo "${CHANGED}" | grep -Eq '^(Cargo\.(toml|lock)|core/|apple/|scripts/(build-macos|package-macos-dmg)\.sh|\.github/workflows/ci\.yml)'; then
+          if echo "${CHANGED}" | grep -Eq '^(apple/|core/include/|scripts/(build-macos|package-macos-dmg)\.sh)'; then
             MACOS="true"
           fi
           if echo "${CHANGED}" | grep -Eq '^(infra/cf/|scripts/webhook-router/|\.github/workflows/ci\.yml)'; then
