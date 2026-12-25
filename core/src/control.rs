@@ -739,6 +739,18 @@ impl RuntimeWriter {
         }
     }
     pub fn mute_handle(&self) -> Arc<std::sync::atomic::AtomicI64> { self.writer.lock().unwrap().mute_until.clone() }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(stream: TcpStream) -> Self {
+        Self {
+            writer: Arc::new(Mutex::new(SecureWriter {
+                mute_until: Default::default(),
+                w: BufWriter::new(stream),
+                tx: None,
+            })),
+            seq: Arc::new(Mutex::new(16)),
+        }
+    }
 }
 
 #[cfg(test)]
