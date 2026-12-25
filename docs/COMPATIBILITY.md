@@ -50,9 +50,11 @@
 | 设备型号 / 平台 | 系统 / ROM | 版本 / API | 冷启动与发现 | 投送实测 | 后台保活 / 备注 |
 | --- | --- | :---: | :---: | :---: | --- |
 | **华为 MAR-AL00 (Android)** | EMUI / HarmonyOS（Android 10） | API 29 | ✅ | ✅ | API 29 冷启动零权限弹窗、模糊降级与 `L17A` 静音投送已核验；`0.9.3`/`0.9.4` 已实测可投送；长时后台/多箱真实音乐待进一步验证 |
+| **HUAWEI P40 Pro (`ELS-AN00`)** | HarmonyOS 4.2 / EMUI 14.2（Android 12） | API 31 | ✅ | ⚠️ | `0.9.14` 社区实测（#92）：Android 12 不支持 13+ 无感模式，走兼容模式（`AudioPlaybackCapture`）；实测酷我音乐（`cn.kuwo.player`）开启本机静音约 60–70s 后捕获输出可能静默跌为 `peak=0`（RTSP 链路正常），详见 [2.4](#24-厂商-rom-实机兼容注意事项与变通方案) |
 | **Xiaomi / Redmi (Android)** | HyperOS / MIUI | API 31–36 | ⏳ | ⏳ | 需注意 HyperOS Greeze 后台冻结机制，电池优化入口不等于全机型永不杀后台 |
-| **OnePlus / OPPO / realme (Android)** | ColorOS | API 29–36 | ⏳ | ⏳ | 等待社区实测上报 |
-| **vivo / iQOO (Android)** | OriginOS | API 29–36 | ⏳ | ⏳ | 等待社区实测上报 |
+| **MEIZU 18 Pro (Android)** | Flyme 10.5（Android 13） | API 33 | ✅ | ⚠️ | `0.9.14` 社区实测（#66）：无感模式（`AudioPolicy` `ROUTE_FLAG_LOOP_BACK`）建连推流但持续 `peak=0` 静音，且 Flyme 易断开/轮换本机无线调试端口；**已验证变通：兼容模式（`AudioPlaybackCapture`）可正常出声**（`peak=32768`），详见 [2.4](#24-厂商-rom-实机兼容注意事项与变通方案) |
+| **OnePlus / OPPO / realme (Android)** | ColorOS（含 ColorOS 17） | API 29–37（实测 API 37） | ✅ | ⚠️ | `0.9.14` 社区实测 `OnePlus 15T`（#111）与 `realme GT5 Pro`（#119）：持续稳定投送可达 53 分钟 0 断连；但 ColorOS 17 夜间/睡眠待机省电（含 `battery-exempt=false` 或跨日清理）可能静默回收后台进程、断网或闲置关闭无线调试，详见 [2.4](#24-厂商-rom-实机兼容注意事项与变通方案)（其余 ColorOS 版本/机型待补测） |
+| **vivo / iQOO (Android)** | OriginOS（含 OriginOS 7） | API 29–37（实测 API 37） | ✅ | ⚠️ | `0.9.14` 社区实测 `vivo X200 Pro mini`（#106）与 `vivo X Fold6`（#107）：亮屏投送稳定（实测 3 箱 52 分钟 0 断连），但 OriginOS 7 / Android 17 在熄屏/后台下即使已开标准电池优化豁免仍会周期性强断后台 TCP（`os error 103`）或静默杀进程，详见 [2.4](#24-厂商-rom-实机兼容注意事项与变通方案)（其余 OriginOS 版本/机型待补测） |
 | **Samsung / Pixel (Android)** | One UI / AOSP | API 29–36 | ⏳ | ⏳ | 等待社区实测上报（欢迎实测 Android 15/16 16KB 页设备） |
 | **Mac (Apple Silicon / macOS)** | macOS Sonoma / Sequoia+ | macOS 14.2+ | ⏳ | ⏳ | `aarch64-apple-darwin` 静态库、`CozyTingAudioKit` 多格式 AAC 单测与 `ProcessTapAudioEngine` 离线编译通过；真机系统音频录制授权（TCC）与实箱投送待人工交互验收 |
 | **iPhone / iPad (iOS / iPadOS)** | iOS / iPadOS | iOS 16+（规划） | ⏳ | ⏳ | L1 Rust C ABI / XCFramework 与 `design/` 规范已就绪，SwiftUI 客户端开发中 |
@@ -76,6 +78,23 @@
 - **适用场景**：在 **设置 → 采集引擎 → 无感授权方式** 中，除默认零外部依赖的「无线调试」外，还支持选择 **Shizuku**（一次授权在重启前保持可用，适合手机开热点给音箱联网或频繁切换 Wi-Fi 的场景，兼容 ADB/Root 模式的 Shizuku 及 Sui）与 **Root**（通过标准 `su` 拉起内置采集 Helper，免开开发者选项与无线调试，兼容 Magisk / KernelSU / APatch；且仅在主动测试或发起投送时调用 `su`，不在启动期静默弹窗）。
 - **系统版本要求**：三种授权方式共用同一套无感采集后端与 Fail-Closed 边界——**Android 13+（API 33+）** 支持单 App UID 隔离与真单 App 本机静音，**Android 11–12（API 30–32）** 仅支持显式全局媒体，**Android 10（API 29）** 仍沿用兼容模式。
 - **诚实测试边界**：Shizuku（`UserService`）与 Root（`su` + `uid=0` `"root"` 归属上下文）通道目前已完成构建、R8 混淆与离线 JVM 单测验证，**尚未在已 Root / 安装 Shizuku 的真机上完成端到端实测**（不同 ROM 下 `AudioFlinger` 对 `uid=0` 归属策略及 Magisk/KernelSU/APatch 授权行为可能存在差异），欢迎已开启 Shizuku / Root 的社区用户实测后在 Issue #61 回报结果。
+
+### 2.4 厂商 ROM 实机兼容注意事项与变通方案
+
+以下条目均基于社区实机运行日志核验整理，如实标注当前已验证与未验证边界，不宣称未经真机验证的底层修复：
+
+- **魅族 Flyme 10.5（`MEIZU 18 Pro` · Android 13 / API 33，Issue #66）**：
+  - **实测现象**：无感模式（`AudioPolicy` `ROUTE_FLAG_LOOP_BACK`）可与音箱正常建连并推流，但采集峰值全程为 `peak=0` 全零静音；同时 Flyme 10.5 易在运行期间关闭或轮换本机无线调试服务端口。
+  - **已验证变通与后续改善**：切至 **设置 → 采集引擎 → 兼容模式（`AudioPlaybackCapture`）** 可正常采集并出声（实机日志 `peak=32768`）。下一版本已补充连续 `peak=0` 静音诊断提示（PR #143）及 **Shizuku / Root** 无感授权方式（PR #126 / PR #144，待真机验证）；Flyme 底层 `ROUTE_FLAG_LOOP_BACK` 静音根因仍需真机进一步取证，当前不宣称已修复。
+- **华为 HarmonyOS 4.2 / EMUI 14.2（`HUAWEI P40 Pro` · Android 12 / API 31，Issue #92）**：
+  - **实测现象**：Android 12 不支持 Android 13+ 无感单 App 捕获，走兼容模式（`AudioPlaybackCapture`）。实机日志观察到播放酷我音乐（`cn.kuwo.player`）并开启本机静音时，约 60–70 秒后 `AudioPlaybackCapture` 输出可能静默跌为 `peak=0`（期间 RTSP/音箱链路保持正常）。
+  - **建议变通排查**：① 临时关闭本机静音，改为 **「保留本机出声」** 并手动调低手机媒体音量（不静音）测试是否缓解；② 关闭音乐 App 内的 Hi-Res / 硬件直通（Offload）与音效增强；③ 为 **窝爱听** 与 **音乐 App** 同时关闭电池优化限制并在多任务界面锁定两者卡片；④ 换用其他音乐 App 交叉对比。
+- **vivo OriginOS 7（`vivo X200 Pro mini` & `vivo X Fold6` · Android 17 / API 37，Issues #106、#107）**：
+  - **实测现象**：亮屏投送链路稳定（日志实测连续投送 3 台音箱 52 分钟、0 次断连）；但在熄屏/后台下，即使已开启 Android 标准电池优化豁免（`battery-exempt=true`），OriginOS 7 / Android 17 仍可能周期性强断后台 TCP 连接（`os error 103`）或直接静默回收后台进程与无感采集 Helper。
+  - **建议变通设置**：① 在系统设置中为 **窝爱听** 和 **音乐 App** 同时开启厂商级 **允许后台高耗电 / 无限制后台运行** 及 **熄屏/后台联网权限**；② 在多任务界面同时锁定两者卡片；③ 若无感采集 Helper 仍频繁被打断，可前往 **设置 → 采集引擎** 对比测试 **「兼容模式（旧机投屏）」**。
+- **OnePlus / realme ColorOS 17（`OnePlus 15T` & `realme GT5 Pro` · Android 17 / API 37，Issues #111、#119）**：
+  - **实测现象**：连续投送本身可稳定运行（日志实测最高连续 53 分钟、0 次断连）；但 ColorOS 17 的夜间/睡眠待机省电策略（例如未开电池豁免 `battery-exempt=false` 或跨日/凌晨清理）可能静默回收后台进程、断掉后台网络连接，或在闲置后关闭本机无线调试服务。
+  - **建议变通设置**：① 在应用耗电管理中开启 **「允许完全后台行为」 / 不限制电池**，并在多任务界面锁定应用卡片；② 检查并关闭 **睡眠待机优化 / 夜间省电断网** 限制；③ 若 ColorOS 闲置反复关闭无线调试，升级至包含 **Shizuku / Root** 无感授权（PR #126 / PR #144）的下一版本后，可优先尝试切换 Shizuku 或 Root 授权（真机兼容边界见 [2.3](#23-android-无感模式shizuku-与-root-授权说明与测试边界)），高频后台断流时亦可对比测试兼容模式。
 
 ---
 

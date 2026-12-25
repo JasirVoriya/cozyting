@@ -15,7 +15,7 @@
 | 拒捕获 App | 需专用测试包 |
 | 卸载重装 / 授权撤销 | 需真机 |
 | API 34/35/36 模拟器仪器测试 | 本轮未起模拟器 |
-| 各品牌后台（HyperOS Greeze 等） | WakeLock DISABLED 为系统行为；电池优化入口≠保活修复 |
+| 各品牌后台（HyperOS Greeze / OriginOS 7 / ColorOS 17 等） | WakeLock DISABLED、熄屏断网（`os error 103`）与夜间/后台静默杀进程为厂商 ROM 系统行为；标准电池优化豁免≠全机型保活修复，厂商级变通设置见 [COMPATIBILITY.md](COMPATIBILITY.md#24-厂商-rom-实机兼容注意事项与变通方案) |
 | 稳定性 ≥30 分钟双音箱 | 原 soak 未通过且本轮无设备 |
 | 网络抖动黑洞钩子实机 | 进程内注入≠真实丢包 |
 | x86_64 / armeabi-v7a | 仅构建 arm64-v8a；其他 ABI 未产出 |
