@@ -2,6 +2,7 @@ package com.cozyting.app
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.os.Looper
@@ -26,6 +27,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -425,6 +427,271 @@ class CastServiceSilenceRecoveryTest {
 
         actController.pause().stop().destroy()
         svcController.destroy()
+    }
+
+    @Test
+    fun quickCastPanel_seamlessFallbackWithoutRecordAudio_resumesAfterGrantAndClearsOnDenial() {
+        val app = RuntimeEnvironment.getApplication()
+        AppLocaleManager.saveSelectedLanguage(app, AppLanguage.ZH_CN)
+        val settingsStore = PrefsCastSettingsStore(app)
+        settingsStore.captureEngineMode = CaptureEngineMode.WIRELESS_DEBUG
+        settingsStore.captureScopeMode = CaptureScopeMode.SINGLE_APP
+        settingsStore.sourceMode = "app"
+        PrefsTargetAppStore(app).saveSelection(
+            TargetAppSelection(
+                packageName = "com.example.music",
+                label = "示例音乐",
+                signingCertSha256 = "cert-abc",
+            ),
+        )
+        shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
+
+        val fallbackSnapshot = SilenceRecoverySnapshot(
+            active = true,
+            phase = SilenceRecoveryPolicy.PHASE_STARTUP_SILENT,
+            engineMode = CaptureEngineMode.WIRELESS_DEBUG,
+            action = SilenceRecoveryAction.SWITCH_TO_COMPATIBILITY_MODE,
+            episodeNonce = 7L,
+        )
+
+        fun buildQuickPanelCasting(): Pair<org.robolectric.android.controller.ActivityController<QuickCastPanelActivity>, QuickCastPanelActivity> {
+            settingsStore.captureEngineMode = CaptureEngineMode.WIRELESS_DEBUG
+            CastService.setActiveReceiverIps(listOf("192.0.2.10"))
+            val ctrl = Robolectric.buildActivity(
+                QuickCastPanelActivity::class.java,
+                Intent().putExtra("ui_preview", true),
+            ).setup()
+            val act = ctrl.get()
+            act.applyUiPreviewStateForTest(
+                isDark = true,
+                previewNowPlaying = NowPlayingInfo.unavailable(""),
+                previewDevices = listOf(
+                    CastRouteSelection.Device("this", "本机", CastRouteSelection.Kind.THIS_DEVICE, true),
+                    CastRouteSelection.Device("192.0.2.10", "小爱音箱-0001", CastRouteSelection.Kind.SPEAKER, true),
+                ),
+                previewSelectedSpeakerIds = setOf("192.0.2.10"),
+                previewSelectedPackage = "com.example.music",
+                previewSelectedLabel = "示例音乐",
+                previewMasterVolume = 35,
+                previewSpeakerVolumes = mapOf("192.0.2.10" to 35),
+                previewCasting = true,
+                previewStats = null,
+            )
+            CastService.silenceRecoveryState = fallbackSnapshot
+            act.refreshSilenceRecoveryBannerUi()
+            shadowOf(Looper.getMainLooper()).idle()
+            return ctrl to act
+        }
+
+        // 1) Permission granted -> cleanly resumes MediaProjection cast switch
+        val (grantCtrl, grantAct) = buildQuickPanelCasting()
+        val grantActionBtn = grantAct.window.decorView.findViewWithTag<TextView>(SilenceRecoveryBannerController.TAG_ACTION_BUTTON)
+        assertNotNull("Expected switch-to-compat button in QuickCastPanelActivity", grantActionBtn)
+        grantActionBtn!!.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(CaptureEngineMode.STANDARD, settingsStore.captureEngineMode)
+        val stopSvc = shadowOf(grantAct).nextStartedService
+        assertNotNull("Expected ACTION_STOP service intent", stopSvc)
+        assertEquals(CastService.ACTION_STOP, stopSvc!!.action)
+        val permReq = shadowOf(grantAct).lastRequestedPermission
+        assertNotNull("Expected RECORD_AUDIO permission request", permReq)
+        assertEquals(QuickCastPanelActivity.REQ_PERMS, permReq.requestCode)
+        assertTrue(permReq.requestedPermissions.contains(Manifest.permission.RECORD_AUDIO))
+        val permActivityReq = shadowOf(grantAct).nextStartedActivityForResult
+        assertNotNull("Expected Android permission prompt activity", permActivityReq)
+        assertEquals(QuickCastPanelActivity.REQ_PERMS, permActivityReq!!.requestCode)
+        assertNull("MediaProjection must not launch before RECORD_AUDIO is granted", shadowOf(grantAct).nextStartedActivityForResult)
+
+        // Also confirm alert banner wasn't overwritten by premature "switched" toast
+        val grantAlertText = ReflectionHelpers.getField<TextView>(grantAct, "alertText")
+        assertEquals(grantAct.getString(R.string.main_err_record_audio_needed), grantAlertText.text.toString())
+
+        // Simulate CastService stopped & user granting RECORD_AUDIO
+        CastService.running.set(false)
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        grantAct.onRequestPermissionsResult(
+            QuickCastPanelActivity.REQ_PERMS,
+            arrayOf(Manifest.permission.RECORD_AUDIO),
+            intArrayOf(PackageManager.PERMISSION_GRANTED),
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val projectionReq = shadowOf(grantAct).nextStartedActivityForResult
+        assertNotNull("Expected MediaProjection consent activity after RECORD_AUDIO grant", projectionReq)
+        assertEquals(QuickCastPanelActivity.REQ_PROJECTION, projectionReq!!.requestCode)
+        grantCtrl.pause().stop().destroy()
+
+        // 2) Permission denied -> clears pending state with feedback and does NOT start cast
+        shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
+        val (denyCtrl, denyAct) = buildQuickPanelCasting()
+        val denyActionBtn = denyAct.window.decorView.findViewWithTag<TextView>(SilenceRecoveryBannerController.TAG_ACTION_BUTTON)
+        assertNotNull(denyActionBtn)
+        denyActionBtn!!.performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val denyPermActivityReq = shadowOf(denyAct).nextStartedActivityForResult
+        assertNotNull(denyPermActivityReq)
+        assertEquals(QuickCastPanelActivity.REQ_PERMS, denyPermActivityReq!!.requestCode)
+
+        CastService.running.set(false)
+        denyAct.onRequestPermissionsResult(
+            QuickCastPanelActivity.REQ_PERMS,
+            arrayOf(Manifest.permission.RECORD_AUDIO),
+            intArrayOf(PackageManager.PERMISSION_DENIED),
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNull("MediaProjection must not launch when RECORD_AUDIO is denied", shadowOf(denyAct).nextStartedActivityForResult)
+        val alertTextView = ReflectionHelpers.getField<TextView>(denyAct, "alertText")
+        assertEquals(denyAct.getString(R.string.main_err_record_audio_denied), alertTextView.text.toString())
+
+        // Later unrelated grant must not replay stale speakers because pending state was cleared
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        denyAct.onRequestPermissionsResult(
+            QuickCastPanelActivity.REQ_PERMS,
+            arrayOf(Manifest.permission.RECORD_AUDIO),
+            intArrayOf(PackageManager.PERMISSION_GRANTED),
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull("Pending fallback speakers must stay cleared after denial", shadowOf(denyAct).nextStartedActivityForResult)
+
+        denyCtrl.pause().stop().destroy()
+    }
+
+    @Test
+    fun disableLocalMuteAndRebuildCapture_whenRebuildFails_surfacesReconnectCastAndNotifiesUi() {
+        val controller = Robolectric.buildService(CastService::class.java).create()
+        val service = controller.get()
+        var nowMs = 30_000L
+        val listenerInvocations = AtomicInteger(0)
+        val failingBackend = FakeCaptureBackend(
+            onRebuild = { _, _ -> AudioCaptureBackend.StartResult.Failed("MediaProjection expired") },
+        )
+
+        CastService.running.set(true)
+        CastService.handle = 55555L
+        CastService.source = "app"
+        CastService.paused = false
+        CastService.activeEngineMode = CaptureEngineMode.STANDARD
+        CastService.targetPackage = "com.example.kuwo"
+        CastService.targetChangeListener = { listenerInvocations.incrementAndGet() }
+        service.resetSessionCounters()
+        service.clockMsProvider = { nowMs }
+        service.autoRebuildExecutorForTest = { it.run() }
+        service.setCaptureBackendForTest(failingBackend, uid = 10292, keepLocalOutput = false)
+
+        val disableIntent = Intent(service, CastService::class.java).setAction(CastService.ACTION_DISABLE_LOCAL_MUTE)
+        service.onStartCommand(disableIntent, 0, 1)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(1, failingBackend.rebuildCalls.size)
+        assertEquals(10292 to true, failingBackend.rebuildCalls[0])
+        assertTrue(PrefsCastSettingsStore(service).keepLocalOutput)
+        assertTrue("Failed manual rebuild must keep banner active", CastService.silenceRecoveryState.active)
+        assertEquals(
+            "Failed manual rebuild must direct user to RECONNECT_CAST instead of silent dead capture",
+            SilenceRecoveryAction.RECONNECT_CAST,
+            CastService.silenceRecoveryState.action,
+        )
+        assertFalse(CastService.silenceRecoveryState.rebuildInProgress)
+        assertFalse(CastService.silenceRecoveryState.localMuteEnabled)
+        assertTrue("Notification/UI hint should be populated on rebuild failure", CastService.silenceHintMessage.isNotBlank())
+        assertTrue("UI targetChangeListener must be notified on failure", listenerInvocations.get() > 0)
+        assertTrue(
+            CastService.recentEventsSnapshot().any {
+                it.contains("SILENCE_RECOVERY action=disable_local_mute_result ok=false")
+            },
+        )
+
+        // Subsequent silent ticks must not trigger endless rebuilds on the failed backend
+        for (sec in 1..20) {
+            nowMs += 1_000L
+            service.recordCapturedPcmPeak(0)
+            service.evaluateSilenceTick(targetSessionPlaying = true, isMusicActiveOverride = true)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Must not trigger additional rebuilds after manual rebuild failure", 1, failingBackend.rebuildCalls.size)
+        assertEquals(SilenceRecoveryAction.RECONNECT_CAST, CastService.silenceRecoveryState.action)
+
+        CastService.handle = 0L
+        controller.destroy()
+    }
+
+    @Test
+    fun compatibilityMode_autoRebuildingClearsWhenAbortedWhilePausedOrMusicPausesAfterRebuild() {
+        val controller = Robolectric.buildService(CastService::class.java).create()
+        val service = controller.get()
+        val fakeBackend = FakeCaptureBackend()
+        val listenerInvocations = AtomicInteger(0)
+        val deferredTasks = mutableListOf<Runnable>()
+        var nowMs = 40_000L
+
+        CastService.running.set(true)
+        CastService.handle = 77777L
+        CastService.source = "app"
+        CastService.paused = false
+        CastService.activeEngineMode = CaptureEngineMode.STANDARD
+        CastService.targetPackage = "com.example.kuwo"
+        CastService.targetChangeListener = { listenerInvocations.incrementAndGet() }
+        service.resetSessionCounters()
+        service.clockMsProvider = { nowMs }
+        service.autoRebuildExecutorForTest = { deferredTasks += it }
+        service.setCaptureBackendForTest(fakeBackend, uid = 10292, keepLocalOutput = false)
+
+        // Part A: Scheduled rebuild aborts early when paused before captureLock executes
+        service.recordCapturedPcmPeak(24000)
+        service.evaluateSilenceTick(targetSessionPlaying = true, isMusicActiveOverride = true)
+        for (tick in 1..CastService.SILENCE_THRESHOLD_TICKS) {
+            nowMs += 1_000L
+            service.recordCapturedPcmPeak(0)
+            service.evaluateSilenceTick(targetSessionPlaying = true, isMusicActiveOverride = true)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(1, deferredTasks.size)
+        assertTrue(CastService.silenceRecoveryState.active)
+        assertEquals(SilenceRecoveryAction.AUTO_REBUILDING, CastService.silenceRecoveryState.action)
+
+        val notificationsBeforeAbort = listenerInvocations.get()
+        CastService.paused = true
+        deferredTasks.removeAt(0).run()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue("Aborted rebuild must not touch backend", fakeBackend.rebuildCalls.isEmpty())
+        assertFalse("Aborted rebuild must clear AUTO_REBUILDING banner", CastService.silenceRecoveryState.active)
+        assertEquals(SilenceRecoveryAction.NONE, CastService.silenceRecoveryState.action)
+        assertEquals("Aborted rebuild must refund attempt quota", 0, service.silenceRecoveryPolicy.attemptsUsed())
+        assertTrue("UI listener must be notified on early abort", listenerInvocations.get() > notificationsBeforeAbort)
+
+        // Part B: Rebuild 1 finishes, then user pauses music -> AUTO_REBUILDING clears on next tick
+        CastService.paused = false
+        service.autoRebuildExecutorForTest = { it.run() }
+        for (tick in 1..CastService.SILENCE_THRESHOLD_TICKS) {
+            nowMs += 1_000L
+            service.recordCapturedPcmPeak(0)
+            service.evaluateSilenceTick(targetSessionPlaying = true, isMusicActiveOverride = true)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(1, fakeBackend.rebuildCalls.size)
+        assertTrue(CastService.silenceRecoveryState.active)
+        assertEquals(SilenceRecoveryAction.AUTO_REBUILDING, CastService.silenceRecoveryState.action)
+        assertFalse(CastService.silenceRecoveryState.rebuildInProgress)
+
+        val notificationsBeforePause = listenerInvocations.get()
+        nowMs += 1_000L
+        service.recordCapturedPcmPeak(0)
+        service.evaluateSilenceTick(targetSessionPlaying = false, isMusicActiveOverride = false)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse("Pausing music after rebuild must clear AUTO_REBUILDING spinner", CastService.silenceRecoveryState.active)
+        assertEquals(SilenceRecoveryAction.NONE, CastService.silenceRecoveryState.action)
+        assertEquals("Used attempt quota must remain recorded", 1, service.silenceRecoveryPolicy.attemptsUsed())
+        assertTrue("UI listener must be notified when spinner clears on pause", listenerInvocations.get() > notificationsBeforePause)
+
+        CastService.handle = 0L
+        controller.destroy()
     }
 
     @Test

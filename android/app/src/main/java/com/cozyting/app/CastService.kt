@@ -34,6 +34,7 @@ import com.cozyting.app.capture.PcmProbe
 import com.cozyting.app.capture.PrefsTargetAppStore
 import com.cozyting.app.capture.ProjectionSessionPolicy
 import com.cozyting.app.capture.ShellAuthMethod
+import com.cozyting.app.capture.SilenceRecoveryAction
 import com.cozyting.app.capture.SilenceRecoveryPolicy
 import com.cozyting.app.capture.SilenceRecoverySnapshot
 import com.cozyting.app.capture.TargetAppSelection
@@ -544,7 +545,23 @@ class CastService : Service() {
                 }
                 return START_NOT_STICKY
             }
-            ACTION_PAUSE -> { bg("pause") { paused = true; event("暂停: " + NativeBridge.pause(h)); updateNotification(); QuickSettingsTileCompat.requestListeningState(this) }; return START_NOT_STICKY }
+            ACTION_PAUSE -> {
+                bg("pause") {
+                    paused = true
+                    silenceRecoveryPolicy.onPlaybackPausedOrInactive()?.let { cleared ->
+                        silenceRecoveryState = cleared
+                        main.post {
+                            if (running.get()) {
+                                targetChangeListener?.invoke()
+                            }
+                        }
+                    }
+                    event("暂停: " + NativeBridge.pause(h))
+                    updateNotification()
+                    QuickSettingsTileCompat.requestListeningState(this)
+                }
+                return START_NOT_STICKY
+            }
             ACTION_RESUME -> { bg("resume") { event("恢复: " + NativeBridge.resume(h)); paused = false; updateNotification(); QuickSettingsTileCompat.requestListeningState(this) }; return START_NOT_STICKY }
             ACTION_ADD -> {
                 val ip = intent.getStringExtra(EXTRA_IP).orEmpty().trim()
@@ -959,19 +976,40 @@ class CastService : Service() {
         targetSessionPlaying: Boolean,
         isMusicActiveOverride: Boolean? = null,
     ): SilenceTickResult {
+        var cachedEvidence: PlaybackEvidence? = null
+        fun resolveEvidence(): PlaybackEvidence {
+            cachedEvidence?.let { return it }
+            val musicActive = isMusicActiveOverride ?: runCatching {
+                getSystemService(AudioManager::class.java)?.isMusicActive ?: false
+            }.getOrDefault(false)
+            return PlaybackEvidence(
+                targetSessionPlaying = targetSessionPlaying,
+                isMusicActive = musicActive,
+            ).also { cachedEvidence = it }
+        }
+
         val result = silenceTracker.onStatsTick(
             isAppSource = source == "app",
             isPaused = paused,
-            playbackEvidenceProvider = {
-                val musicActive = isMusicActiveOverride ?: runCatching {
-                    getSystemService(AudioManager::class.java)?.isMusicActive ?: false
-                }.getOrDefault(false)
-                PlaybackEvidence(
-                    targetSessionPlaying = targetSessionPlaying,
-                    isMusicActive = musicActive,
-                )
-            },
+            playbackEvidenceProvider = { resolveEvidence() },
         )
+        if (source == "app" && activeEngineMode == CaptureEngineMode.STANDARD) {
+            val snap = silenceRecoveryPolicy.snapshot()
+            if (snap.active && snap.action == SilenceRecoveryAction.AUTO_REBUILDING && !snap.rebuildInProgress) {
+                val inactive = paused || !resolveEvidence().hasPositiveEvidence
+                if (inactive) {
+                    silenceRecoveryPolicy.onPlaybackPausedOrInactive()?.let { cleared ->
+                        silenceRecoveryState = cleared
+                        main.post {
+                            if (running.get()) {
+                                updateNotification(force = false)
+                                targetChangeListener?.invoke()
+                            }
+                        }
+                    }
+                }
+            }
+        }
         val phase = result.snapshotPhase
         if (phase != null) {
             val ev = result.playbackEvidence ?: PlaybackEvidence(targetSessionPlaying, false)
@@ -1057,6 +1095,15 @@ class CastService : Service() {
                     }
                 }
             }
+            is SilenceRecoveryPolicy.Decision.Cleared -> {
+                silenceRecoveryState = decision.snapshot
+                main.post {
+                    if (running.get()) {
+                        updateNotification(force = false)
+                        targetChangeListener?.invoke()
+                    }
+                }
+            }
             is SilenceRecoveryPolicy.Decision.CooldownActive,
             SilenceRecoveryPolicy.Decision.NoOp,
             -> Unit
@@ -1066,11 +1113,13 @@ class CastService : Service() {
     private fun executeCompatibilityAutoRebuild(attempt: Int, maxAttempts: Int) {
         synchronized(captureLock) {
             if (!running.get() || source != "app" || activeEngineMode != CaptureEngineMode.STANDARD || paused) {
-                silenceRecoveryState = silenceRecoveryPolicy.onRebuildFinished(
-                    succeeded = false,
-                    keepLocalOutput = activeKeepLocalOutput,
-                    nowMs = clockMsProvider(),
-                )
+                silenceRecoveryState = silenceRecoveryPolicy.onRebuildAborted()
+                main.post {
+                    if (running.get()) {
+                        updateNotification(force = false)
+                        targetChangeListener?.invoke()
+                    }
+                }
                 return
             }
             val backend = captureBackend
@@ -1130,6 +1179,11 @@ class CastService : Service() {
                     event(errLine)
                 }
             }
+            if (paused) {
+                silenceRecoveryPolicy.onPlaybackPausedOrInactive()?.let { cleared ->
+                    silenceRecoveryState = cleared
+                }
+            }
             main.post {
                 if (running.get()) {
                     updateNotification(force = false)
@@ -1137,6 +1191,14 @@ class CastService : Service() {
                 }
             }
         }
+    }
+
+    private fun publishManualRebuildFailure() {
+        silenceRecoveryState = silenceRecoveryPolicy.onManualRebuildFailed(keepLocalOutput = true)
+        val locCtx = runCatching { AppLocaleManager.localizedContext(this) }.getOrDefault(this)
+        val failHint = locCtx.getString(R.string.silence_recovery_compat_reconnect_title)
+        activeSilenceHint = failHint
+        silenceHintMessage = failHint
     }
 
     private fun disableLocalMuteAndRebuildCapture() {
@@ -1159,7 +1221,13 @@ class CastService : Service() {
             event(startLine)
 
             val backend = captureBackend
-            if (backend != null) {
+            if (backend == null) {
+                val errLine = "SILENCE_RECOVERY action=disable_local_mute_result " +
+                    "ok=false keepLocal=true reason=no_backend"
+                runCatching { AppLog.w(TAG, errLine) }
+                event(errLine)
+                publishManualRebuildFailure()
+            } else {
                 val result = backend.rebuildCapture(captureUid, keepLocalOutput = true)
                 when (result) {
                     is AudioCaptureBackend.StartResult.Started -> {
@@ -1174,6 +1242,7 @@ class CastService : Service() {
                             "ok=false keepLocal=true detail=${result.messageZh}"
                         runCatching { AppLog.w(TAG, errLine) }
                         event(errLine)
+                        publishManualRebuildFailure()
                     }
                 }
             }

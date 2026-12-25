@@ -53,6 +53,7 @@ class SilenceRecoveryPolicy(
 
         data class Exhausted(val snapshot: SilenceRecoverySnapshot) : Decision()
         data class ShowFallbackOnly(val snapshot: SilenceRecoverySnapshot) : Decision()
+        data class Cleared(val snapshot: SilenceRecoverySnapshot) : Decision()
     }
 
     data class AudibleRecoveryResult(
@@ -64,6 +65,7 @@ class SilenceRecoveryPolicy(
 
     private var attemptsUsed: Int = 0
     private var rebuildInProgress: Boolean = false
+    private var prevRebuildStartedAtMs: Long = 0L
     private var lastRebuildStartedAtMs: Long = 0L
     private var lastRebuildFinishedAtMs: Long = 0L
     private var awaitingAudibleVerification: Boolean = false
@@ -89,6 +91,7 @@ class SilenceRecoveryPolicy(
     fun reset() {
         attemptsUsed = 0
         rebuildInProgress = false
+        prevRebuildStartedAtMs = 0L
         lastRebuildStartedAtMs = 0L
         lastRebuildFinishedAtMs = 0L
         awaitingAudibleVerification = false
@@ -109,7 +112,7 @@ class SilenceRecoveryPolicy(
         if (!awaitingAudibleVerification && !currentSnapshot.active) return null
         val wasAwaiting = awaitingAudibleVerification
         val attempt = lastRebuildAttemptForVerify
-        val refTs = if (lastRebuildFinishedAtMs > 0L) lastRebuildFinishedAtMs else lastRebuildStartedAtMs
+        val refTs = maxOf(lastRebuildFinishedAtMs, lastRebuildStartedAtMs)
         val elapsedMs = if (wasAwaiting && refTs > 0L) (nowMs - refTs).coerceAtLeast(0L) else 0L
         awaitingAudibleVerification = false
         lastRebuildAttemptForVerify = 0
@@ -165,9 +168,10 @@ class SilenceRecoveryPolicy(
         }
 
         // 兼容模式（AudioPlaybackCapture）：必须有明确播放证据才允许自动重建或弹出恢复动作，
-        // 避免用户在音源未开播或主动暂停时产生误重建。
+        // 避免用户在音源未开播或主动暂停时产生误重建；若之前停留在非执行中的 AUTO_REBUILDING 观察态则退出。
         if (!hasPositivePlaybackEvidence) {
-            return Decision.NoOp
+            val cleared = onPlaybackPausedOrInactive()
+            return if (cleared != null) Decision.Cleared(cleared) else Decision.NoOp
         }
         if (rebuildInProgress) {
             return Decision.NoOp
@@ -182,6 +186,7 @@ class SilenceRecoveryPolicy(
             }
             attemptsUsed++
             rebuildInProgress = true
+            prevRebuildStartedAtMs = lastRebuildStartedAtMs
             lastRebuildStartedAtMs = nowMs
             awaitingAudibleVerification = true
             lastRebuildAttemptForVerify = attemptsUsed
@@ -269,6 +274,82 @@ class SilenceRecoveryPolicy(
                 localMuteEnabled = !keepLocalOutput,
             )
         }
+        return currentSnapshot
+    }
+
+    /**
+     * 自动重建在真正执行前因投送暂停、停止或切模式而提前中止：
+     * - 回滚本次未执行的重试配额与开始时间戳；
+     * - 清除 `rebuildInProgress` 与 `AUTO_REBUILDING` 旋转横幅，避免永久卡住。
+     */
+    @Synchronized
+    fun onRebuildAborted(): SilenceRecoverySnapshot {
+        if (rebuildInProgress && attemptsUsed > 0) {
+            attemptsUsed--
+            lastRebuildStartedAtMs = prevRebuildStartedAtMs
+        }
+        rebuildInProgress = false
+        awaitingAudibleVerification = false
+        lastRebuildAttemptForVerify = 0
+        if (currentSnapshot.action == SilenceRecoveryAction.AUTO_REBUILDING) {
+            currentSnapshot = SilenceRecoverySnapshot(
+                active = false,
+                autoRebuildAttempts = attemptsUsed,
+                maxAutoRebuildAttempts = maxAutoRebuilds,
+            )
+        }
+        return currentSnapshot
+    }
+
+    /**
+     * 当投送暂停或音乐暂停（无播放证据）时调用：
+     * 若当前仅停留在非执行中的 `AUTO_REBUILDING` 观察态，退出旋转进度横幅并保留已用重试计数，
+     * 避免用户暂停音乐后横幅永久卡在「正在自动重建捕获…」。
+     *
+     * @return 若本次调用清除了激活态返回最新快照，否则返回 `null`。
+     */
+    @Synchronized
+    fun onPlaybackPausedOrInactive(): SilenceRecoverySnapshot? {
+        if (rebuildInProgress) return null
+        if (!currentSnapshot.active || currentSnapshot.action != SilenceRecoveryAction.AUTO_REBUILDING) {
+            return null
+        }
+        awaitingAudibleVerification = false
+        lastRebuildAttemptForVerify = 0
+        currentSnapshot = SilenceRecoverySnapshot(
+            active = false,
+            autoRebuildAttempts = attemptsUsed,
+            maxAutoRebuildAttempts = maxAutoRebuilds,
+        )
+        return currentSnapshot
+    }
+
+    /**
+     * 手动「关闭本机静音并重建」失败时，旧 `AudioRecord` 已被释放且无法恢复捕获：
+     * 直接切入 [SilenceRecoveryAction.RECONNECT_CAST] 引导用户重新连接，并将自动重试配额置为已耗尽，
+     * 防止会话陷入静默死流或在失效投影上重复自动重建。
+     */
+    @Synchronized
+    fun onManualRebuildFailed(
+        keepLocalOutput: Boolean,
+        phase: String = PHASE_MID_STREAM_DROP,
+    ): SilenceRecoverySnapshot {
+        rebuildInProgress = false
+        awaitingAudibleVerification = false
+        lastRebuildAttemptForVerify = 0
+        attemptsUsed = maxAutoRebuilds
+        episodeNonce++
+        currentSnapshot = SilenceRecoverySnapshot(
+            active = true,
+            phase = phase,
+            engineMode = CaptureEngineMode.STANDARD,
+            action = SilenceRecoveryAction.RECONNECT_CAST,
+            autoRebuildAttempts = attemptsUsed.coerceAtLeast(1),
+            maxAutoRebuildAttempts = maxAutoRebuilds,
+            rebuildInProgress = false,
+            localMuteEnabled = !keepLocalOutput,
+            episodeNonce = episodeNonce,
+        )
         return currentSnapshot
     }
 }

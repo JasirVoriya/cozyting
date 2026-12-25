@@ -294,4 +294,166 @@ class SilenceRecoveryPolicyTest {
         assertFalse(afterSecondFail.rebuildInProgress)
         assertEquals(SilenceRecoveryAction.DISABLE_LOCAL_MUTE, afterSecondFail.action)
     }
+
+    @Test
+    fun autoRebuilding_clearsWhenPlaybackPausedOrInactive_andPreservesUsedAttempts() {
+        val policy = SilenceRecoveryPolicy(maxAutoRebuilds = 2, cooldownMs = 15_000L)
+
+        val d1 = policy.onSustainedSilence(
+            engineMode = CaptureEngineMode.STANDARD,
+            phase = SilenceRecoveryPolicy.PHASE_MID_STREAM_DROP,
+            hasPositivePlaybackEvidence = true,
+            keepLocalOutput = false,
+            nowMs = 10_000L,
+        )
+        assertTrue(d1 is SilenceRecoveryPolicy.Decision.TriggerAutoRebuild)
+        policy.onRebuildFinished(succeeded = true, keepLocalOutput = false, nowMs = 10_200L)
+        assertTrue(policy.snapshot().active)
+        assertEquals(SilenceRecoveryAction.AUTO_REBUILDING, policy.snapshot().action)
+        assertFalse(policy.snapshot().rebuildInProgress)
+
+        // Music paused / CastService paused -> clears spinner without resetting used attempts
+        val cleared = policy.onPlaybackPausedOrInactive()
+        assertNotNull(cleared)
+        assertFalse(cleared!!.active)
+        assertEquals(SilenceRecoveryAction.NONE, cleared.action)
+        assertFalse(policy.isAwaitingAudibleVerification())
+        assertEquals(1, policy.attemptsUsed())
+        assertNull("Repeated pause signal must be idempotent", policy.onPlaybackPausedOrInactive())
+
+        // After cooldown, playback resumes silently -> attempt 2/2 triggers; then no-evidence tick clears spinner
+        val d2 = policy.onSustainedSilence(
+            engineMode = CaptureEngineMode.STANDARD,
+            phase = SilenceRecoveryPolicy.PHASE_MID_STREAM_DROP,
+            hasPositivePlaybackEvidence = true,
+            keepLocalOutput = false,
+            nowMs = 26_000L,
+        )
+        assertTrue(d2 is SilenceRecoveryPolicy.Decision.TriggerAutoRebuild)
+        assertEquals(2, (d2 as SilenceRecoveryPolicy.Decision.TriggerAutoRebuild).attempt)
+        policy.onRebuildFinished(succeeded = true, keepLocalOutput = false, nowMs = 26_200L)
+
+        val clearedByDecision = policy.onSustainedSilence(
+            engineMode = CaptureEngineMode.STANDARD,
+            phase = SilenceRecoveryPolicy.PHASE_MID_STREAM_DROP,
+            hasPositivePlaybackEvidence = false,
+            keepLocalOutput = false,
+            nowMs = 27_000L,
+        )
+        assertTrue("Expected Decision.Cleared, got $clearedByDecision", clearedByDecision is SilenceRecoveryPolicy.Decision.Cleared)
+        assertFalse(policy.snapshot().active)
+        assertEquals(SilenceRecoveryAction.NONE, policy.snapshot().action)
+        assertEquals(2, policy.attemptsUsed())
+    }
+
+    @Test
+    fun autoRebuildAbortedEarly_rollsBackQuotaAndClearsAutoRebuilding() {
+        val policy = SilenceRecoveryPolicy(maxAutoRebuilds = 2, cooldownMs = 15_000L)
+
+        val d1 = policy.onSustainedSilence(
+            engineMode = CaptureEngineMode.STANDARD,
+            phase = SilenceRecoveryPolicy.PHASE_MID_STREAM_DROP,
+            hasPositivePlaybackEvidence = true,
+            keepLocalOutput = false,
+            nowMs = 10_000L,
+        )
+        assertTrue(d1 is SilenceRecoveryPolicy.Decision.TriggerAutoRebuild)
+        assertTrue(policy.isRebuildInProgress())
+        assertEquals(1, policy.attemptsUsed())
+
+        // Aborted before execution (e.g. paused in between scheduling and lock acquisition)
+        val aborted = policy.onRebuildAborted()
+        assertFalse(aborted.active)
+        assertEquals(SilenceRecoveryAction.NONE, aborted.action)
+        assertFalse(policy.isRebuildInProgress())
+        assertFalse(policy.isAwaitingAudibleVerification())
+        assertEquals(0, policy.attemptsUsed())
+
+        // Next sustained silence immediately gets full attempt 1 without spurious cooldown
+        val retry1 = policy.onSustainedSilence(
+            engineMode = CaptureEngineMode.STANDARD,
+            phase = SilenceRecoveryPolicy.PHASE_MID_STREAM_DROP,
+            hasPositivePlaybackEvidence = true,
+            keepLocalOutput = false,
+            nowMs = 11_000L,
+        )
+        assertTrue(retry1 is SilenceRecoveryPolicy.Decision.TriggerAutoRebuild)
+        assertEquals(1, (retry1 as SilenceRecoveryPolicy.Decision.TriggerAutoRebuild).attempt)
+        policy.onRebuildFinished(succeeded = true, keepLocalOutput = false, nowMs = 11_200L)
+
+        // Start attempt 2 at t=27_000, abort it, verify attempt 2 can still run at t=27_500 (since t1 finished at 11_200)
+        val d2 = policy.onSustainedSilence(
+            engineMode = CaptureEngineMode.STANDARD,
+            phase = SilenceRecoveryPolicy.PHASE_MID_STREAM_DROP,
+            hasPositivePlaybackEvidence = true,
+            keepLocalOutput = false,
+            nowMs = 27_000L,
+        )
+        assertTrue(d2 is SilenceRecoveryPolicy.Decision.TriggerAutoRebuild)
+        assertEquals(2, (d2 as SilenceRecoveryPolicy.Decision.TriggerAutoRebuild).attempt)
+        policy.onRebuildAborted()
+        assertEquals(1, policy.attemptsUsed())
+        assertFalse(policy.snapshot().active)
+
+        val retry2 = policy.onSustainedSilence(
+            engineMode = CaptureEngineMode.STANDARD,
+            phase = SilenceRecoveryPolicy.PHASE_MID_STREAM_DROP,
+            hasPositivePlaybackEvidence = true,
+            keepLocalOutput = false,
+            nowMs = 27_500L,
+        )
+        assertTrue("Aborted attempt 2 must not impose new cooldown, got $retry2", retry2 is SilenceRecoveryPolicy.Decision.TriggerAutoRebuild)
+        assertEquals(2, (retry2 as SilenceRecoveryPolicy.Decision.TriggerAutoRebuild).attempt)
+    }
+
+    @Test
+    fun manualRebuildFailed_surfacesReconnectCastAndExhaustsAutoRebuilds() {
+        val policy = SilenceRecoveryPolicy(maxAutoRebuilds = 2, cooldownMs = 15_000L)
+
+        val failedSnap = policy.onManualRebuildFailed(keepLocalOutput = true)
+        assertTrue(failedSnap.active)
+        assertFalse(failedSnap.rebuildInProgress)
+        assertFalse(failedSnap.localMuteEnabled)
+        assertEquals(SilenceRecoveryAction.RECONNECT_CAST, failedSnap.action)
+        assertEquals(2, policy.attemptsUsed())
+
+        // Subsequent sustained silence does not restart AUTO_REBUILDING on a dead capture
+        val next = policy.onSustainedSilence(
+            engineMode = CaptureEngineMode.STANDARD,
+            phase = SilenceRecoveryPolicy.PHASE_MID_STREAM_DROP,
+            hasPositivePlaybackEvidence = true,
+            keepLocalOutput = true,
+            nowMs = 60_000L,
+        )
+        assertEquals(SilenceRecoveryPolicy.Decision.NoOp, next)
+        assertEquals(SilenceRecoveryAction.RECONNECT_CAST, policy.snapshot().action)
+    }
+
+    @Test
+    fun secondRebuildFastAudibleResume_beforeFinishCallback_usesLatestRebuildTimestamp() {
+        val policy = SilenceRecoveryPolicy(maxAutoRebuilds = 2, cooldownMs = 15_000L)
+
+        policy.onSustainedSilence(
+            engineMode = CaptureEngineMode.STANDARD,
+            phase = SilenceRecoveryPolicy.PHASE_MID_STREAM_DROP,
+            hasPositivePlaybackEvidence = true,
+            keepLocalOutput = false,
+            nowMs = 10_000L,
+        )
+        policy.onRebuildFinished(succeeded = true, keepLocalOutput = false, nowMs = 10_200L)
+
+        policy.onSustainedSilence(
+            engineMode = CaptureEngineMode.STANDARD,
+            phase = SilenceRecoveryPolicy.PHASE_MID_STREAM_DROP,
+            hasPositivePlaybackEvidence = true,
+            keepLocalOutput = false,
+            nowMs = 26_000L,
+        )
+        // New capture thread reports non-zero peak before onRebuildFinished(2) runs
+        val resumed = policy.onAudiblePcm(peak = 12_000, nowMs = 26_400L)
+        assertNotNull(resumed)
+        assertTrue(resumed!!.resumedAfterRebuild)
+        assertEquals(2, resumed.attempt)
+        assertEquals(400L, resumed.elapsedSinceRebuildMs)
+    }
 }

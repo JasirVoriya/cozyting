@@ -432,6 +432,7 @@ class MainActivity : Activity() {
         AppUpdateManager.removeListener(updateCheckListener)
         ShizukuAuthClient.removePermissionResultListener(shizukuPermListener)
         pendingShizukuRetrySpeakers = null
+        pendingCompatFallbackSpeakers = null
         main.removeCallbacks(autoUpdateCheckRunnable)
         main.removeCallbacks(hideTransientStatusRunnable)
         runCatching { latencyPopup?.dismiss() }
@@ -531,6 +532,10 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         suppressNextResumeAutoDiscover = true
         if (requestCode != REQ_PERMS) return
+        if (permissions.isEmpty()) {
+            pendingCompatFallbackSpeakers = null
+            return
+        }
         var recordAudioGranted = false
         permissions.forEachIndexed { i, p ->
             val ok = grantResults.getOrNull(i) == PackageManager.PERMISSION_GRANTED
@@ -548,6 +553,9 @@ class MainActivity : Activity() {
             pendingCompatFallbackSpeakers = null
             if (!pending.isNullOrEmpty() && !CastService.running.get()) {
                 retrySpeakersAfterModeChange(pending)
+                if (lastStatusKind == StatusBannerKind.HIDDEN) {
+                    showTransientStatus(getString(R.string.silence_recovery_toast_switched_compat), durationMs = 3500L)
+                }
             }
         }
     }
@@ -2792,15 +2800,15 @@ class MainActivity : Activity() {
         refreshSilenceRecoveryBannerUi()
         if (targetSpeakers.isNotEmpty()) {
             val needRecordPerm = settingsStore.sourceMode != "silent" &&
+                selectedPackage.isNotBlank() &&
                 checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
-            if (needRecordPerm) {
-                pendingCompatFallbackSpeakers = targetSpeakers
-            }
+            pendingCompatFallbackSpeakers = if (needRecordPerm) targetSpeakers else null
             retrySpeakersAfterModeChange(targetSpeakers)
             if (lastStatusKind == StatusBannerKind.HIDDEN) {
                 showTransientStatus(getString(R.string.silence_recovery_toast_switched_compat), durationMs = 3500L)
             }
         } else {
+            pendingCompatFallbackSpeakers = null
             showTransientStatus(getString(R.string.main_status_switched_standard), durationMs = 3000L)
         }
     }

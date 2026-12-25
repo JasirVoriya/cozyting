@@ -94,8 +94,8 @@ import java.util.UUID
  */
 class QuickCastPanelActivity : Activity() {
     companion object {
-        private const val REQ_PERMS = 51
-        private const val REQ_PROJECTION = 52
+        internal const val REQ_PERMS = 51
+        internal const val REQ_PROJECTION = 52
         private const val REQ_APP_PICKER = 53
         private const val ALERT_DURATION_MS = 5_000L
         private const val PANEL_VERTICAL_MARGIN_DP = 12
@@ -231,6 +231,7 @@ class QuickCastPanelActivity : Activity() {
     private var draggingSpeakerVolume = false
     private var pendingDeviceListRender = false
     private var pendingStart: Intent? = null
+    private var pendingCompatFallbackSpeakers: Set<String>? = null
     private var discoverInFlight = false
     private var refreshSpinnerAnim: ObjectAnimator? = null
     private var volumeConfirmDialog: Dialog? = null
@@ -376,6 +377,7 @@ class QuickCastPanelActivity : Activity() {
 
     override fun onDestroy() {
         volumeKeyController.cancel()
+        pendingCompatFallbackSpeakers = null
         main.removeCallbacks(poll)
         main.removeCallbacks(clearAlertRunnable)
         if (::scrimView.isInitialized) scrimView.animate().cancel()
@@ -396,6 +398,42 @@ class QuickCastPanelActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         dismissAnimated()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_PERMS) return
+        if (permissions.isEmpty()) {
+            pendingCompatFallbackSpeakers = null
+            return
+        }
+        var recordAudioGranted = false
+        permissions.forEachIndexed { i, p ->
+            val ok = grantResults.getOrNull(i) == PackageManager.PERMISSION_GRANTED
+            if (p == Manifest.permission.RECORD_AUDIO) {
+                if (ok) {
+                    recordAudioGranted = true
+                } else {
+                    pendingCompatFallbackSpeakers = null
+                    showAlert(getString(R.string.main_err_record_audio_denied))
+                }
+            }
+        }
+        if (recordAudioGranted) {
+            val pending = pendingCompatFallbackSpeakers
+            pendingCompatFallbackSpeakers = null
+            if (!pending.isNullOrEmpty() && !CastService.running.get()) {
+                clearAlertBanner()
+                retrySpeakersAfterModeChange(pending)
+                if (!::alertBanner.isInitialized || alertBanner.visibility != View.VISIBLE) {
+                    showAlert(getString(R.string.silence_recovery_toast_switched_compat), isInfo = true)
+                }
+            }
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -1999,9 +2037,27 @@ class QuickCastPanelActivity : Activity() {
         }
     }
 
-    private fun refreshSilenceRecoveryBannerUi() {
+    internal fun refreshSilenceRecoveryBannerUi() {
         val isCasting = CastService.running.get() && !stopRequested
         silenceRecoveryBanner?.render(isCasting = isCasting, state = CastService.silenceRecoveryState)
+    }
+
+    private fun clearAlertBanner() {
+        main.removeCallbacks(clearAlertRunnable)
+        if (::alertBanner.isInitialized) {
+            alertBanner.visibility = View.GONE
+        }
+    }
+
+    private fun retrySpeakersAfterModeChange(speakerIds: Set<String>) {
+        var next = routeState
+        speakerIds.forEach { ip ->
+            next = CastRouteSelection.setSpeakerChecked(next, ip, true).state
+        }
+        routeState = next
+        rememberSelectedSpeakers(next.selectedSpeakerIds)
+        renderDevices()
+        startCastTo(speakerIds)
     }
 
     private fun handleSilenceSwitchToCompatibilityMode() {
@@ -2014,16 +2070,17 @@ class QuickCastPanelActivity : Activity() {
         renderAudioSourceSection()
         refreshSilenceRecoveryBannerUi()
         if (targetSpeakers.isNotEmpty()) {
-            var next = routeState
-            targetSpeakers.forEach { ip ->
-                next = CastRouteSelection.setSpeakerChecked(next, ip, true).state
+            clearAlertBanner()
+            val needRecordPerm = settingsStore.sourceMode != "silent" &&
+                selectedPackage.isNotBlank() &&
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+            pendingCompatFallbackSpeakers = if (needRecordPerm) targetSpeakers else null
+            retrySpeakersAfterModeChange(targetSpeakers)
+            if (!::alertBanner.isInitialized || alertBanner.visibility != View.VISIBLE) {
+                showAlert(getString(R.string.silence_recovery_toast_switched_compat), isInfo = true)
             }
-            routeState = next
-            rememberSelectedSpeakers(next.selectedSpeakerIds)
-            renderDevices()
-            showAlert(getString(R.string.silence_recovery_toast_switched_compat), isInfo = true)
-            startCastTo(targetSpeakers)
         } else {
+            pendingCompatFallbackSpeakers = null
             showAlert(getString(R.string.main_status_switched_standard), isInfo = true)
         }
     }
@@ -2045,15 +2102,11 @@ class QuickCastPanelActivity : Activity() {
         stopRequested = false
         refreshSilenceRecoveryBannerUi()
         if (targetSpeakers.isNotEmpty()) {
-            var next = routeState
-            targetSpeakers.forEach { ip ->
-                next = CastRouteSelection.setSpeakerChecked(next, ip, true).state
+            clearAlertBanner()
+            retrySpeakersAfterModeChange(targetSpeakers)
+            if (!::alertBanner.isInitialized || alertBanner.visibility != View.VISIBLE) {
+                showAlert(getString(R.string.silence_recovery_toast_reconnecting), isInfo = true)
             }
-            routeState = next
-            rememberSelectedSpeakers(next.selectedSpeakerIds)
-            renderDevices()
-            showAlert(getString(R.string.silence_recovery_toast_reconnecting), isInfo = true)
-            startCastTo(targetSpeakers)
         }
     }
 
