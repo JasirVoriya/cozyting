@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="silence_recovery_seamless_title">无感模式暂未捕获到音频</string>
+    <string name="silence_recovery_seamless_body">部分机型系统的无感环回可能持续静音（peak=0），可一键切换兼容模式继续投送。</string>
+    <string name="silence_recovery_action_switch_compat">一键切换兼容模式</string>
+
+    <string name="silence_recovery_compat_rebuilding_title">检测到持续静音，正在自动重建捕获</string>
+    <string name="silence_recovery_compat_rebuilding_body">正在保留音箱连接并尝试第 %1$d/%2$d 次自动恢复音频捕获…</string>
+
+    <string name="silence_recovery_compat_disable_mute_title">自动恢复后仍未收到音频</string>
+    <string name="silence_recovery_compat_disable_mute_body">已尝试 %1$d 次自动重建捕获但仍静音。部分机型在「本机静音」下会静默中断捕获，可一键关闭本机静音并重试。</string>
+    <string name="silence_recovery_action_disable_local_mute">关闭本机静音并重试</string>
+
+    <string name="silence_recovery_compat_reconnect_title">自动恢复后仍未收到音频</string>
+    <string name="silence_recovery_compat_reconnect_body">已尝试 %1$d 次自动重建捕获但仍静音。请确认音源 App 未开启 Hi-Res/直通或受后台限制，也可尝试重新连接。</string>
+    <string name="silence_recovery_action_reconnect">重新连接</string>
+
+    <string name="silence_recovery_toast_switched_compat">已切换至兼容模式，正在重新发起投送…</string>
+    <string name="silence_recovery_toast_local_mute_disabled">已关闭本机静音（保留本机出声），正在重建音频捕获…</string>
+    <string name="silence_recovery_toast_reconnecting">正在重新连接音箱…</string>
+    <string name="silence_recovery_dismiss_cd">收起静音恢复提示</string>
+</resources>

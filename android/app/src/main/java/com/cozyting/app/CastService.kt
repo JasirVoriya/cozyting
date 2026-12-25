@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import com.cozyting.app.diag.AppLog
 import com.cozyting.app.capture.AndroidPackageIdentityLookup
 import com.cozyting.app.capture.AudioCaptureBackend
@@ -33,6 +34,9 @@ import com.cozyting.app.capture.PcmProbe
 import com.cozyting.app.capture.PrefsTargetAppStore
 import com.cozyting.app.capture.ProjectionSessionPolicy
 import com.cozyting.app.capture.ShellAuthMethod
+import com.cozyting.app.capture.SilenceRecoveryAction
+import com.cozyting.app.capture.SilenceRecoveryPolicy
+import com.cozyting.app.capture.SilenceRecoverySnapshot
 import com.cozyting.app.capture.TargetAppSelection
 import com.cozyting.app.capture.shell.PairingNotificationGuide
 import com.cozyting.app.capture.shell.ShellCaptureBackend
@@ -81,6 +85,7 @@ class CastService : Service() {
         const val ACTION_REMOVE = "com.cozyting.app.REMOVE"
         const val ACTION_SWITCH_SOURCE = "com.cozyting.app.SWITCH_SOURCE"
         const val ACTION_SET_DELAY = "com.cozyting.app.SET_DELAY"
+        const val ACTION_DISABLE_LOCAL_MUTE = "com.cozyting.app.DISABLE_LOCAL_MUTE"
         const val EXTRA_IPS = "ips"
         const val EXTRA_IP = "ip"
         const val EXTRA_SOURCE = "source" // "silent" | "app"
@@ -133,6 +138,7 @@ class CastService : Service() {
         @Volatile var targetChangeListener: (() -> Unit)? = null
         @Volatile var lastFailMessage: String = ""
         @Volatile var silenceHintMessage: String = ""
+        @Volatile var silenceRecoveryState: SilenceRecoverySnapshot = SilenceRecoverySnapshot()
         private val hotSwitchFeedback = AtomicReference("")
         internal const val SILENCE_THRESHOLD_TICKS = 10
         /** 最近一次捕获 PCM 探针摘要（验收变体用于 A/B 量化；静音时不可证明过滤） */
@@ -320,6 +326,7 @@ class CastService : Service() {
         val snapshotPhase: String? = null,
         val showHint: SilenceHint? = null,
         val playbackEvidence: PlaybackEvidence? = null,
+        val sustainedSilencePhase: String? = null,
     )
 
     internal class CaptureSilenceTracker(
@@ -347,6 +354,16 @@ class CastService : Service() {
             midStreamSnapshotLogged = false
             startupHintPosted = false
             midStreamHintPosted = false
+        }
+
+        /**
+         * 捕获重建后重置连续静音计数窗口，给新 AudioRecord 一个完整的探测观察期，
+         * 同时保留历史 `everHadAudiblePcm` 与一次性快照标记避免重复刷日志。
+         */
+        @Synchronized
+        fun resetForRecoveryProbe() {
+            consecutiveSilentTicks = 0
+            hadAudibleInCurrentTick = false
         }
 
         /**
@@ -388,11 +405,10 @@ class CastService : Service() {
             if (consecutiveSilentTicks < thresholdTicks) {
                 return SilenceTickResult()
             }
+            val evidence = playbackEvidenceProvider()
             if (!everHadAudiblePcm) {
                 val needSnap = !startupSnapshotLogged
                 val needHint = !startupHintPosted
-                if (!needSnap && !needHint) return SilenceTickResult()
-                val evidence = if (needSnap) playbackEvidenceProvider() else null
                 if (needSnap) startupSnapshotLogged = true
                 val hint = if (needHint) {
                     startupHintPosted = true
@@ -402,15 +418,14 @@ class CastService : Service() {
                     null
                 }
                 return SilenceTickResult(
-                    snapshotPhase = if (needSnap) "startup_silent" else null,
+                    snapshotPhase = if (needSnap) SilenceRecoveryPolicy.PHASE_STARTUP_SILENT else null,
                     showHint = hint,
                     playbackEvidence = evidence,
+                    sustainedSilencePhase = SilenceRecoveryPolicy.PHASE_STARTUP_SILENT,
                 )
             } else {
                 val needSnap = !midStreamSnapshotLogged
                 val needHint = !midStreamHintPosted
-                if (!needSnap && !needHint) return SilenceTickResult()
-                val evidence = playbackEvidenceProvider()
                 if (needSnap) midStreamSnapshotLogged = true
                 val hint = if (needHint && evidence.hasPositiveEvidence) {
                     midStreamHintPosted = true
@@ -420,9 +435,10 @@ class CastService : Service() {
                     null
                 }
                 return SilenceTickResult(
-                    snapshotPhase = if (needSnap) "mid_stream_drop" else null,
+                    snapshotPhase = if (needSnap) SilenceRecoveryPolicy.PHASE_MID_STREAM_DROP else null,
                     showHint = hint,
                     playbackEvidence = evidence,
+                    sustainedSilencePhase = SilenceRecoveryPolicy.PHASE_MID_STREAM_DROP,
                 )
             }
         }
@@ -456,6 +472,9 @@ class CastService : Service() {
     private val sessionPolicy = ProjectionSessionPolicy()
     @Volatile internal var noAudioHintPosted = false
     internal val silenceTracker = CaptureSilenceTracker()
+    internal val silenceRecoveryPolicy = SilenceRecoveryPolicy()
+    internal var clockMsProvider: () -> Long = { SystemClock.elapsedRealtime() }
+    internal var autoRebuildExecutorForTest: ((Runnable) -> Unit)? = null
     @Volatile private var activeSilenceHint: String = ""
     /**
      * 禁止在属性初始化器里 `AndroidStreamMusicVolume(this)`：Service 构造时 base context
@@ -526,7 +545,23 @@ class CastService : Service() {
                 }
                 return START_NOT_STICKY
             }
-            ACTION_PAUSE -> { bg("pause") { paused = true; event("暂停: " + NativeBridge.pause(h)); updateNotification(); QuickSettingsTileCompat.requestListeningState(this) }; return START_NOT_STICKY }
+            ACTION_PAUSE -> {
+                bg("pause") {
+                    paused = true
+                    silenceRecoveryPolicy.onPlaybackPausedOrInactive()?.let { cleared ->
+                        silenceRecoveryState = cleared
+                        main.post {
+                            if (running.get()) {
+                                targetChangeListener?.invoke()
+                            }
+                        }
+                    }
+                    event("暂停: " + NativeBridge.pause(h))
+                    updateNotification()
+                    QuickSettingsTileCompat.requestListeningState(this)
+                }
+                return START_NOT_STICKY
+            }
             ACTION_RESUME -> { bg("resume") { event("恢复: " + NativeBridge.resume(h)); paused = false; updateNotification(); QuickSettingsTileCompat.requestListeningState(this) }; return START_NOT_STICKY }
             ACTION_ADD -> {
                 val ip = intent.getStringExtra(EXTRA_IP).orEmpty().trim()
@@ -592,6 +627,15 @@ class CastService : Service() {
                             main.post { updateNotification() }
                         }
                     }
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_DISABLE_LOCAL_MUTE -> {
+                if (::settingsStore.isInitialized) {
+                    settingsStore.keepLocalOutput = true
+                }
+                if (running.get() && source == "app" && activeEngineMode == CaptureEngineMode.STANDARD) {
+                    runRecoveryWork { disableLocalMuteAndRebuildCapture() }
                 }
                 return START_NOT_STICKY
             }
@@ -861,8 +905,31 @@ class CastService : Service() {
         pcmPeak = 0
         noAudioHintPosted = false
         silenceTracker.reset()
+        silenceRecoveryPolicy.reset()
         activeSilenceHint = ""
         silenceHintMessage = ""
+        silenceRecoveryState = SilenceRecoverySnapshot()
+    }
+
+    internal fun setCaptureBackendForTest(
+        backend: AudioCaptureBackend?,
+        uid: Int = 10001,
+        keepLocalOutput: Boolean = false,
+    ) {
+        synchronized(captureLock) {
+            captureBackend = backend
+            captureUid = uid
+            activeKeepLocalOutput = keepLocalOutput
+        }
+    }
+
+    private fun runRecoveryWork(task: () -> Unit) {
+        val testExec = autoRebuildExecutorForTest
+        if (testExec != null) {
+            testExec(Runnable { task() })
+        } else {
+            switchExecutor.execute(task)
+        }
     }
 
     private fun isTargetSessionPlayingOnMain(): Boolean = runCatching {
@@ -909,19 +976,40 @@ class CastService : Service() {
         targetSessionPlaying: Boolean,
         isMusicActiveOverride: Boolean? = null,
     ): SilenceTickResult {
+        var cachedEvidence: PlaybackEvidence? = null
+        fun resolveEvidence(): PlaybackEvidence {
+            cachedEvidence?.let { return it }
+            val musicActive = isMusicActiveOverride ?: runCatching {
+                getSystemService(AudioManager::class.java)?.isMusicActive ?: false
+            }.getOrDefault(false)
+            return PlaybackEvidence(
+                targetSessionPlaying = targetSessionPlaying,
+                isMusicActive = musicActive,
+            ).also { cachedEvidence = it }
+        }
+
         val result = silenceTracker.onStatsTick(
             isAppSource = source == "app",
             isPaused = paused,
-            playbackEvidenceProvider = {
-                val musicActive = isMusicActiveOverride ?: runCatching {
-                    getSystemService(AudioManager::class.java)?.isMusicActive ?: false
-                }.getOrDefault(false)
-                PlaybackEvidence(
-                    targetSessionPlaying = targetSessionPlaying,
-                    isMusicActive = musicActive,
-                )
-            },
+            playbackEvidenceProvider = { resolveEvidence() },
         )
+        if (source == "app" && activeEngineMode == CaptureEngineMode.STANDARD) {
+            val snap = silenceRecoveryPolicy.snapshot()
+            if (snap.active && snap.action == SilenceRecoveryAction.AUTO_REBUILDING && !snap.rebuildInProgress) {
+                val inactive = paused || !resolveEvidence().hasPositiveEvidence
+                if (inactive) {
+                    silenceRecoveryPolicy.onPlaybackPausedOrInactive()?.let { cleared ->
+                        silenceRecoveryState = cleared
+                        main.post {
+                            if (running.get()) {
+                                updateNotification(force = false)
+                                targetChangeListener?.invoke()
+                            }
+                        }
+                    }
+                }
+            }
+        }
         val phase = result.snapshotPhase
         if (phase != null) {
             val ev = result.playbackEvidence ?: PlaybackEvidence(targetSessionPlaying, false)
@@ -949,14 +1037,244 @@ class CastService : Service() {
                 }
             }
         }
+        val sustainedPhase = result.sustainedSilencePhase
+        if (sustainedPhase != null) {
+            val ev = result.playbackEvidence ?: PlaybackEvidence(targetSessionPlaying, false)
+            handleSustainedSilenceRecovery(sustainedPhase, ev)
+        }
         return result
+    }
+
+    private fun handleSustainedSilenceRecovery(phase: String, evidence: PlaybackEvidence) {
+        val nowMs = clockMsProvider()
+        when (
+            val decision = silenceRecoveryPolicy.onSustainedSilence(
+                engineMode = activeEngineMode,
+                phase = phase,
+                hasPositivePlaybackEvidence = evidence.hasPositiveEvidence,
+                keepLocalOutput = activeKeepLocalOutput,
+                nowMs = nowMs,
+            )
+        ) {
+            is SilenceRecoveryPolicy.Decision.TriggerAutoRebuild -> {
+                silenceRecoveryState = decision.snapshot
+                main.post {
+                    if (running.get()) {
+                        targetChangeListener?.invoke()
+                    }
+                }
+                runRecoveryWork {
+                    executeCompatibilityAutoRebuild(decision.attempt, decision.maxAttempts)
+                }
+            }
+            is SilenceRecoveryPolicy.Decision.Exhausted -> {
+                silenceRecoveryState = decision.snapshot
+                val diagLine = "SILENCE_RECOVERY action=auto_rebuild_exhausted " +
+                    "attempts=${decision.snapshot.autoRebuildAttempts}/${decision.snapshot.maxAutoRebuildAttempts} " +
+                    "engine=${activeEngineMode.id} keepLocal=$activeKeepLocalOutput " +
+                    "localMute=${localMuteStatus.name} suggestedAction=${decision.snapshot.action.name}"
+                runCatching { AppLog.w(TAG, diagLine) }
+                event(diagLine)
+                main.post {
+                    if (running.get()) {
+                        updateNotification(force = false)
+                        targetChangeListener?.invoke()
+                    }
+                }
+            }
+            is SilenceRecoveryPolicy.Decision.ShowFallbackOnly -> {
+                silenceRecoveryState = decision.snapshot
+                val diagLine = "SILENCE_RECOVERY action=suggest_compat_fallback " +
+                    "phase=$phase engine=${activeEngineMode.id} scope=${activeScopeMode.id} " +
+                    "auth=${activeShellAuthMethod.id} keepLocal=$activeKeepLocalOutput"
+                runCatching { AppLog.w(TAG, diagLine) }
+                event(diagLine)
+                main.post {
+                    if (running.get()) {
+                        targetChangeListener?.invoke()
+                    }
+                }
+            }
+            is SilenceRecoveryPolicy.Decision.Cleared -> {
+                silenceRecoveryState = decision.snapshot
+                main.post {
+                    if (running.get()) {
+                        updateNotification(force = false)
+                        targetChangeListener?.invoke()
+                    }
+                }
+            }
+            is SilenceRecoveryPolicy.Decision.CooldownActive,
+            SilenceRecoveryPolicy.Decision.NoOp,
+            -> Unit
+        }
+    }
+
+    private fun executeCompatibilityAutoRebuild(attempt: Int, maxAttempts: Int) {
+        synchronized(captureLock) {
+            if (!running.get() || source != "app" || activeEngineMode != CaptureEngineMode.STANDARD || paused) {
+                silenceRecoveryState = silenceRecoveryPolicy.onRebuildAborted()
+                main.post {
+                    if (running.get()) {
+                        updateNotification(force = false)
+                        targetChangeListener?.invoke()
+                    }
+                }
+                return
+            }
+            val backend = captureBackend
+            if (backend == null) {
+                val failLine = "SILENCE_RECOVERY action=auto_rebuild_result " +
+                    "attempt=$attempt/$maxAttempts ok=false keepLocal=$activeKeepLocalOutput " +
+                    "localMute=${localMuteStatus.name} reason=no_backend"
+                runCatching { AppLog.w(TAG, failLine) }
+                event(failLine)
+                silenceRecoveryState = silenceRecoveryPolicy.onRebuildFinished(
+                    succeeded = false,
+                    keepLocalOutput = activeKeepLocalOutput,
+                    nowMs = clockMsProvider(),
+                )
+                main.post {
+                    if (running.get()) {
+                        updateNotification(force = false)
+                        targetChangeListener?.invoke()
+                    }
+                }
+                return
+            }
+            val startLine = "SILENCE_RECOVERY action=auto_rebuild_start " +
+                "attempt=$attempt/$maxAttempts engine=${activeEngineMode.id} uid=$captureUid " +
+                "keepLocal=$activeKeepLocalOutput localMute=${localMuteStatus.name}"
+            runCatching { AppLog.w(TAG, startLine) }
+            event(startLine)
+
+            // 仅原地重建音频捕获后端，保持 Rust RTSP 会话与 AAC 编码器不断线。
+            val result = backend.rebuildCapture(captureUid, activeKeepLocalOutput)
+            val finishedAtMs = clockMsProvider()
+            when (result) {
+                is AudioCaptureBackend.StartResult.Started -> {
+                    activeMuteHandling = result.muteHandling
+                    silenceTracker.resetForRecoveryProbe()
+                    silenceRecoveryState = silenceRecoveryPolicy.onRebuildFinished(
+                        succeeded = true,
+                        keepLocalOutput = activeKeepLocalOutput,
+                        nowMs = finishedAtMs,
+                    )
+                    val okLine = "SILENCE_RECOVERY action=auto_rebuild_result " +
+                        "attempt=$attempt/$maxAttempts ok=true keepLocal=$activeKeepLocalOutput " +
+                        "localMute=${localMuteStatus.name} detail=${result.statusLine}"
+                    runCatching { AppLog.i(TAG, okLine) }
+                    event(okLine)
+                }
+                is AudioCaptureBackend.StartResult.Failed -> {
+                    silenceRecoveryState = silenceRecoveryPolicy.onRebuildFinished(
+                        succeeded = false,
+                        keepLocalOutput = activeKeepLocalOutput,
+                        nowMs = finishedAtMs,
+                    )
+                    val errLine = "SILENCE_RECOVERY action=auto_rebuild_result " +
+                        "attempt=$attempt/$maxAttempts ok=false keepLocal=$activeKeepLocalOutput " +
+                        "localMute=${localMuteStatus.name} detail=${result.messageZh}"
+                    runCatching { AppLog.w(TAG, errLine) }
+                    event(errLine)
+                }
+            }
+            if (paused) {
+                silenceRecoveryPolicy.onPlaybackPausedOrInactive()?.let { cleared ->
+                    silenceRecoveryState = cleared
+                }
+            }
+            main.post {
+                if (running.get()) {
+                    updateNotification(force = false)
+                    targetChangeListener?.invoke()
+                }
+            }
+        }
+    }
+
+    private fun publishManualRebuildFailure() {
+        silenceRecoveryState = silenceRecoveryPolicy.onManualRebuildFailed(keepLocalOutput = true)
+        val locCtx = runCatching { AppLocaleManager.localizedContext(this) }.getOrDefault(this)
+        val failHint = locCtx.getString(R.string.silence_recovery_compat_reconnect_title)
+        activeSilenceHint = failHint
+        silenceHintMessage = failHint
+    }
+
+    private fun disableLocalMuteAndRebuildCapture() {
+        synchronized(captureLock) {
+            if (!running.get() || source != "app" || activeEngineMode != CaptureEngineMode.STANDARD) return
+            activeKeepLocalOutput = true
+            localMute.restore()
+            activeMuteHandling = AudioCaptureBackend.LocalMuteHandling.KEEP_LOCAL_OUTPUT
+            localMuteStatusResId = 0
+            publishMute(localMute.beginMuteForCast(LocalOutputMute.Policy.KEEP_LOCAL_OUTPUT))
+            silenceTracker.reset()
+            silenceRecoveryPolicy.reset()
+            activeSilenceHint = ""
+            silenceHintMessage = ""
+            silenceRecoveryState = SilenceRecoverySnapshot()
+
+            val startLine = "SILENCE_RECOVERY action=disable_local_mute_start " +
+                "engine=${activeEngineMode.id} uid=$captureUid keepLocal=true"
+            runCatching { AppLog.i(TAG, startLine) }
+            event(startLine)
+
+            val backend = captureBackend
+            if (backend == null) {
+                val errLine = "SILENCE_RECOVERY action=disable_local_mute_result " +
+                    "ok=false keepLocal=true reason=no_backend"
+                runCatching { AppLog.w(TAG, errLine) }
+                event(errLine)
+                publishManualRebuildFailure()
+            } else {
+                val result = backend.rebuildCapture(captureUid, keepLocalOutput = true)
+                when (result) {
+                    is AudioCaptureBackend.StartResult.Started -> {
+                        activeMuteHandling = result.muteHandling
+                        val okLine = "SILENCE_RECOVERY action=disable_local_mute_result " +
+                            "ok=true keepLocal=true detail=${result.statusLine}"
+                        runCatching { AppLog.i(TAG, okLine) }
+                        event(okLine)
+                    }
+                    is AudioCaptureBackend.StartResult.Failed -> {
+                        val errLine = "SILENCE_RECOVERY action=disable_local_mute_result " +
+                            "ok=false keepLocal=true detail=${result.messageZh}"
+                        runCatching { AppLog.w(TAG, errLine) }
+                        event(errLine)
+                        publishManualRebuildFailure()
+                    }
+                }
+            }
+            main.post {
+                if (running.get()) {
+                    updateNotification(force = true)
+                    targetChangeListener?.invoke()
+                }
+            }
+        }
     }
 
     internal fun recordCapturedPcmPeak(framePeak: Int) {
         if (framePeak > pcmPeak) pcmPeak = framePeak
-        if (silenceTracker.onPcmPeak(framePeak)) {
-            activeSilenceHint = ""
-            silenceHintMessage = ""
+        val hintCleared = silenceTracker.onPcmPeak(framePeak)
+        val recoveryResumed = silenceRecoveryPolicy.onAudiblePcm(framePeak, clockMsProvider())
+        if (recoveryResumed != null) {
+            silenceRecoveryState = recoveryResumed.snapshot
+            if (recoveryResumed.resumedAfterRebuild) {
+                val resumedLine = "SILENCE_RECOVERY action=audible_resumed " +
+                    "attempt=${recoveryResumed.attempt}/${silenceRecoveryPolicy.maxAutoRebuilds} " +
+                    "peak=$framePeak keepLocal=$activeKeepLocalOutput " +
+                    "localMute=${localMuteStatus.name} afterMs=${recoveryResumed.elapsedSinceRebuildMs}"
+                runCatching { AppLog.i(TAG, resumedLine) }
+                event(resumedLine)
+            }
+        }
+        if (hintCleared || recoveryResumed != null) {
+            if (hintCleared) {
+                activeSilenceHint = ""
+                silenceHintMessage = ""
+            }
             main.post {
                 if (running.get()) {
                     updateNotification(force = false)
@@ -1266,8 +1584,10 @@ class CastService : Service() {
                     captureUid = resolved.uid
                     noAudioHintPosted = false
                     silenceTracker.reset()
+                    silenceRecoveryPolicy.reset()
                     activeSilenceHint = ""
                     silenceHintMessage = ""
+                    silenceRecoveryState = SilenceRecoverySnapshot()
                     lastFailMessage = ""
                     targetStore.saveSelection(
                         TargetAppSelection(

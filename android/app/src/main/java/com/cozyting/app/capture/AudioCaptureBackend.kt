@@ -54,6 +54,13 @@ interface AudioCaptureBackend {
     /** 在不中断主会话与编码器的前提下热切换单 App UID（若不支持或失败返回 Failed）。 */
     fun hotSwitchUid(newUid: Int, keepLocalOutput: Boolean): StartResult
 
+    /**
+     * 在保持当前主投送会话与编码器不断线的前提下重建底层捕获管道（用于兼容模式持续 `peak=0` 自动恢复）。
+     * 默认返回不支持，仅安全支持原地重建的后端覆写。
+     */
+    fun rebuildCapture(uid: Int, keepLocalOutput: Boolean): StartResult =
+        StartResult.Failed("当前采集后端不支持原地重建捕获")
+
     /** 释放捕获资源并确保音频路由干净恢复。 */
     fun stop()
 }
