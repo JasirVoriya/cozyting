@@ -15,7 +15,7 @@
 //! S→R 0x0000 Open "wfd://<手机IP>:<反向端口>?mirrorMode=1\0"  （不等 0x0001/0x0041）
 //! 音箱反向连入 → RTSP（见 rtsp.rs）
 //! S→R 0x0012 SetMediaInfo（在 RTSP PLAY 应答后）
-//! 运行期：每 5s 0x001a 心跳；15s 无心跳活动判定断线；SetVolume 等精确 ACK 匹配
+//! 运行期：每 5s 0x001a 心跳；默认 30s 无心跳活动判定断线（可由 `CastConfig::heartbeat_timeout` 配置）；SetVolume 等精确 ACK 匹配
 //! ```
 //! 注：序号是**每条连接**独立的；引导+准备阶段使用 0..15，运行期序号从 16 开始递增。
 
@@ -29,6 +29,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const NATIVE_VERSION_STRING: &str = "1.0.1123012\0";
+/// 运行期控制通道默认心跳看门狗读超时：每 5s 发一次 HEARTBEAT，30s 容忍 5 个周期（覆盖 LX06 等设备 10–15s 偶发控制/Wi-Fi 停顿），同时对真正死链可靠超时。
+pub const DEFAULT_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug)]
 pub struct SourceIdentity {
@@ -634,20 +636,26 @@ impl ControlSession {
     }
 
     pub fn runtime_read_loop(self, w: RuntimeWriter, on_frame: impl FnMut(&Frame, &ReceiverStatus)) -> Result<()> {
-        self.runtime_read_loop_until(w, Arc::new(std::sync::atomic::AtomicBool::new(true)), on_frame)
+        self.runtime_read_loop_until(
+            w,
+            Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            DEFAULT_HEARTBEAT_TIMEOUT,
+            on_frame,
+        )
     }
 
-    /// 运行期控制读循环，支持外部 `alive` 退出标志；当 `alive` 置 `false` 或底层 8899 连接被
+    /// 运行期控制读循环，支持外部 `alive` 退出标志与可配置读超时（`read_timeout`）；当 `alive` 置 `false` 或底层 8899 连接被
     /// `RuntimeWriter::shutdown_socket()` 关闭时立即退出，避免残留僵尸连接继续回复心跳。
     pub fn runtime_read_loop_until(
         mut self,
         w: RuntimeWriter,
         alive: Arc<std::sync::atomic::AtomicBool>,
+        read_timeout: Duration,
         mut on_frame: impl FnMut(&Frame, &ReceiverStatus),
     ) -> Result<()> {
-        self.reader.get_ref().set_read_timeout(Some(Duration::from_secs(15)))?;
+        self.reader.get_ref().set_read_timeout(Some(read_timeout))?;
         while alive.load(std::sync::atomic::Ordering::Relaxed) {
-            let f = self.read_frame()?; // 15s 超时 == 心跳看门狗
+            let f = self.read_frame()?; // read_timeout 超时 == 心跳看门狗（绝不在 mid-frame 吞掉 WouldBlock 重试，防止帧/Safety CBC 失步）
             if !alive.load(std::sync::atomic::Ordering::Relaxed) {
                 break;
             }
@@ -908,7 +916,7 @@ mod tests {
         };
         let server = std::thread::spawn(move || {
             let (_stream, _) = listener.accept().unwrap();
-            // 保持服务端不主动断开，验证客户端 shutdown_socket 会立刻唤醒阻塞在 15s 读超时的循环
+            // 保持服务端不主动断开，验证客户端 shutdown_socket 会立刻唤醒阻塞在读超时的循环
             std::thread::sleep(Duration::from_millis(800));
         });
 
@@ -924,7 +932,7 @@ mod tests {
         let rw_bg = rw.clone();
         let started = Instant::now();
         let loop_handle = std::thread::spawn(move || {
-            ctl.runtime_read_loop_until(rw_bg, alive_bg, |_, _| {})
+            ctl.runtime_read_loop_until(rw_bg, alive_bg, DEFAULT_HEARTBEAT_TIMEOUT, |_, _| {})
         });
         std::thread::sleep(Duration::from_millis(40));
         alive.store(false, Ordering::Relaxed);
@@ -936,6 +944,60 @@ mod tests {
             started.elapsed()
         );
         server.join().unwrap();
+    }
+
+    #[test]
+    fn runtime_read_loop_until_honors_custom_read_timeout() {
+        use std::net::TcpListener;
+        use std::sync::atomic::AtomicBool;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = match listener.local_addr().unwrap() {
+            SocketAddr::V4(v4) => v4,
+            _ => unreachable!(),
+        };
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            // 先在 60ms 时回一帧 HEARTBEAT_ACK，确认收到帧后超时窗口被刷新，随后静默触发自定义短超时
+            std::thread::sleep(Duration::from_millis(60));
+            Frame::empty(c::HEARTBEAT_ACK, 16).write_to(&mut stream).unwrap();
+            let _ = done_rx.recv_timeout(Duration::from_secs(2));
+        });
+
+        let ctl = ControlSession::connect_peer_with_timeout(
+            addr,
+            Duration::from_secs(2),
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        let rw = ctl.runtime_writer();
+        let alive = Arc::new(AtomicBool::new(true));
+        let mut received = 0usize;
+        let started = Instant::now();
+        let err = ctl
+            .runtime_read_loop_until(rw, alive, Duration::from_millis(150), |f, _| {
+                if f.command == c::HEARTBEAT_ACK {
+                    received += 1;
+                }
+            })
+            .unwrap_err();
+        let elapsed = started.elapsed();
+        let _ = done_tx.send(());
+        server.join().unwrap();
+
+        assert_eq!(received, 1);
+        assert!(
+            matches!(
+                err,
+                crate::Error::Io(ref io)
+                    if matches!(io.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
+            ),
+            "expected WouldBlock/TimedOut from custom SO_RCVTIMEO, got {err:?}"
+        );
+        assert!(
+            elapsed >= Duration::from_millis(180) && elapsed < Duration::from_secs(2),
+            "expected timeout around 60ms + 150ms, took {elapsed:?}"
+        );
     }
 
     #[test]

@@ -179,7 +179,7 @@ impl Default for CastConfig {
             playback_delay_us: crate::netinfo::DELAY_DEFAULT_US,
             premute: None,
             volume_after_play: None,
-            heartbeat_timeout: Duration::from_secs(15),
+            heartbeat_timeout: crate::control::DEFAULT_HEARTBEAT_TIMEOUT,
             auto_reconnect: true,
             auth: AuthMode::Auto,
         }
@@ -353,7 +353,7 @@ struct ReceiverHandle {
     rtsp_cseq: Arc<AtomicU32>,
     /// 最近一次从 8899 收到任何帧的时刻（now_us）。
     last_rx_us: Arc<AtomicI64>,
-    /// 调试：置位后读循环不再刷新 last_rx_us，等同“控制通道收不到任何帧”，用于验证 15 s 心跳超时判定。
+    /// 调试：置位后读循环不再刷新 last_rx_us，等同“控制通道收不到任何帧”，用于验证 heartbeat_timeout（默认 30 s）心跳超时判定。
     rx_stall: Arc<AtomicBool>,
     /// 调试“网络黑洞”截止时刻（now_us）：控制/音频/RTSP/计时器全部不收不发，TCP 不关。
     blackhole_until: Arc<AtomicI64>,
@@ -1025,8 +1025,9 @@ fn connect_receiver(
     let (pa, st3, rw, al, lr, stall) = (pending_ack.clone(), stats.clone(), runtime.clone(), alive.clone(), last_rx_us.clone(), rx_stall.clone());
     let bh3 = blackhole_until.clone();
     let ctl_mute = runtime.mute_handle();
+    let heartbeat_timeout = cfg.heartbeat_timeout;
     std::thread::Builder::new().name(format!("ctl-{ip}")).spawn(move || {
-        let r = ctl.runtime_read_loop_until(rw, al.clone(), |f, status| {
+        let r = ctl.runtime_read_loop_until(rw, al.clone(), heartbeat_timeout, |f, status| {
             if !stall.load(Ordering::Relaxed) && now_us() >= bh3.load(Ordering::Relaxed) { lr.store(now_us(), Ordering::Relaxed); }
             let mut s = st3.lock().unwrap();
             s.state = status.state.or(s.state);
@@ -1064,7 +1065,12 @@ fn connect_receiver(
     std::thread::Builder::new().name(format!("hb-{ip}")).spawn(move || {
         while al.load(Ordering::Relaxed) {
             for _ in 0..50 { if !al.load(Ordering::Relaxed) { return } std::thread::sleep(Duration::from_millis(100)); }
-            if hb.heartbeat().is_err() { break }
+            if let Err(e) = hb.heartbeat() {
+                if al.load(Ordering::Relaxed) {
+                    log::warn!("[{ip}] heartbeat write failed: {e}");
+                }
+                break;
+            }
         }
     })?;
 
@@ -1443,7 +1449,7 @@ impl CastSession {
         }
     }
 
-    /// 调试用：让某台的“最近收帧时间”停止刷新，模拟控制通道静默；监督线程应在 heartbeat_timeout（15 s）后判定掉线并重连。
+    /// 调试用：让某台的“最近收帧时间”停止刷新，模拟控制通道静默；监督线程应在 heartbeat_timeout（默认 30 s）后判定掉线并重连。
     pub fn debug_stall_rx(&self, ip: Ipv4Addr) -> bool {
         let rs = self.inner.receivers.lock().unwrap();
         match rs.iter().find(|r| r.ip == ip) {
@@ -1453,7 +1459,7 @@ impl CastSession {
     }
 
     /// 调试用“网络黑洞”：secs 秒内对该音箱的控制帧（含心跳/心跳 ACK）、音频、RTSP 应答、计时器应答全部静默丢弃，
-    /// 收到的帧也不算“活着”；TCP 不发 FIN/RST。等同于音箱短暂不可达（丢包）。监督线程应按 15 s 超时判定并重连。
+    /// 收到的帧也不算“活着”；TCP 不发 FIN/RST。等同于音箱短暂不可达（丢包）。监督线程应按 heartbeat_timeout（默认 30 s）超时判定并重连。
     pub fn debug_blackhole(&self, ip: Ipv4Addr, secs: u64) -> bool {
         let rs = self.inner.receivers.lock().unwrap();
         match rs.iter().find(|r| r.ip == ip) {
@@ -1676,7 +1682,7 @@ impl CastSession {
     }
 }
 
-/// 监督线程：每秒检查成员健康；15 s 没收到控制帧或连接出错 → 尽力发送 CLOSE 并强制关闭全部连接，
+/// 监督线程：每秒检查成员健康；超过 `heartbeat_timeout`（默认 30 s）没收到控制帧或连接出错 → 尽力发送 CLOSE 并强制关闭全部连接，
 /// 按中途加入的方式退避重连，连续失败达到 `MAX_RECONNECT_ATTEMPTS` 后自动熔断，防止反复拍打音箱导致其离线。
 fn supervise(inner: Arc<Inner>) {
     let mut backoff: std::collections::HashMap<Ipv4Addr, (Instant, u32)> = Default::default();
@@ -1846,6 +1852,15 @@ mod tests {
     use super::*;
     use crate::control::{open_wfd_url, SourceIdentity};
     use std::sync::mpsc::sync_channel;
+
+    #[test]
+    fn default_cast_config_heartbeat_timeout_is_30s() {
+        assert_eq!(CastConfig::default().heartbeat_timeout, Duration::from_secs(30));
+        assert_eq!(
+            CastConfig::default().heartbeat_timeout,
+            crate::control::DEFAULT_HEARTBEAT_TIMEOUT
+        );
+    }
 
     #[test]
     fn channel_source_flush_returns_dropped_count() {
