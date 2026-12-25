@@ -6,7 +6,7 @@
 
 use crate::auth::legacy;
 use crate::commands as c;
-use crate::control::{ControlSession, NATIVE_VERSION_STRING};
+use crate::control::{validate_legacy_challenge, ControlSession, NATIVE_VERSION_STRING};
 use crate::frame::{decode_kv, decode_scalar5, Frame};
 use crate::{proto, Result};
 use std::net::Ipv4Addr;
@@ -370,9 +370,7 @@ pub fn inspect_legacy(ip: Ipv4Addr) -> Result<InspectReport> {
     let mut ctl = ControlSession::connect(ip)?;
     let outcome = (|| -> Result<()> {
         let ch = ctl.read_skipping_notify_public()?;
-        if ch.command != c::LEGACY_CHALLENGE || !legacy::is_valid_challenge(&ch.payload) {
-            return proto(format!("expected 0x0028 challenge, got {:#06x}", ch.command));
-        }
+        validate_legacy_challenge(&ch)?;
         tx.push(c::NATIVE_VERSION)?;
         tx.push(c::LEGACY_CHALLENGE_ACK)?;
         tx.push(c::GET_DEVICE_INFO)?;
