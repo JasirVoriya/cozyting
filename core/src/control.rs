@@ -972,8 +972,11 @@ mod tests {
             );
             assert!(err.contains(&expected), "expected `{expected}` in `{err}`");
             assert!(!err.contains("got 0x0028"), "tautological message must not appear: {err}");
-            for secret in forbidden {
-                assert!(!err.contains(secret), "leaked `{secret}` in `{err}`");
+            for disallowed in forbidden {
+                assert!(
+                    !err.contains(disallowed),
+                    "unexpected challenge payload content leaked in `{err}`"
+                );
             }
         }
     }
