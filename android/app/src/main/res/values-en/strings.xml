@@ -634,6 +634,8 @@
     <string name="cast_hotswitch_rejected">Cannot switch source: %1$s</string>
     <string name="cast_hotswitch_reverted">Could not hot-switch to %1$s; kept %2$s</string>
     <string name="cast_hotswitch_stopped">Failed to hot-switch to %1$s, casting stopped: %2$s</string>
+    <string name="cast_hint_startup_silent">No audio detected yet: check that playback is active, or try Compatibility mode or turning off \"Mute Phone While Casting\" in Settings</string>
+    <string name="cast_hint_midstream_silent">Captured audio went silent while playback is active: system background limits may apply; try keeping the app active, turning off \"Mute Phone While Casting\", or reconnecting</string>
     <string name="shell_err_not_paired">Wireless Debugging is not paired yet. Open Settings → Capture Engine to pair with a 6-digit code.</string>
     <string name="shell_err_no_wireless_service">Local Wireless Debugging service not found. Make sure Developer Options → Wireless Debugging is ON.</string>
     <string name="shell_err_cert_untrusted">Wireless Debugging pairing certificate expired or is no longer trusted. Open the setup guide to pair again.</string>

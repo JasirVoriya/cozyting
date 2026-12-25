@@ -634,6 +634,8 @@
     <string name="cast_hotswitch_rejected">音源を切り替えできません：%1$s</string>
     <string name="cast_hotswitch_reverted">%1$s へ切り替えできませんでした（%2$s を維持）</string>
     <string name="cast_hotswitch_stopped">%1$s への切替に失敗しキャストを停止しました：%2$s</string>
+    <string name="cast_hint_startup_silent">音声がまだ検出されません：再生中か確認するか、設定で互換モードまたは「キャスト中はスマホをミュート」オフをお試しください</string>
+    <string name="cast_hint_midstream_silent">再生中ですが音声取得が途切れました：システムの省電力制限の可能性があります。アプリを前面に保つ、「キャスト中はスマホをミュート」をオフ、または再接続をお試しください</string>
     <string name="shell_err_not_paired">ワイヤレスデバッグが未ペアリングです。「設定 → キャプチャエンジン」から 6 桁コードでペアリングしてください。</string>
     <string name="shell_err_no_wireless_service">ローカルのワイヤレスデバッグが見つかりません。「開発者向けオプション → ワイヤレスデバッグ」がオンか確認してください。</string>
     <string name="shell_err_cert_untrusted">ワイヤレスデバッグのペアリング証明書が期限切れか信頼されていません。設定ガイドから再ペアリングしてください。</string>

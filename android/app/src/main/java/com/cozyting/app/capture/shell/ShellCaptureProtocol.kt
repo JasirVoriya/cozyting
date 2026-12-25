@@ -106,18 +106,79 @@ object ShellCaptureProtocol {
         }.getOrNull()
     }
 
+    data class CaptureDiagMeta(
+        val helperUid: Int = -1,
+        val helperPkg: String = "",
+        val targetUid: Int = -1,
+        val scope: String = "",
+        val routeFlags: Int = -1,
+        val focusIsolation: Boolean = false,
+        val recordPath: String = "",
+        val explicitError: String = "",
+        val regAddrSummary: String = "",
+        val recordingState: Int = -1,
+        val bufferSizeInFrames: Int = -1,
+        val routedDeviceType: Int = -1,
+    ) {
+        fun toJson(): JSONObject = JSONObject().apply {
+            if (helperUid >= 0) put("helper_uid", helperUid)
+            if (helperPkg.isNotBlank()) put("helper_pkg", helperPkg)
+            if (targetUid >= 0) put("target_uid", targetUid)
+            if (scope.isNotBlank()) put("scope", scope)
+            if (routeFlags >= 0) put("route_flags", routeFlags)
+            put("focus_isolation", focusIsolation)
+            if (recordPath.isNotBlank()) put("record_path", recordPath)
+            if (explicitError.isNotBlank()) put("explicit_error", explicitError)
+            if (regAddrSummary.isNotBlank()) put("reg_addr", regAddrSummary)
+            if (recordingState >= 0) put("recording_state", recordingState)
+            if (bufferSizeInFrames >= 0) put("buffer_frames", bufferSizeInFrames)
+            put("routed_device_type", routedDeviceType)
+        }
+
+        fun toLogSummary(): String =
+            "helperUid=$helperUid helperPkg=${helperPkg.ifBlank { "-" }} " +
+                "targetUid=$targetUid scope=${scope.ifBlank { "-" }} " +
+                "routeFlags=${if (routeFlags >= 0) "0x${routeFlags.toString(16)}" else "none"} " +
+                "focusIso=$focusIsolation path=${recordPath.ifBlank { "-" }} " +
+                "explicitErr=${explicitError.ifBlank { "none" }} " +
+                "regAddr=${regAddrSummary.ifBlank { "-" }} " +
+                "recState=$recordingState bufFrames=$bufferSizeInFrames routedDevType=$routedDeviceType"
+
+        companion object {
+            fun fromJson(o: JSONObject?): CaptureDiagMeta? {
+                if (o == null) return null
+                return CaptureDiagMeta(
+                    helperUid = o.optInt("helper_uid", -1),
+                    helperPkg = o.optString("helper_pkg", ""),
+                    targetUid = o.optInt("target_uid", -1),
+                    scope = o.optString("scope", ""),
+                    routeFlags = o.optInt("route_flags", -1),
+                    focusIsolation = o.optBoolean("focus_isolation", false),
+                    recordPath = o.optString("record_path", ""),
+                    explicitError = o.optString("explicit_error", ""),
+                    regAddrSummary = o.optString("reg_addr", ""),
+                    recordingState = o.optInt("recording_state", -1),
+                    bufferSizeInFrames = o.optInt("buffer_frames", -1),
+                    routedDeviceType = o.optInt("routed_device_type", -1),
+                )
+            }
+        }
+    }
+
     fun encodeResponse(
         ok: Boolean,
         muteHandling: String = "",
         status: String = "",
         error: String = "",
         pong: Boolean = false,
+        diag: CaptureDiagMeta? = null,
     ): String = JSONObject().apply {
         put("ok", ok)
         if (muteHandling.isNotBlank()) put("mute_handling", muteHandling)
         if (status.isNotBlank()) put("status", status)
         if (error.isNotBlank()) put("error", error)
         if (pong) put("pong", true)
+        if (diag != null) put("diag", diag.toJson())
     }.toString()
 
     data class ParsedResponse(
@@ -126,6 +187,7 @@ object ShellCaptureProtocol {
         val status: String,
         val error: String,
         val pong: Boolean,
+        val diag: CaptureDiagMeta? = null,
     )
 
     fun parseResponse(line: String?): ParsedResponse? {
@@ -138,6 +200,7 @@ object ShellCaptureProtocol {
                 status = o.optString("status", ""),
                 error = o.optString("error", ""),
                 pong = o.optBoolean("pong", false),
+                diag = CaptureDiagMeta.fromJson(o.optJSONObject("diag")),
             )
         }.getOrNull()
     }

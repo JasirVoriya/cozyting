@@ -9,6 +9,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.net.wifi.WifiManager
@@ -131,7 +132,9 @@ class CastService : Service() {
         @Volatile var targetAutoDetected: Boolean = false
         @Volatile var targetChangeListener: (() -> Unit)? = null
         @Volatile var lastFailMessage: String = ""
+        @Volatile var silenceHintMessage: String = ""
         private val hotSwitchFeedback = AtomicReference("")
+        internal const val SILENCE_THRESHOLD_TICKS = 10
         /** 最近一次捕获 PCM 探针摘要（验收变体用于 A/B 量化；静音时不可证明过滤） */
         @Volatile var lastPcmProbe: String = ""
         /** 本机 STREAM_MUSIC 静音状态文案（估计/回退说明，非听感保证）。 */
@@ -299,6 +302,132 @@ class CastService : Service() {
         fun clearRecentEventsForTest() = synchronized(eventsLock) { recentEvents.clear() }
     }
 
+    internal enum class SilenceHint {
+        NONE,
+        STARTUP_SILENT,
+        MID_STREAM_SILENT,
+    }
+
+    internal data class PlaybackEvidence(
+        val targetSessionPlaying: Boolean,
+        val isMusicActive: Boolean,
+    ) {
+        val hasPositiveEvidence: Boolean
+            get() = targetSessionPlaying || isMusicActive
+    }
+
+    internal data class SilenceTickResult(
+        val snapshotPhase: String? = null,
+        val showHint: SilenceHint? = null,
+        val playbackEvidence: PlaybackEvidence? = null,
+    )
+
+    internal class CaptureSilenceTracker(
+        private val thresholdTicks: Int = SILENCE_THRESHOLD_TICKS,
+    ) {
+        @Volatile var everHadAudiblePcm: Boolean = false
+            private set
+        @Volatile var activeHint: SilenceHint = SilenceHint.NONE
+            private set
+        @Volatile var consecutiveSilentTicks: Int = 0
+            private set
+        private var hadAudibleInCurrentTick: Boolean = false
+        private var startupSnapshotLogged: Boolean = false
+        private var midStreamSnapshotLogged: Boolean = false
+        private var startupHintPosted: Boolean = false
+        private var midStreamHintPosted: Boolean = false
+
+        @Synchronized
+        fun reset() {
+            everHadAudiblePcm = false
+            activeHint = SilenceHint.NONE
+            consecutiveSilentTicks = 0
+            hadAudibleInCurrentTick = false
+            startupSnapshotLogged = false
+            midStreamSnapshotLogged = false
+            startupHintPosted = false
+            midStreamHintPosted = false
+        }
+
+        /**
+         * 记录单帧 PCM 峰值；仅在 `peak > 0` 时更新真实有声状态。
+         * @return 若本次 `peak > 0` 清除了当前激活的静音提示，返回 `true`。
+         */
+        @Synchronized
+        fun onPcmPeak(peak: Int): Boolean {
+            if (peak <= 0) return false
+            everHadAudiblePcm = true
+            hadAudibleInCurrentTick = true
+            consecutiveSilentTicks = 0
+            midStreamHintPosted = false
+            if (activeHint != SilenceHint.NONE) {
+                activeHint = SilenceHint.NONE
+                return true
+            }
+            return false
+        }
+
+        @Synchronized
+        fun onStatsTick(
+            isAppSource: Boolean,
+            isPaused: Boolean,
+            playbackEvidenceProvider: () -> PlaybackEvidence,
+        ): SilenceTickResult {
+            if (!isAppSource) return SilenceTickResult()
+            if (isPaused) {
+                consecutiveSilentTicks = 0
+                hadAudibleInCurrentTick = false
+                return SilenceTickResult()
+            }
+            if (hadAudibleInCurrentTick) {
+                hadAudibleInCurrentTick = false
+                consecutiveSilentTicks = 0
+                return SilenceTickResult()
+            }
+            consecutiveSilentTicks++
+            if (consecutiveSilentTicks < thresholdTicks) {
+                return SilenceTickResult()
+            }
+            if (!everHadAudiblePcm) {
+                val needSnap = !startupSnapshotLogged
+                val needHint = !startupHintPosted
+                if (!needSnap && !needHint) return SilenceTickResult()
+                val evidence = if (needSnap) playbackEvidenceProvider() else null
+                if (needSnap) startupSnapshotLogged = true
+                val hint = if (needHint) {
+                    startupHintPosted = true
+                    activeHint = SilenceHint.STARTUP_SILENT
+                    SilenceHint.STARTUP_SILENT
+                } else {
+                    null
+                }
+                return SilenceTickResult(
+                    snapshotPhase = if (needSnap) "startup_silent" else null,
+                    showHint = hint,
+                    playbackEvidence = evidence,
+                )
+            } else {
+                val needSnap = !midStreamSnapshotLogged
+                val needHint = !midStreamHintPosted
+                if (!needSnap && !needHint) return SilenceTickResult()
+                val evidence = playbackEvidenceProvider()
+                if (needSnap) midStreamSnapshotLogged = true
+                val hint = if (needHint && evidence.hasPositiveEvidence) {
+                    midStreamHintPosted = true
+                    activeHint = SilenceHint.MID_STREAM_SILENT
+                    SilenceHint.MID_STREAM_SILENT
+                } else {
+                    null
+                }
+                return SilenceTickResult(
+                    snapshotPhase = if (needSnap) "mid_stream_drop" else null,
+                    showHint = hint,
+                    playbackEvidence = evidence,
+                )
+            }
+        }
+    }
+
     private var projection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private val projectionLifecycleGuard = MediaProjectionLifecycleGuard()
@@ -319,13 +448,15 @@ class CastService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    @Volatile private var pushed = 0L
-    @Volatile private var dropped = 0L
+    @Volatile internal var pushed = 0L
+    @Volatile internal var dropped = 0L
     private var projectionType = false
     private var activeGrantSession: String? = null
     private var captureUid: Int = -1
     private val sessionPolicy = ProjectionSessionPolicy()
-    private var noAudioHintPosted = false
+    @Volatile internal var noAudioHintPosted = false
+    internal val silenceTracker = CaptureSilenceTracker()
+    @Volatile private var activeSilenceHint: String = ""
     /**
      * 禁止在属性初始化器里 `AndroidStreamMusicVolume(this)`：Service 构造时 base context
      * 尚未 attach，getApplicationContext() 会 NPE（真机 0.9.1 已复现）。
@@ -518,7 +649,7 @@ class CastService : Service() {
         }
         paused = false
         lastFailMessage = ""
-        noAudioHintPosted = false
+        resetSessionCounters()
         lastStats = mergeConnectingReceivers("", initialIps.toSet())
         updateNotification(force = true)
         acquireLocks()
@@ -720,13 +851,127 @@ class CastService : Service() {
         }
     }
 
-    private var statsTick = 0
+    @Volatile internal var statsTick = 0
+
+    internal fun resetSessionCounters() {
+        pushed = 0L
+        dropped = 0L
+        statsTick = 0
+        pcmBlocks.set(0)
+        pcmPeak = 0
+        noAudioHintPosted = false
+        silenceTracker.reset()
+        activeSilenceHint = ""
+        silenceHintMessage = ""
+    }
+
+    private fun isTargetSessionPlayingOnMain(): Boolean = runCatching {
+        val sessions = sessionTracker?.currentSessionsSnapshot().orEmpty()
+        when {
+            activeScopeMode == CaptureScopeMode.GLOBAL_MEDIA -> sessions.any { it.isPlaying }
+            targetPackage.isNotBlank() -> sessions.any { it.packageName == targetPackage && it.isPlaying }
+            else -> false
+        }
+    }.getOrDefault(false)
+
+    internal fun buildPeakZeroDiagSnapshot(phase: String, evidence: PlaybackEvidence): String {
+        val am = runCatching { getSystemService(AudioManager::class.java) }.getOrNull()
+        val pm = runCatching { getSystemService(PowerManager::class.java) }.getOrNull()
+        val audioMode = runCatching { am?.mode ?: -1 }.getOrDefault(-1)
+        val musicVol = runCatching { am?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: -1 }.getOrDefault(-1)
+        val musicMaxVol = runCatching { am?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: -1 }.getOrDefault(-1)
+        val musicMuted = runCatching { am?.isStreamMute(AudioManager.STREAM_MUSIC) ?: false }.getOrDefault(false)
+        val playbacks = runCatching { am?.activePlaybackConfigurations.orEmpty() }.getOrDefault(emptyList())
+        val playbackUsages = runCatching {
+            playbacks.map { it.audioAttributes.usage }.distinct().sorted().joinToString(",")
+        }.getOrDefault("")
+        val interactive = runCatching { pm?.isInteractive }.getOrNull()
+        val powerSave = runCatching { pm?.isPowerSaveMode }.getOrNull()
+        val batteryExempt = runCatching { pm?.isIgnoringBatteryOptimizations(packageName) }.getOrNull()
+        val authLabel = if (activeEngineMode == CaptureEngineMode.WIRELESS_DEBUG) {
+            activeShellAuthMethod.id
+        } else {
+            "n/a"
+        }
+        return "PEAK_ZERO_DIAG phase=$phase engine=${activeEngineMode.id} scope=${activeScopeMode.id} " +
+            "auth=$authLabel target=${targetPackage.ifBlank { "-" }} uid=$captureUid " +
+            "keepLocal=$activeKeepLocalOutput muteHandling=${activeMuteHandling.name} " +
+            "localMute=${localMuteStatus.name} paused=$paused tick=$statsTick " +
+            "silentSecs=${silenceTracker.consecutiveSilentTicks} blocks=${pcmBlocks.get()} " +
+            "pushed=$pushed dropped=$dropped everAudible=${silenceTracker.everHadAudiblePcm} " +
+            "targetSessionPlaying=${evidence.targetSessionPlaying} isMusicActive=${evidence.isMusicActive} " +
+            "audioMode=$audioMode musicVol=$musicVol/$musicMaxVol musicMuted=$musicMuted " +
+            "activePlaybacks=${playbacks.size} usages=${playbackUsages.ifBlank { "-" }} " +
+            "interactive=$interactive powerSave=$powerSave batteryExempt=$batteryExempt"
+    }
+
+    internal fun evaluateSilenceTick(
+        targetSessionPlaying: Boolean,
+        isMusicActiveOverride: Boolean? = null,
+    ): SilenceTickResult {
+        val result = silenceTracker.onStatsTick(
+            isAppSource = source == "app",
+            isPaused = paused,
+            playbackEvidenceProvider = {
+                val musicActive = isMusicActiveOverride ?: runCatching {
+                    getSystemService(AudioManager::class.java)?.isMusicActive ?: false
+                }.getOrDefault(false)
+                PlaybackEvidence(
+                    targetSessionPlaying = targetSessionPlaying,
+                    isMusicActive = musicActive,
+                )
+            },
+        )
+        val phase = result.snapshotPhase
+        if (phase != null) {
+            val ev = result.playbackEvidence ?: PlaybackEvidence(targetSessionPlaying, false)
+            runCatching { AppLog.w(TAG, buildPeakZeroDiagSnapshot(phase, ev)) }
+        }
+        val hintKind = result.showHint
+        if (hintKind != null && hintKind != SilenceHint.NONE) {
+            val locCtx = runCatching { AppLocaleManager.localizedContext(this) }.getOrDefault(this)
+            val hintRes = when (hintKind) {
+                SilenceHint.STARTUP_SILENT -> R.string.cast_hint_startup_silent
+                SilenceHint.MID_STREAM_SILENT -> R.string.cast_hint_midstream_silent
+                SilenceHint.NONE -> 0
+            }
+            if (hintRes != 0) {
+                val hintText = locCtx.getString(hintRes)
+                noAudioHintPosted = true
+                activeSilenceHint = hintText
+                silenceHintMessage = hintText
+                event(hintText)
+                main.post {
+                    if (running.get()) {
+                        updateNotification(force = false)
+                        targetChangeListener?.invoke()
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    internal fun recordCapturedPcmPeak(framePeak: Int) {
+        if (framePeak > pcmPeak) pcmPeak = framePeak
+        if (silenceTracker.onPcmPeak(framePeak)) {
+            activeSilenceHint = ""
+            silenceHintMessage = ""
+            main.post {
+                if (running.get()) {
+                    updateNotification(force = false)
+                    targetChangeListener?.invoke()
+                }
+            }
+        }
+    }
 
     private fun statsLoop() {
         main.post(object : Runnable {
             override fun run() {
                 if (!running.get() || handle == 0L) return
                 val h = handle
+                val targetSessionPlaying = isTargetSessionPlayingOnMain()
                 bg("stats") {
                     if (!running.get() || handle != h) return@bg
                     val rawStats = NativeBridge.stats(h)
@@ -745,11 +990,8 @@ class CastService : Service() {
                             )
                         }
                     }
-                    if (source == "app" && pushed == 0L && !noAudioHintPosted && statsTick >= 5) {
-                        noAudioHintPosted = true
-                        event("未收到可捕获音频，可能未播放/禁止捕获/不支持")
-                    }
                     val tick = ++statsTick
+                    evaluateSilenceTick(targetSessionPlaying)
                     // 主路径为系统 MediaSession 事件回调；此处仅每 10 秒低频兜底一次且仅在快照变化时触发业务
                     if (source == "app" && tick % 10 == 0 && settingsStore.autoDetectAudioSource) {
                         main.post {
@@ -816,9 +1058,16 @@ class CastService : Service() {
             QuickCastPanelActivity.createLaunchIntent(this),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val hint = activeSilenceHint
+        val collapsedContent = hint.ifBlank { copy.collapsedText }
+        val expandedContent = when {
+            hint.isNotBlank() && !copy.expandedText.isNullOrBlank() -> "$hint\n${copy.expandedText}"
+            hint.isNotBlank() -> "$hint\n${copy.collapsedText}"
+            else -> copy.expandedText
+        }
         val builder = Notification.Builder(this, CHANNEL)
             .setContentTitle(copy.title)
-            .setContentText(copy.collapsedText)
+            .setContentText(collapsedContent)
             .setSmallIcon(if (paused) android.R.drawable.ic_media_pause else R.drawable.ic_stat_miplay)
             .setContentIntent(openQuickPanel)
             .addAction(
@@ -838,8 +1087,8 @@ class CastService : Service() {
             .addAction(Notification.Action.Builder(null, locCtx.getString(R.string.cast_action_stop), stopPi).build())
             .setOnlyAlertOnce(true)
             .setOngoing(true)
-        if (!copy.expandedText.isNullOrBlank()) {
-            builder.setStyle(Notification.BigTextStyle().bigText(copy.expandedText))
+        if (!expandedContent.isNullOrBlank()) {
+            builder.setStyle(Notification.BigTextStyle().bigText(expandedContent))
         }
         return builder.build()
     }
@@ -847,7 +1096,7 @@ class CastService : Service() {
     private fun updateNotification(force: Boolean = true) {
         if (!running.get()) return
         val copy = formatNotificationCopy()
-        val signature = "${paused}|${copy.title}|${copy.collapsedText}|${copy.expandedText.orEmpty()}"
+        val signature = "${paused}|${copy.title}|${copy.collapsedText}|${copy.expandedText.orEmpty()}|${activeSilenceHint}"
         if (!force && signature == lastNotificationSignature) return
         lastNotificationSignature = signature
         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(copy))
@@ -1016,6 +1265,9 @@ class CastService : Service() {
                     targetAutoDetected = autoDetected
                     captureUid = resolved.uid
                     noAudioHintPosted = false
+                    silenceTracker.reset()
+                    activeSilenceHint = ""
+                    silenceHintMessage = ""
                     lastFailMessage = ""
                     targetStore.saveSelection(
                         TargetAppSelection(
@@ -1145,13 +1397,15 @@ class CastService : Service() {
 
     private fun onCapturedPcmFrame(enc: AacEncoder, buf: ByteArray, len: Int) {
         if (paused || !running.get()) return
+        var framePeak = 0
         var i = 0
         while (i + 1 < len) {
             val s = (buf[i].toInt() and 0xff) or (buf[i + 1].toInt() shl 8)
             val a = kotlin.math.abs(s.toShort().toInt())
-            if (a > pcmPeak) pcmPeak = a
+            if (a > framePeak) framePeak = a
             i += 2
         }
+        recordCapturedPcmPeak(framePeak)
         val blocks = pcmBlocks.incrementAndGet().toLong()
         if (blocks % 12 == 0L) {
             val snap = PcmProbe.analyzeInterleavedS16LeStereo(buf, len)
@@ -1214,6 +1468,7 @@ class CastService : Service() {
     private fun abortEarlyStart() {
         projectionLifecycleGuard.reset()
         running.set(false)
+        resetSessionCounters()
         lastStats = ""
         activeInitialIps = emptyList()
         clearActiveReceiverIps()
@@ -1258,6 +1513,7 @@ class CastService : Service() {
         }
         val h = handle
         handle = 0L
+        resetSessionCounters()
         lastStats = ""
         activeInitialIps = emptyList()
         clearActiveReceiverIps()
@@ -1326,7 +1582,7 @@ class CastService : Service() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
         }
         val copy = formatNotificationCopy()
-        lastNotificationSignature = "${paused}|${copy.title}|${copy.collapsedText}|${copy.expandedText.orEmpty()}"
+        lastNotificationSignature = "${paused}|${copy.title}|${copy.collapsedText}|${copy.expandedText.orEmpty()}|${activeSilenceHint}"
         startForeground(NOTIF_ID, buildNotification(copy), type)
         QuickSettingsTileCompat.requestListeningState(this)
     }

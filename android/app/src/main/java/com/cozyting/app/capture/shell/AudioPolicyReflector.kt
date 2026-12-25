@@ -9,11 +9,13 @@ import android.media.MediaRecorder
 import android.os.Build
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.Process
 import android.util.Log
 import com.cozyting.app.capture.AudioCaptureBackend
 import com.cozyting.app.capture.CaptureScopeMode
 import com.cozyting.app.compat.ShellCaptureCompat
 import org.lsposed.hiddenapibypass.HiddenApiBypass
+import java.security.MessageDigest
 
 /**
  * 封装 `uid=2000` (`com.android.shell`) 进程内对 `android.media.audiopolicy` 隐藏系统 API 的反射调用，
@@ -34,9 +36,16 @@ object AudioPolicyReflector {
         val record: AudioRecord,
         val muteHandling: AudioCaptureBackend.LocalMuteHandling,
         val statusLine: String,
+        val diag: ShellCaptureProtocol.CaptureDiagMeta = ShellCaptureProtocol.CaptureDiagMeta(),
         private val onRelease: () -> Unit,
     ) {
         @Volatile private var released = false
+
+        fun snapshotDiagAfterStart(): ShellCaptureProtocol.CaptureDiagMeta = diag.copy(
+            bufferSizeInFrames = runCatching { record.bufferSizeInFrames }.getOrDefault(diag.bufferSizeInFrames),
+            recordingState = runCatching { record.recordingState }.getOrDefault(-1),
+            routedDeviceType = runCatching { record.routedDevice?.type ?: -1 }.getOrDefault(-1),
+        )
 
         @Synchronized
         fun release() {
@@ -47,6 +56,33 @@ object AudioPolicyReflector {
             runCatching { onRelease() }
         }
     }
+
+    internal fun redactRegAddr(raw: String?): String {
+        if (raw == null) return "null"
+        if (raw.isBlank()) return "empty"
+        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        val sha8 = buildString(8) {
+            for (i in 0 until 4) {
+                val v = digest[i].toInt() and 0xff
+                append(HEX[v ushr 4])
+                append(HEX[v and 0x0f])
+            }
+        }
+        return "present(len=${raw.length},sha8=$sha8)"
+    }
+
+    private fun sanitizeDiagError(t: Throwable): String {
+        val root = t.cause ?: t
+        val msg = root.message.orEmpty()
+            .replace('\r', ' ')
+            .replace('\n', ' ')
+            .trim()
+            .take(120)
+        val cls = root.javaClass.simpleName.ifBlank { "Throwable" }
+        return if (msg.isNotEmpty()) "$cls: $msg" else cls
+    }
+
+    private val HEX = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
 
     sealed class OpenResult {
         data class Ok(val handle: CaptureHandle) : OpenResult()
@@ -104,10 +140,14 @@ object AudioPolicyReflector {
         muteLocal: Boolean,
     ): OpenResult {
         var registeredPolicy: Any? = null
-        var focusThread: HandlerThread? = null
+        var policyThread: HandlerThread? = null
         var focusBridge: ShellAudioFocusPolicyBridge? = null
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             ?: return OpenResult.Error("无法获取 AudioManager 服务")
+        val helperUid = runCatching { Process.myUid() }.getOrDefault(-1)
+        val helperPkg = runCatching { context.opPackageName }.getOrElse {
+            runCatching { context.packageName }.getOrDefault("")
+        }
 
         return try {
             val mixingRuleBuilderCls = Class.forName("android.media.audiopolicy.AudioMixingRule\$Builder")
@@ -169,8 +209,10 @@ object AudioPolicyReflector {
             var regStatus = -1
 
             if (wantFocusIsolation) {
+                var candidateThread: HandlerThread? = null
                 runCatching {
                     val ht = HandlerThread("miplay-focus-policy").apply { start() }
+                    candidateThread = ht
                     val bridge = ShellAudioFocusPolicyBridge(audioManager, uid)
                     val pb = policyBuilderCls.getDeclaredConstructor(Context::class.java).newInstance(context)
                     policyBuilderCls.getMethod("addMix", audioMixCls).invoke(pb, audioMix)
@@ -185,29 +227,36 @@ object AudioPolicyReflector {
                     if (status == 0) {
                         audioPolicy = candidate
                         regStatus = 0
-                        focusThread = ht
+                        policyThread = ht
+                        candidateThread = null
                         focusBridge = bridge
                         focusIsolationActive = true
                     } else {
                         bridge.clear()
                         ht.quitSafely()
+                        candidateThread = null
                         runCatching { Log.w(TAG, "registerAudioPolicy(with focus policy) rc=$status, falling back to mix-only") }
                     }
                 }.onFailure { t ->
+                    candidateThread?.quitSafely()
                     runCatching { Log.w(TAG, "focus isolation setup failed (${t.message}), falling back to mix-only") }
                 }
             }
 
             if (audioPolicy == null) {
+                val ht = HandlerThread("miplay-audio-policy").apply { start() }
+                policyThread = ht
                 val policyBuilder = policyBuilderCls.getDeclaredConstructor(Context::class.java).newInstance(context)
                 policyBuilderCls.getMethod("addMix", audioMixCls).invoke(policyBuilder, audioMix)
                 runCatching {
                     policyBuilderCls.getMethod("setLooper", Looper::class.java)
-                        .invoke(policyBuilder, Looper.getMainLooper())
+                        .invoke(policyBuilder, ht.looper)
                 }
                 val fallbackPolicy = policyBuilderCls.getMethod("build").invoke(policyBuilder)!!
                 regStatus = (registerMethod.invoke(audioManager, fallbackPolicy) as? Int) ?: -1
                 if (regStatus != 0) {
+                    ht.quitSafely()
+                    policyThread = null
                     return OpenResult.Error(
                         "registerAudioPolicy 注册失败（code=$regStatus），可能是当前 ROM 限制 shell 动态路由策略",
                     )
@@ -218,17 +267,26 @@ object AudioPolicyReflector {
             val finalPolicy = audioPolicy!!
             registeredPolicy = finalPolicy
 
-            val record = buildAudioRecordForMix(context, policyCls, finalPolicy, audioMixCls, audioMix)
-                ?: return OpenResult.Error("无法为 AudioMix 创建 AudioRecord").also {
+            val buildOutcome = buildAudioRecordForMix(context, policyCls, finalPolicy, audioMixCls, audioMix)
+            val record = buildOutcome.record
+                ?: return OpenResult.Error(
+                    if (buildOutcome.explicitError.isNotBlank()) {
+                        "无法为 AudioMix 创建 AudioRecord（explicit=${buildOutcome.explicitError}）"
+                    } else {
+                        "无法为 AudioMix 创建 AudioRecord"
+                    },
+                ).also {
                     focusBridge?.clear()
-                    focusThread?.quitSafely()
+                    policyThread?.quitSafely()
+                    policyThread = null
                     unregisterQuietly(audioManager, finalPolicy)
                 }
 
             if (record.state != AudioRecord.STATE_INITIALIZED) {
                 runCatching { record.release() }
                 focusBridge?.clear()
-                focusThread?.quitSafely()
+                policyThread?.quitSafely()
+                policyThread = null
                 unregisterQuietly(audioManager, finalPolicy)
                 return OpenResult.Error("AudioPolicy 创建的 AudioRecord 未初始化（state=${record.state}）")
             }
@@ -247,13 +305,29 @@ object AudioPolicyReflector {
                     "无感全局媒体捕获已启动（loopbackMute=$muteLocal）"
             }
 
+            val diag = ShellCaptureProtocol.CaptureDiagMeta(
+                helperUid = helperUid,
+                helperPkg = helperPkg,
+                targetUid = uid,
+                scope = scopeMode.id,
+                routeFlags = routeFlags,
+                focusIsolation = focusIsolationActive,
+                recordPath = buildOutcome.recordPath,
+                explicitError = buildOutcome.explicitError,
+                regAddrSummary = buildOutcome.regAddrSummary,
+                recordingState = runCatching { record.recordingState }.getOrDefault(-1),
+                bufferSizeInFrames = runCatching { record.bufferSizeInFrames }.getOrDefault(-1),
+                routedDeviceType = runCatching { record.routedDevice?.type ?: -1 }.getOrDefault(-1),
+            )
+
             val releaseBridge = focusBridge
-            val releaseThread = focusThread
+            val releaseThread = policyThread
             OpenResult.Ok(
                 CaptureHandle(
                     record = record,
                     muteHandling = muteHandling,
                     statusLine = status,
+                    diag = diag,
                     onRelease = {
                         releaseBridge?.clear()
                         unregisterQuietly(audioManager, finalPolicy)
@@ -264,17 +338,24 @@ object AudioPolicyReflector {
         } catch (t: Throwable) {
             focusBridge?.clear()
             registeredPolicy?.let { unregisterQuietly(audioManager, it) }
-            focusThread?.quitSafely()
+            policyThread?.quitSafely()
             val root = t.cause ?: t
             OpenResult.Error("AudioPolicy 隐藏 API 反射启动失败：${root.javaClass.simpleName}: ${root.message}")
         }
     }
 
+    private data class RecordBuildOutcome(
+        val record: AudioRecord?,
+        val recordPath: String,
+        val explicitError: String,
+        val regAddrSummary: String,
+    )
+
     /**
      * 优先使用 `AudioRecord.Builder.setContext(shellCtx)` + `addr=<mix.getRegistration()>` 显式构造 AudioRecord：
      * AOSP 的 `AudioPolicy.createAudioRecordSink(mix)` 内部未传 Context，会回落到 `ActivityThread.currentOpPackageName()`
      * （在 `app_process` 中为 `"android"`），导致 Android 13–17 `AudioFlinger` 报 `EX_SECURITY (uid=2000, packageName=android)`。
-     * 若反射取 `getRegistration()` 失败再回退 `createAudioRecordSink`。
+     * 若反射取 `getRegistration()` 失败再回退 `createAudioRecordSink`，并完整保留显式路径诊断信息。
      */
     @Suppress("MissingPermission")
     private fun buildAudioRecordForMix(
@@ -283,51 +364,79 @@ object AudioPolicyReflector {
         audioPolicy: Any,
         audioMixCls: Class<*>,
         audioMix: Any,
-    ): AudioRecord? {
-        val explicit = runCatching {
+    ): RecordBuildOutcome {
+        var regAddrSummary = "unavailable"
+        var explicitError = ""
+        val explicit = try {
             val regAddr = audioMixCls.getMethod("getRegistration").invoke(audioMix) as? String
-            if (regAddr.isNullOrBlank()) return@runCatching null
+            regAddrSummary = redactRegAddr(regAddr)
+            if (regAddr.isNullOrBlank()) {
+                explicitError = "blank_reg_addr"
+                null
+            } else {
+                val attrBuilder = AudioAttributes.Builder()
+                AudioAttributes.Builder::class.java
+                    .getMethod("setInternalCapturePreset", Int::class.javaPrimitiveType)
+                    .invoke(attrBuilder, MediaRecorder.AudioSource.REMOTE_SUBMIX)
+                val addTag = AudioAttributes.Builder::class.java.getMethod("addTag", String::class.java)
+                addTag.invoke(attrBuilder, "addr=$regAddr")
+                addTag.invoke(attrBuilder, "fixedVolume")
+                val recAttrs = attrBuilder.build()
 
-            val attrBuilder = AudioAttributes.Builder()
-            AudioAttributes.Builder::class.java
-                .getMethod("setInternalCapturePreset", Int::class.javaPrimitiveType)
-                .invoke(attrBuilder, MediaRecorder.AudioSource.REMOTE_SUBMIX)
-            val addTag = AudioAttributes.Builder::class.java.getMethod("addTag", String::class.java)
-            addTag.invoke(attrBuilder, "addr=$regAddr")
-            addTag.invoke(attrBuilder, "fixedVolume")
-            val recAttrs = attrBuilder.build()
-
-            val recFmt = AudioFormat.Builder()
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setSampleRate(AudioCaptureBackend.SAMPLE_RATE_HZ)
-                .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
-                .build()
-            val chunk = AudioCaptureBackend.BYTES_PER_FRAME
-            val minBuf = AudioRecord.getMinBufferSize(
-                AudioCaptureBackend.SAMPLE_RATE_HZ,
-                AudioFormat.CHANNEL_IN_STEREO,
-                AudioFormat.ENCODING_PCM_16BIT,
-            )
-            val arb = AudioRecord.Builder()
-                .setAudioFormat(recFmt)
-                .setBufferSizeInBytes(maxOf(chunk * 4, minBuf))
-            ShellCaptureCompat.applyRecordContext(arb, context)
-            AudioRecord.Builder::class.java
-                .getMethod("setAudioAttributes", AudioAttributes::class.java)
-                .invoke(arb, recAttrs)
-            arb.build()
-        }.getOrNull()
-        if (explicit != null && explicit.state == AudioRecord.STATE_INITIALIZED) {
-            return explicit
+                val recFmt = AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(AudioCaptureBackend.SAMPLE_RATE_HZ)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+                    .build()
+                val chunk = AudioCaptureBackend.BYTES_PER_FRAME
+                val minBuf = AudioRecord.getMinBufferSize(
+                    AudioCaptureBackend.SAMPLE_RATE_HZ,
+                    AudioFormat.CHANNEL_IN_STEREO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                )
+                val arb = AudioRecord.Builder()
+                    .setAudioFormat(recFmt)
+                    .setBufferSizeInBytes(maxOf(chunk * 4, minBuf))
+                ShellCaptureCompat.applyRecordContext(arb, context)
+                AudioRecord.Builder::class.java
+                    .getMethod("setAudioAttributes", AudioAttributes::class.java)
+                    .invoke(arb, recAttrs)
+                arb.build()
+            }
+        } catch (t: Throwable) {
+            explicitError = sanitizeDiagError(t)
+            runCatching { Log.w(TAG, "explicit AudioRecord build failed ($explicitError), falling back to createAudioRecordSink") }
+            null
         }
-        runCatching { explicit?.release() }
+        if (explicit != null && explicit.state == AudioRecord.STATE_INITIALIZED) {
+            return RecordBuildOutcome(
+                record = explicit,
+                recordPath = "explicit",
+                explicitError = "",
+                regAddrSummary = regAddrSummary,
+            )
+        }
+        if (explicit != null) {
+            explicitError = "explicit_uninitialized(state=${explicit.state})"
+            runCatching { explicit.release() }
+        }
         val createSink = policyCls.getMethod("createAudioRecordSink", audioMixCls)
-        return createSink.invoke(audioPolicy, audioMix) as? AudioRecord
+        val fallback = createSink.invoke(audioPolicy, audioMix) as? AudioRecord
+        return RecordBuildOutcome(
+            record = fallback,
+            recordPath = "fallback_sink",
+            explicitError = explicitError,
+            regAddrSummary = regAddrSummary,
+        )
     }
 
     @Suppress("MissingPermission", "WrongConstant")
     private fun openRemoteSubmixCapture(context: Context): OpenResult {
         return try {
+            val helperUid = runCatching { Process.myUid() }.getOrDefault(-1)
+            val helperPkg = runCatching { context.opPackageName }.getOrElse {
+                runCatching { context.packageName }.getOrDefault("")
+            }
             val fmt = AudioFormat.Builder()
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                 .setSampleRate(AudioCaptureBackend.SAMPLE_RATE_HZ)
@@ -349,11 +458,26 @@ object AudioPolicyReflector {
                 runCatching { record.release() }
                 return OpenResult.Error("REMOTE_SUBMIX AudioRecord 未初始化（state=${record.state}）")
             }
+            val diag = ShellCaptureProtocol.CaptureDiagMeta(
+                helperUid = helperUid,
+                helperPkg = helperPkg,
+                targetUid = -1,
+                scope = CaptureScopeMode.GLOBAL_MEDIA.id,
+                routeFlags = -1,
+                focusIsolation = false,
+                recordPath = "remote_submix",
+                explicitError = "",
+                regAddrSummary = "n/a",
+                recordingState = runCatching { record.recordingState }.getOrDefault(-1),
+                bufferSizeInFrames = runCatching { record.bufferSizeInFrames }.getOrDefault(-1),
+                routedDeviceType = runCatching { record.routedDevice?.type ?: -1 }.getOrDefault(-1),
+            )
             OpenResult.Ok(
                 CaptureHandle(
                     record = record,
                     muteHandling = AudioCaptureBackend.LocalMuteHandling.SYSTEM_ROUTE_LOOPBACK,
                     statusLine = "无感全局媒体捕获已启动（REMOTE_SUBMIX）",
+                    diag = diag,
                     onRelease = {},
                 ),
             )

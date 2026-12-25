@@ -3,6 +3,7 @@ package com.cozyting.app.capture
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
+import com.cozyting.app.diag.AppLog
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -12,15 +13,57 @@ import java.util.concurrent.atomic.AtomicLong
  * 从 `CastService` 原样抽离，严格保持 Fail-Closed 单 UID `PlaybackCaptureFactory`、
  * `4×chunk` 紧致环缓、热切源异步反注册退避重试与 `captureGen` 代际隔离语义。
  */
-class MediaProjectionBackend(
+class MediaProjectionBackend internal constructor(
     private val projection: MediaProjection,
     private val isSessionRunning: () -> Boolean,
     private val onEvent: (String) -> Unit,
+    private val recordOpener: ((uid: Int, chunk: Int, minBuf: Int, bufBytes: Int) -> OpenRecordResult)?,
 ) : AudioCaptureBackend {
+    constructor(
+        projection: MediaProjection,
+        isSessionRunning: () -> Boolean,
+        onEvent: (String) -> Unit,
+    ) : this(projection, isSessionRunning, onEvent, null)
+
+    companion object {
+        private const val TAG = "MediaProjectionBackend"
+    }
+
+    internal interface RecordSession {
+        val state: Int
+        val recordingState: Int
+        val bufferSizeInFrames: Int
+        val sampleRate: Int
+        val routedDeviceType: Int
+        val audioSessionId: Int
+        fun startRecording()
+        fun read(buf: ByteArray, offset: Int, length: Int): Int
+        fun stop()
+        fun release()
+    }
+
+    internal sealed class OpenRecordResult {
+        data class Ready(val session: RecordSession) : OpenRecordResult()
+        data class Failed(val messageZh: String) : OpenRecordResult()
+    }
+
+    private class RealRecordSession(private val record: AudioRecord) : RecordSession {
+        override val state: Int get() = record.state
+        override val recordingState: Int get() = runCatching { record.recordingState }.getOrDefault(-1)
+        override val bufferSizeInFrames: Int get() = runCatching { record.bufferSizeInFrames }.getOrDefault(-1)
+        override val sampleRate: Int get() = runCatching { record.sampleRate }.getOrDefault(AudioCaptureBackend.SAMPLE_RATE_HZ)
+        override val routedDeviceType: Int get() = runCatching { record.routedDevice?.type ?: -1 }.getOrDefault(-1)
+        override val audioSessionId: Int get() = runCatching { record.audioSessionId }.getOrDefault(-1)
+        override fun startRecording() = record.startRecording()
+        override fun read(buf: ByteArray, offset: Int, length: Int): Int = record.read(buf, offset, length)
+        override fun stop() = record.stop()
+        override fun release() = record.release()
+    }
+
     private val captureGen = AtomicLong(0L)
     private val active = AtomicBoolean(false)
 
-    @Volatile private var record: AudioRecord? = null
+    @Volatile private var record: RecordSession? = null
     @Volatile private var captureThread: Thread? = null
     @Volatile private var frameCallback: ((ByteArray, Int) -> Unit)? = null
     @Volatile private var fatalCallback: ((String) -> Unit)? = null
@@ -81,6 +124,36 @@ class MediaProjectionBackend(
         runCatching { oldRec?.release() }
     }
 
+    private fun openRealRecord(uid: Int, bufBytes: Int): OpenRecordResult {
+        val config = try {
+            PlaybackCaptureFactory.buildAppCapture(projection, uid)
+        } catch (e: Exception) {
+            return OpenRecordResult.Failed("无法构建 UID 过滤捕获：${e.message}")
+        }
+        val fmt = AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(AudioCaptureBackend.SAMPLE_RATE_HZ)
+            .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+            .build()
+        @Suppress("MissingPermission")
+        val attempt = try {
+            AudioRecord.Builder()
+                .setAudioFormat(fmt)
+                .setAudioPlaybackCaptureConfig(config)
+                // 4×chunk ≈ 85ms 紧致捕获环缓，降低捕获侧积压
+                .setBufferSizeInBytes(bufBytes)
+                .build()
+        } catch (e: Exception) {
+            return OpenRecordResult.Failed("AudioRecord 创建失败（可能被拒绝捕获）：${e.message}")
+        }
+        return if (attempt.state == AudioRecord.STATE_INITIALIZED) {
+            OpenRecordResult.Ready(RealRecordSession(attempt))
+        } else {
+            runCatching { attempt.release() }
+            OpenRecordResult.Failed("AudioRecord 未初始化，拒绝捕获或设备不支持")
+        }
+    }
+
     private fun startInternal(
         uid: Int,
         keepLocalOutput: Boolean,
@@ -89,27 +162,23 @@ class MediaProjectionBackend(
         if (uid < 0) {
             return AudioCaptureBackend.StartResult.Failed("UID 无效，拒绝开始捕获")
         }
-        val config = try {
-            PlaybackCaptureFactory.buildAppCapture(projection, uid)
-        } catch (e: Exception) {
-            return AudioCaptureBackend.StartResult.Failed("无法构建 UID 过滤捕获：${e.message}")
-        }
-        val fmt = AudioFormat.Builder()
-            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setSampleRate(AudioCaptureBackend.SAMPLE_RATE_HZ)
-            .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
-            .build()
         val chunk = AudioCaptureBackend.BYTES_PER_FRAME
-        val minBuf = AudioRecord.getMinBufferSize(
-            AudioCaptureBackend.SAMPLE_RATE_HZ,
-            AudioFormat.CHANNEL_IN_STEREO,
-            AudioFormat.ENCODING_PCM_16BIT,
-        )
+        val minBuf = if (recordOpener != null) {
+            chunk * 4
+        } else {
+            AudioRecord.getMinBufferSize(
+                AudioCaptureBackend.SAMPLE_RATE_HZ,
+                AudioFormat.CHANNEL_IN_STEREO,
+                AudioFormat.ENCODING_PCM_16BIT,
+            )
+        }
+        val bufBytes = maxOf(chunk * 4, minBuf)
 
         // 热切换时 AOSP AudioRecord.release() 内部异步反注册旧 AudioPolicy，短暂退避重试避免竞态误判失败。
         val retryDelaysMs = if (isHotSwitch) longArrayOf(0L, 60L, 150L) else longArrayOf(0L)
-        var rec: AudioRecord? = null
+        var rec: RecordSession? = null
         var lastBuildErr: String? = null
+        var attempts = 0
         for (delayMs in retryDelaysMs) {
             if (!isSessionRunning()) {
                 return AudioCaptureBackend.StartResult.Failed("投送会话已停止")
@@ -120,25 +189,19 @@ class MediaProjectionBackend(
                     return AudioCaptureBackend.StartResult.Failed("投送会话已停止")
                 }
             }
-            @Suppress("MissingPermission")
-            val attempt = try {
-                AudioRecord.Builder()
-                    .setAudioFormat(fmt)
-                    .setAudioPlaybackCaptureConfig(config)
-                    // 4×chunk ≈ 85ms 紧致捕获环缓，降低捕获侧积压
-                    .setBufferSizeInBytes(maxOf(chunk * 4, minBuf))
-                    .build()
-            } catch (e: Exception) {
-                lastBuildErr = "AudioRecord 创建失败（可能被拒绝捕获）：${e.message}"
-                null
-            }
-            if (attempt != null) {
-                if (attempt.state == AudioRecord.STATE_INITIALIZED) {
-                    rec = attempt
-                    break
-                } else {
-                    lastBuildErr = "AudioRecord 未初始化，拒绝捕获或设备不支持"
-                    runCatching { attempt.release() }
+            attempts++
+            when (val opened = recordOpener?.invoke(uid, chunk, minBuf, bufBytes) ?: openRealRecord(uid, bufBytes)) {
+                is OpenRecordResult.Ready -> {
+                    if (opened.session.state == AudioRecord.STATE_INITIALIZED) {
+                        rec = opened.session
+                        break
+                    } else {
+                        lastBuildErr = "AudioRecord 未初始化，拒绝捕获或设备不支持"
+                        runCatching { opened.session.release() }
+                    }
+                }
+                is OpenRecordResult.Failed -> {
+                    lastBuildErr = opened.messageZh
                 }
             }
         }
@@ -153,7 +216,17 @@ class MediaProjectionBackend(
         active.set(true)
         val myGen = captureGen.incrementAndGet()
         initializedRec.startRecording()
-        val status = "AudioPlaybackCapture 已开始（uid=$uid, state=${initializedRec.recordingState}）"
+        val recState = initializedRec.recordingState
+        val status = "AudioPlaybackCapture 已开始（uid=$uid, state=$recState）"
+        AppLog.i(
+            TAG,
+            "MP_CAPTURE_DIAG action=${if (isHotSwitch) "hot_switch" else "start"} " +
+                "uid=$uid keepLocal=$keepLocalOutput attempts=$attempts " +
+                "state=${initializedRec.state} recState=$recState " +
+                "bufBytes=$bufBytes minBuf=$minBuf bufFrames=${initializedRec.bufferSizeInFrames} " +
+                "sampleRate=${initializedRec.sampleRate} routedDevType=${initializedRec.routedDeviceType} " +
+                "sessionId=${initializedRec.audioSessionId}",
+        )
         onEvent(status)
 
         captureThread = Thread({
@@ -163,8 +236,11 @@ class MediaProjectionBackend(
                 while (off < chunk && active.get() && isSessionRunning() && captureGen.get() == myGen) {
                     val n = initializedRec.read(buf, off, chunk - off)
                     if (n <= 0) {
-                        if (active.get() && isSessionRunning() && captureGen.get() == myGen) {
+                        if (captureGen.get() == myGen && isSessionRunning() && active.compareAndSet(true, false)) {
+                            val errRecState = runCatching { initializedRec.recordingState }.getOrDefault(-1)
+                            AppLog.w(TAG, "MP_CAPTURE_READ_ERROR code=$n uid=$uid recState=$errRecState")
                             onEvent("AudioRecord.read 返回 $n")
+                            fatalCallback?.invoke("音频捕获异常中断（AudioRecord.read 返回 $n）")
                         }
                         return@Thread
                     }

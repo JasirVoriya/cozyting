@@ -204,6 +204,7 @@ class ShellCaptureBackend(
         val outcome = sendCommandBlocking(cmd)
         if (outcome is CommandOutcome.Ok) {
             val resp = outcome.response
+            logHelperCaptureDiag(action = "hot_switch", diag = resp.diag)
             currentUid = newUid
             currentKeepLocal = keepLocalOutput
             val muteHandling = runCatching {
@@ -412,6 +413,7 @@ class ShellCaptureBackend(
                     return ConnectResult.Failed(locStr(R.string.shell_err_helper_no_response))
                 }
             }
+            logHelperCaptureDiag(action = if (isRespawn) "respawn" else "start", diag = resp.diag)
 
             val muteHandling = runCatching {
                 AudioCaptureBackend.LocalMuteHandling.valueOf(resp.muteHandling)
@@ -695,6 +697,16 @@ class ShellCaptureBackend(
             runCatching { sock.close() }
         }
         return null
+    }
+
+    private fun logHelperCaptureDiag(action: String, diag: ShellCaptureProtocol.CaptureDiagMeta?) {
+        if (diag == null) return
+        val line = "SHELL_CAPTURE_DIAG action=$action auth=${authMethod.id} ${diag.toLogSummary()}"
+        if (diag.explicitError.isNotBlank()) {
+            AppLog.w(TAG, line)
+        } else {
+            AppLog.i(TAG, line)
+        }
     }
 
     private fun closeQuietly(

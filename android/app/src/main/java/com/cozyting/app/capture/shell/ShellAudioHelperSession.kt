@@ -248,10 +248,13 @@ internal class ShellAudioHelperSession(
             when (val opened = AudioPolicyReflector.openCapture(context, scopeMode, uid, muteLocal)) {
                 is AudioPolicyReflector.OpenResult.Ok -> {
                     startPcmPumpLocked(opened.handle)
+                    val diag = opened.handle.snapshotDiagAfterStart()
+                    logInfo("capture started ${diag.toLogSummary()}")
                     return ShellCaptureProtocol.encodeResponse(
                         ok = true,
                         muteHandling = opened.handle.muteHandling.name,
                         status = opened.handle.statusLine,
+                        diag = diag,
                     )
                 }
                 is AudioPolicyReflector.OpenResult.Error -> {

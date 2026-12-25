@@ -634,6 +634,8 @@
     <string name="cast_hotswitch_rejected">无法切换音源：%1$s</string>
     <string name="cast_hotswitch_reverted">无法热切换至 %1$s，已保持当前音源 %2$s</string>
     <string name="cast_hotswitch_stopped">无法热切换音源为 %1$s，已停止投送：%2$s</string>
+    <string name="cast_hint_startup_silent">暂未收到音频：请确认音源正在播放，也可在设置尝试兼容模式或关闭「投送时手机静音」</string>
+    <string name="cast_hint_midstream_silent">投送音频中断（音源仍在播放）：可能受系统后台限制，可尝试保持前台、关闭「投送时手机静音」或重新投送</string>
     <string name="shell_err_not_paired">无线调试尚未配对，请前往「设置 → 采集引擎」完成 6 位配对码首次配对</string>
     <string name="shell_err_no_wireless_service">未检测到本机无线调试服务，请确认系统「开发者选项 → 无线调试」已开启</string>
     <string name="shell_err_cert_untrusted">无线调试配对证书已失效或未被系统信任，请前往配置向导重新配对</string>
