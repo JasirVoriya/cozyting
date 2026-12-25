@@ -14,7 +14,8 @@
     "secret:webhook-secret": "wrangler pages secret put GITHUB_WEBHOOK_SECRET --project-name=cozyting",
     "secret:orca-triage-url": "wrangler pages secret put ORCA_TRIAGE_WEBHOOK_URL --project-name=cozyting",
     "secret:orca-developer-url": "wrangler pages secret put ORCA_DEVELOPER_WEBHOOK_URL --project-name=cozyting",
-    "secret:orca-reviewer-url": "wrangler pages secret put ORCA_REVIEWER_WEBHOOK_URL --project-name=cozyting"
+    "secret:orca-reviewer-url": "wrangler pages secret put ORCA_REVIEWER_WEBHOOK_URL --project-name=cozyting",
+    "secret:orca-ops-url": "wrangler pages secret put ORCA_OPS_WEBHOOK_URL --project-name=cozyting"
   },
   "devDependencies": {
     "wrangler": "^4.169.1"

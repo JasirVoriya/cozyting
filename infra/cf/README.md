@@ -34,7 +34,7 @@
 - `GET /v1/feedback/:id/logs` — 读取该包日志
 - `GET /v1/feedback/:id/media/:name` — 读取该包媒体（`01.jpg` 等）
 - `GET /v1/feedback/by-issue/:number` — 按 Issue 号反查反馈包 meta（Issue→资源）
-- `POST /v1/github-webhook` — GitHub Webhook 门卫（校验 `X-Hub-Signature-256` HMAC、按 `X-GitHub-Delivery` 边缘去重、硬过滤 Bot/维护者普通评论与外部 fork PR 及非白名单 ChatOps，按角色分流转发到 Orca 三个 Bot 的私密 `webhook.call` URL；不托管任何 GitHub App 私钥）
+- `POST /v1/github-webhook` — GitHub Webhook 门卫（校验 `X-Hub-Signature-256` HMAC、按 `X-GitHub-Delivery` 边缘去重、硬过滤 Bot/维护者普通评论与外部 fork PR 及非白名单 ChatOps，按角色分流转发到 Orca 三个核心 Bot 及可选 `cozyting-ops` 运营 Bot 的私密 `webhook.call` URL；支持同一合并 PR 事件同时扇出到 `triage` 与 `ops`；不托管任何 GitHub App 私钥）
 - 其余路径 — `env.ASSETS.fetch` 静态官网
 
 ### 反馈包布局（R2）
@@ -76,7 +76,7 @@ echo -n "$GITHUB_FEEDBACK_PAT" | npm run secret:feedback
 
 ### GitHub Webhook 门卫 Secrets（Pages）
 
-用于 `POST /v1/github-webhook` 转发到三个新建 Orca Bot 的专属 `webhook.call` URL（**不存放任何 `triage`/`developer`/`reviewer` 私钥**）：
+用于 `POST /v1/github-webhook` 转发到 Orca 各角色 Bot 的专属 `webhook.call` URL（**不存放任何 `triage`/`developer`/`reviewer`/`ops` 私钥**）：
 
 ```bash
 cd infra/cf
@@ -84,11 +84,14 @@ echo -n "<随机 HMAC Secret>" | npm run secret:webhook-secret
 echo -n "<Orca triage webhook URL>" | npm run secret:orca-triage-url
 echo -n "<Orca developer webhook URL>" | npm run secret:orca-developer-url
 echo -n "<Orca reviewer webhook URL>" | npm run secret:orca-reviewer-url
+# 可选：事件驱动 cozyting-ops（未配置时优雅跳过 ops 转发，不影响既有角色）
+echo -n "<Orca ops webhook URL>" | npm run secret:orca-ops-url
 ```
 
 > 可选环境变量（在 Pages Dashboard → Settings → Environment variables 配置）：
-> - `CHATOPS_ALLOWED_USERS`：允许通过 `@cozyting-developer` / `@cozyting-reviewer` 派单的 GitHub 登录名，逗号分隔（默认 `JasirVoriya`）。
+> - `CHATOPS_ALLOWED_USERS`：允许通过 `@cozyting-developer` / `@cozyting-reviewer` / `@cozyting-ops` 评论派单，或通过给 Issue/PR 打 `announce` / `roadmap` 标签触发 `ops_manual_trigger` 的 GitHub 登录名，逗号分隔（默认 `JasirVoriya`）。
 > - `ENABLE_ISSUE_TRIAGE`：是否启用普通社区 Issue / 评论分诊（默认 `true`，设 `false` 可临时暂停）。
+> - `ORCA_OPS_WEBHOOK_URL`（Secret，可选）：接收 `release.published`（`release_published`）、带 `announce` 标签的同仓合并 PR（`pr_merged_update`，与 `pr_merged_writeback` 自动扇出互不干扰；普通 `feat:`/`fix:`/`bug`/`enhancement` 合并 PR 不再自动唤醒）以及白名单触发的 `ops_manual_trigger`（`@cozyting-ops` 评论、`issues.labeled` 加 `announce`/`roadmap`、已合并 PR 加 `announce` 或任意 PR 加 `roadmap`）；需在 GitHub Webhook 额外勾选 `release` 事件。
 
 ## 本地组装与部署
 

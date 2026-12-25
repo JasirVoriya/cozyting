@@ -45,8 +45,12 @@ const DEV_MENTION_RE =
   /(?:^|[\s(（\[【>])@cozyting-developer(?=$|[\s.,!?;:：，。！？)）\]】])/;
 const REV_MENTION_RE =
   /(?:^|[\s(（\[【>])@cozyting-reviewer(?=$|[\s.,!?;:：，。！？)）\]】])/;
+const OPS_MENTION_RE =
+  /(?:^|[\s(（\[【>])@cozyting-ops(?=$|[\s.,!?;:：，。！？)）\]】])/;
 const REFS_ISSUE_RE =
   /\b(?:fix(?:es|ed)?|clos(?:e|es|ed)|resolv(?:e|es|ed)|refs?)(?::[ \t]*|[ \t]+)#(\d+)\b/gi;
+const OPS_EXPLICIT_LABELS = new Set(["announce", "roadmap"]);
+const OPS_MERGE_ANNOUNCE_LABEL = "announce";
 
 export default {
   async fetch(request, env, ctx) {
@@ -1242,6 +1246,42 @@ export async function verifyGitHubWebhookSignature(
   return crypto.subtle.verify("HMAC", key, sigBytes, rawBodyBytes);
 }
 
+function makeDispatchDecision(dispatches) {
+  return {
+    action: "dispatch",
+    ...dispatches[0],
+    dispatches,
+  };
+}
+
+function extractLabelNames(labels) {
+  if (!Array.isArray(labels)) return [];
+  return labels
+    .map((l) =>
+      String(typeof l === "string" ? l : l?.name || "")
+        .trim()
+        .toLowerCase(),
+    )
+    .filter(Boolean);
+}
+
+function isSameRepoMergedPr(pr, repo) {
+  const baseRepo = pr?.base?.repo?.full_name;
+  if (baseRepo !== undefined && baseRepo !== repo) {
+    return false;
+  }
+  if (pr?.head && "repo" in pr.head) {
+    if (pr.head.repo?.full_name !== repo) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function hasAnnounceLabel(pr) {
+  return extractLabelNames(pr?.labels).includes(OPS_MERGE_ANNOUNCE_LABEL);
+}
+
 export function classifyGitHubWebhook(event, payload, options = {}) {
   const repo = options.repo || "JasirVoriya/cozyting";
   const allowedUsers =
@@ -1265,6 +1305,43 @@ export function classifyGitHubWebhook(event, payload, options = {}) {
     return { action: "ok", reason: "ping" };
   }
 
+  if (event === "release") {
+    const releaseAction = String(payload?.action || "");
+    if (releaseAction !== "published") {
+      return {
+        action: "ignore",
+        reason: `release_action_${releaseAction || "unknown"}`,
+      };
+    }
+    const release = payload?.release || {};
+    if (release?.draft === true) {
+      return { action: "ignore", reason: "release_draft_ignored" };
+    }
+    const tagName = String(release?.tag_name || "").trim();
+    if (!tagName) {
+      return { action: "ignore", reason: "release_missing_tag" };
+    }
+    const title = String(release?.name || "").trim() || tagName;
+    const htmlUrl = String(release?.html_url || "").trim() || null;
+    const sender = String(payload?.sender?.login || release?.author?.login || "");
+    return makeDispatchDecision([
+      {
+        role: "ops",
+        route: "release_published",
+        subject_key: `release:${tagName}`,
+        number: null,
+        issue_number: null,
+        pr_number: null,
+        is_pr: false,
+        tag_name: tagName,
+        title,
+        html_url: htmlUrl,
+        sender,
+        refs_issues: [],
+      },
+    ]);
+  }
+
   if (event === "issue_comment") {
     if (payload?.action !== "created") {
       return {
@@ -1279,45 +1356,75 @@ export function classifyGitHubWebhook(event, payload, options = {}) {
     const senderType = String(commentUser?.type || "");
     const body = String(comment?.body || "");
     const number = typeof issue?.number === "number" ? issue.number : null;
-    const isPr = "pull_request" in issue;
+    const isPr = Boolean(issue && "pull_request" in issue && issue.pull_request);
+    const issueTitle = String(issue?.title || "").trim() || null;
+    const issueHtmlUrl =
+      String(issue?.html_url || comment?.html_url || "").trim() || null;
 
     const wantsDev = DEV_MENTION_RE.test(body);
     const wantsRev = REV_MENTION_RE.test(body);
-    if (wantsDev || wantsRev) {
+    const wantsOps = OPS_MENTION_RE.test(body);
+    if (wantsDev || wantsRev || wantsOps) {
       if (!allowedUsers.has(sender)) {
         return { action: "ignore", reason: "sender_not_whitelisted" };
       }
+      const dispatches = [];
       if (wantsRev) {
-        if (!isPr) {
+        if (!isPr && !wantsOps) {
           return { action: "ignore", reason: "reviewer_requires_pr" };
         }
-        return {
-          action: "dispatch",
-          role: "reviewer",
-          route: "chatops_reviewer",
-          subject_key: `pr-${number}`,
+        if (isPr) {
+          dispatches.push({
+            role: "reviewer",
+            route: "chatops_reviewer",
+            subject_key: `pr-${number}`,
+            number,
+            issue_number: null,
+            pr_number: number,
+            is_pr: true,
+            issue_state: String(issue?.state || ""),
+            tag_name: null,
+            title: issueTitle,
+            html_url: issueHtmlUrl,
+            sender,
+            refs_issues: [],
+          });
+        }
+      } else if (wantsDev) {
+        dispatches.push({
+          role: "developer",
+          route: "chatops_developer",
+          subject_key: `${isPr ? "pr" : "issue"}-${number}`,
           number,
-          issue_number: null,
-          pr_number: number,
-          is_pr: true,
+          issue_number: isPr ? null : number,
+          pr_number: isPr ? number : null,
+          is_pr: isPr,
           issue_state: String(issue?.state || ""),
+          tag_name: null,
+          title: issueTitle,
+          html_url: issueHtmlUrl,
           sender,
           refs_issues: [],
-        };
+        });
       }
-      return {
-        action: "dispatch",
-        role: "developer",
-        route: "chatops_developer",
-        subject_key: `${isPr ? "pr" : "issue"}-${number}`,
-        number,
-        issue_number: isPr ? null : number,
-        pr_number: isPr ? number : null,
-        is_pr: isPr,
-        issue_state: String(issue?.state || ""),
-        sender,
-        refs_issues: [],
-      };
+      if (wantsOps) {
+        dispatches.push({
+          role: "ops",
+          route: "ops_manual_trigger",
+          subject_key: `${isPr ? "ops-pr" : "ops-issue"}:${number}`,
+          number,
+          issue_number: isPr ? null : number,
+          pr_number: isPr ? number : null,
+          is_pr: isPr,
+          issue_state: String(issue?.state || ""),
+          tag_name: null,
+          title: issueTitle,
+          html_url: issueHtmlUrl,
+          sender,
+          refs_issues: [],
+        });
+      }
+      return makeDispatchDecision(dispatches);
     }
 
     if (isPr) {
@@ -1332,25 +1439,31 @@ export function classifyGitHubWebhook(event, payload, options = {}) {
     if (allowedUsers.has(sender)) {
       return { action: "ignore", reason: "maintainer_comment_ignored" };
     }
-    return {
-      action: "dispatch",
-      role: "triage",
-      route: "issue_comment_triage",
-      subject_key: `issue-${number}`,
-      number,
-      issue_number: number,
-      pr_number: null,
-      is_pr: false,
-      issue_state: String(issue?.state || ""),
-      sender,
-      refs_issues: [],
-    };
+    return makeDispatchDecision([
+      {
+        role: "triage",
+        route: "issue_comment_triage",
+        subject_key: `issue-${number}`,
+        number,
+        issue_number: number,
+        pr_number: null,
+        is_pr: false,
+        issue_state: String(issue?.state || ""),
+        tag_name: null,
+        title: issueTitle,
+        html_url: issueHtmlUrl,
+        sender,
+        refs_issues: [],
+      },
+    ]);
   }
 
   if (event === "pull_request") {
     const prAction = String(payload?.action || "");
     const pr = payload?.pull_request || {};
     const prNumber = typeof pr?.number === "number" ? pr.number : null;
+    const prTitle = String(pr?.title || "").trim() || null;
+    const prHtmlUrl = String(pr?.html_url || "").trim() || null;
 
     if (
       prAction === "opened" ||
@@ -1362,20 +1475,58 @@ export function classifyGitHubWebhook(event, payload, options = {}) {
       if (headRepo !== repo || baseRepo !== repo) {
         return { action: "ignore", reason: "external_fork_pr" };
       }
-      return {
-        action: "dispatch",
-        role: "reviewer",
-        route: "pr_auto_review",
-        subject_key: `pr-${prNumber}`,
-        number: prNumber,
-        issue_number: null,
-        pr_number: prNumber,
-        is_pr: true,
-        head_sha: String(pr?.head?.sha || ""),
-        head_ref: String(pr?.head?.ref || ""),
-        sender: String(payload?.sender?.login || ""),
-        refs_issues: [],
-      };
+      return makeDispatchDecision([
+        {
+          role: "reviewer",
+          route: "pr_auto_review",
+          subject_key: `pr-${prNumber}`,
+          number: prNumber,
+          issue_number: null,
+          pr_number: prNumber,
+          is_pr: true,
+          head_sha: String(pr?.head?.sha || ""),
+          head_ref: String(pr?.head?.ref || ""),
+          tag_name: null,
+          title: prTitle,
+          html_url: prHtmlUrl,
+          sender: String(payload?.sender?.login || ""),
+          refs_issues: [],
+        },
+      ]);
+    }
+
+    if (prAction === "labeled") {
+      const labelName = String(payload?.label?.name || "").trim().toLowerCase();
+      const sender = String(payload?.sender?.login || "");
+      if (!OPS_EXPLICIT_LABELS.has(labelName)) {
+        return { action: "ignore", reason: "pr_label_ignored" };
+      }
+      if (!allowedUsers.has(sender)) {
+        return { action: "ignore", reason: "sender_not_whitelisted" };
+      }
+      // Adding `announce` on an unmerged PR defers to `pr_merged_update` upon merge
+      // so a single PR never wakes cozyting-ops twice.
+      if (labelName === OPS_MERGE_ANNOUNCE_LABEL && pr?.merged !== true) {
+        return { action: "ignore", reason: "pr_announce_waits_for_merge" };
+      }
+      return makeDispatchDecision([
+        {
+          role: "ops",
+          route: "ops_manual_trigger",
+          subject_key: `ops-pr:${prNumber}`,
+          number: prNumber,
+          issue_number: null,
+          pr_number: prNumber,
+          is_pr: true,
+          head_sha: String(pr?.head?.sha || ""),
+          head_ref: String(pr?.head?.ref || ""),
+          tag_name: null,
+          title: prTitle,
+          html_url: prHtmlUrl,
+          sender,
+          refs_issues: [],
+        },
+      ]);
     }
 
     if (prAction === "closed" && pr?.merged === true) {
@@ -1387,23 +1538,51 @@ export function classifyGitHubWebhook(event, payload, options = {}) {
           refsIssues.push(num);
         }
       }
-      if (refsIssues.length === 0) {
-        return { action: "ignore", reason: "no_refs_issues" };
+      const dispatches = [];
+      if (refsIssues.length > 0) {
+        dispatches.push({
+          role: "triage",
+          route: "pr_merged_writeback",
+          subject_key: `pr-${prNumber}`,
+          number: prNumber,
+          issue_number: null,
+          pr_number: prNumber,
+          is_pr: true,
+          head_sha: String(pr?.head?.sha || ""),
+          head_ref: String(pr?.head?.ref || ""),
+          tag_name: null,
+          title: prTitle,
+          html_url: prHtmlUrl,
+          sender: String(payload?.sender?.login || ""),
+          refs_issues: refsIssues,
+        });
       }
-      return {
-        action: "dispatch",
-        role: "triage",
-        route: "pr_merged_writeback",
-        subject_key: `pr-${prNumber}`,
-        number: prNumber,
-        issue_number: null,
-        pr_number: prNumber,
-        is_pr: true,
-        head_sha: String(pr?.head?.sha || ""),
-        head_ref: String(pr?.head?.ref || ""),
-        sender: String(payload?.sender?.login || ""),
-        refs_issues: refsIssues,
-      };
+      const sameRepo = isSameRepoMergedPr(pr, repo);
+      if (sameRepo && hasAnnounceLabel(pr)) {
+        dispatches.push({
+          role: "ops",
+          route: "pr_merged_update",
+          subject_key: `ops-pr:${prNumber}`,
+          number: prNumber,
+          issue_number: null,
+          pr_number: prNumber,
+          is_pr: true,
+          head_sha: String(pr?.head?.sha || ""),
+          head_ref: String(pr?.head?.ref || ""),
+          tag_name: null,
+          title: prTitle,
+          html_url: prHtmlUrl,
+          sender: String(payload?.sender?.login || ""),
+          refs_issues: refsIssues,
+        });
+      }
+      if (dispatches.length === 0) {
+        return {
+          action: "ignore",
+          reason: sameRepo ? "no_refs_issues" : "external_fork_pr",
+        };
+      }
+      return makeDispatchDecision(dispatches);
     }
 
     return { action: "ignore", reason: `pr_action_${prAction || "unknown"}` };
@@ -1411,27 +1590,62 @@ export function classifyGitHubWebhook(event, payload, options = {}) {
 
   if (event === "issues") {
     const issueAction = String(payload?.action || "");
+    const issue = payload?.issue || {};
+    const issueNumber = typeof issue?.number === "number" ? issue.number : null;
+    const issueTitle = String(issue?.title || "").trim() || null;
+    const issueHtmlUrl = String(issue?.html_url || "").trim() || null;
+
+    if (issueAction === "labeled") {
+      const labelName = String(payload?.label?.name || "").trim().toLowerCase();
+      const sender = String(payload?.sender?.login || "");
+      if (!OPS_EXPLICIT_LABELS.has(labelName)) {
+        return { action: "ignore", reason: "issue_label_ignored" };
+      }
+      if (!allowedUsers.has(sender)) {
+        return { action: "ignore", reason: "sender_not_whitelisted" };
+      }
+      return makeDispatchDecision([
+        {
+          role: "ops",
+          route: "ops_manual_trigger",
+          subject_key: `ops-issue:${issueNumber}`,
+          number: issueNumber,
+          issue_number: issueNumber,
+          pr_number: null,
+          is_pr: false,
+          issue_state: String(issue?.state || "open"),
+          tag_name: null,
+          title: issueTitle,
+          html_url: issueHtmlUrl,
+          sender,
+          refs_issues: [],
+        },
+      ]);
+    }
+
     if (issueAction !== "opened" && issueAction !== "reopened") {
       return { action: "ignore", reason: `issue_action_${issueAction || "unknown"}` };
     }
     if (!enableIssueTriage) {
       return { action: "ignore", reason: "issue_triage_disabled" };
     }
-    const issueNumber =
-      typeof payload?.issue?.number === "number" ? payload.issue.number : null;
-    return {
-      action: "dispatch",
-      role: "triage",
-      route: "issue_triage",
-      subject_key: `issue-${issueNumber}`,
-      number: issueNumber,
-      issue_number: issueNumber,
-      pr_number: null,
-      is_pr: false,
-      issue_state: String(payload?.issue?.state || "open"),
-      sender: String(payload?.sender?.login || ""),
-      refs_issues: [],
-    };
+    return makeDispatchDecision([
+      {
+        role: "triage",
+        route: "issue_triage",
+        subject_key: `issue-${issueNumber}`,
+        number: issueNumber,
+        issue_number: issueNumber,
+        pr_number: null,
+        is_pr: false,
+        issue_state: String(issue?.state || "open"),
+        tag_name: null,
+        title: issueTitle,
+        html_url: issueHtmlUrl,
+        sender: String(payload?.sender?.login || ""),
+        refs_issues: [],
+      },
+    ]);
   }
 
   return { action: "ignore", reason: `unhandled_event_${event}` };
@@ -1445,7 +1659,40 @@ function resolveOrcaRoleWebhookUrl(env, role) {
   if (role === "reviewer") {
     return String(env?.ORCA_REVIEWER_WEBHOOK_URL || "").trim();
   }
+  if (role === "ops") {
+    return String(env?.ORCA_OPS_WEBHOOK_URL || "").trim();
+  }
   return "";
+}
+
+function isOptionalWebhookRole(role) {
+  return role === "ops";
+}
+
+function buildWebhookEnvelope(deliveryId, event, repo, target, payload) {
+  return {
+    cozyting_route: {
+      delivery_id: deliveryId,
+      event,
+      route: target.route,
+      role: target.role,
+      repo,
+      subject_key: target.subject_key,
+      number: target.number ?? null,
+      issue_number: target.issue_number ?? null,
+      pr_number: target.pr_number ?? null,
+      is_pr: Boolean(target.is_pr),
+      issue_state: target.issue_state ?? null,
+      head_sha: target.head_sha ?? null,
+      head_ref: target.head_ref ?? null,
+      sender: target.sender ?? null,
+      refs_issues: target.refs_issues || [],
+      tag_name: target.tag_name ?? null,
+      title: target.title ?? null,
+      html_url: target.html_url ?? null,
+    },
+    untrusted_github_payload: payload,
+  };
 }
 
 export async function handleGitHubWebhook(request, env, options = {}) {
@@ -1530,72 +1777,123 @@ export async function handleGitHubWebhook(request, env, options = {}) {
     });
   }
 
-  const targetUrl = resolveOrcaRoleWebhookUrl(env, decision.role);
-  if (!isSafeHttpsUrl(targetUrl)) {
-    return json(
-      {
-        error: "orca_webhook_not_configured",
-        role: decision.role,
-        route: decision.route,
-      },
-      503,
-    );
+  const targets =
+    Array.isArray(decision.dispatches) && decision.dispatches.length > 0
+      ? decision.dispatches
+      : [decision];
+
+  const deliverable = [];
+  const skipped = [];
+  for (const target of targets) {
+    const targetUrl = resolveOrcaRoleWebhookUrl(env, target.role);
+    if (!isSafeHttpsUrl(targetUrl)) {
+      if (isOptionalWebhookRole(target.role)) {
+        skipped.push({
+          role: target.role,
+          route: target.route,
+          subject_key: target.subject_key,
+          reason: targetUrl
+            ? "ops_webhook_invalid_url"
+            : "ops_webhook_not_configured",
+        });
+        continue;
+      }
+      return json(
+        {
+          error: "orca_webhook_not_configured",
+          role: target.role,
+          route: target.route,
+        },
+        503,
+      );
+    }
+    deliverable.push({ target, targetUrl });
   }
 
-  const envelope = {
-    cozyting_route: {
-      delivery_id: deliveryId,
+  if (deliverable.length === 0) {
+    if (cache && dedupeKey) {
+      await cache.put(
+        dedupeKey,
+        new Response("1", {
+          headers: { "Cache-Control": `max-age=${WEBHOOK_DEDUPE_TTL_SECONDS}` },
+        }),
+      );
+    }
+    return json({
+      status: "skipped",
       event,
-      route: decision.route,
-      role: decision.role,
-      repo,
-      subject_key: decision.subject_key,
-      number: decision.number,
-      issue_number: decision.issue_number,
-      pr_number: decision.pr_number,
-      is_pr: decision.is_pr,
-      issue_state: decision.issue_state ?? null,
-      head_sha: decision.head_sha ?? null,
-      head_ref: decision.head_ref ?? null,
-      sender: decision.sender ?? null,
-      refs_issues: decision.refs_issues || [],
-    },
-    untrusted_github_payload: payload,
-  };
-
-  let forwardRes;
-  try {
-    forwardRes = await fetchImpl(targetUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        "User-Agent": "CozyTing-Edge-Webhook-Gate/1.0",
-        "X-GitHub-Event": event,
-        "X-GitHub-Delivery": deliveryId,
-      },
-      body: JSON.stringify(envelope),
+      delivery: deliveryId,
+      reason: skipped[0]?.reason || "ops_webhook_not_configured",
+      skipped,
     });
-  } catch {
-    return json(
-      {
-        error: "orca_forward_failed",
-        role: decision.role,
-        route: decision.route,
-      },
-      502,
-    );
   }
 
-  if (!forwardRes.ok) {
-    return json(
-      {
-        error: "orca_forward_rejected",
-        status: forwardRes.status,
-        role: decision.role,
-        route: decision.route,
-      },
-      502,
-    );
+  const outcomes = await Promise.all(
+    deliverable.map(async ({ target, targetUrl }) => {
+      const envelope = buildWebhookEnvelope(
+        deliveryId,
+        event,
+        repo,
+        target,
+        payload,
+      );
+      let forwardRes;
+      try {
+        forwardRes = await fetchImpl(targetUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "User-Agent": "CozyTing-Edge-Webhook-Gate/1.0",
+            "X-GitHub-Event": event,
+            "X-GitHub-Delivery": deliveryId,
+          },
+          body: JSON.stringify(envelope),
+        });
+      } catch {
+        return {
+          ok: false,
+          error: "orca_forward_failed",
+          target,
+        };
+      }
+      if (!forwardRes.ok) {
+        return {
+          ok: false,
+          error: "orca_forward_rejected",
+          status: forwardRes.status,
+          target,
+        };
+      }
+      return {
+        ok: true,
+        target,
+      };
+    }),
+  );
+
+  const forwarded = [];
+  const failed = [];
+  for (const outcome of outcomes) {
+    if (outcome.ok) {
+      forwarded.push({
+        role: outcome.target.role,
+        route: outcome.target.route,
+        subject_key: outcome.target.subject_key,
+      });
+    } else {
+      failed.push({
+        error: outcome.error,
+        ...(outcome.status !== undefined ? { status: outcome.status } : {}),
+        role: outcome.target.role,
+        route: outcome.target.route,
+      });
+    }
+  }
+
+  const requiredFailure = failed.find((f) => !isOptionalWebhookRole(f.role));
+  if (requiredFailure || forwarded.length === 0) {
+    const primaryFailure = requiredFailure || failed[0];
+    return json(primaryFailure, 502);
   }
 
   if (cache && dedupeKey) {
@@ -1607,14 +1905,18 @@ export async function handleGitHubWebhook(request, env, options = {}) {
     );
   }
 
+  const primary = forwarded[0];
   return json(
     {
       status: "forwarded",
       event,
       delivery: deliveryId,
-      role: decision.role,
-      route: decision.route,
-      subject_key: decision.subject_key,
+      role: primary.role,
+      route: primary.route,
+      subject_key: primary.subject_key,
+      forwarded,
+      ...(skipped.length > 0 ? { skipped } : {}),
+      ...(failed.length > 0 ? { failed } : {}),
     },
     202,
   );
