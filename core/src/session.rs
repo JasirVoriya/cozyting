@@ -1544,17 +1544,21 @@ impl CastSession {
     pub fn stats(&self) -> Vec<ReceiverStats> {
         let off = self.inner.offset.load(Ordering::SeqCst);
         let now = now_us();
+        let auto_reconnect = self.inner.cfg.auto_reconnect;
+        let stopped = self.inner.stop.load(Ordering::Relaxed);
+        let paused = self.inner.paused.load(Ordering::SeqCst);
         let active: Vec<ReceiverStats> = self.inner.receivers.lock().unwrap().iter().map(|r| {
             let mut s = r.stats.lock().unwrap().clone();
-            if !r.alive.load(Ordering::Relaxed) && s.error.is_none() { s.error = Some("not alive".into()) }
-            let pts = s.last_pts_us.unwrap_or(0);
-            let cap = s.last_capture_us.unwrap_or(0);
-            s.latency_e2e_est_ms = latency::capture_to_play_est_ms(off, pts, cap);
-            s.latency_schedule_ahead_ms = if s.last_pts_us.is_some() {
-                latency::schedule_ahead_ms(off, pts, now)
-            } else {
-                None
-            };
+            let alive = r.alive.load(Ordering::Relaxed);
+            normalize_active_receiver_stats(
+                &mut s,
+                alive,
+                off,
+                now,
+                auto_reconnect,
+                stopped,
+                paused,
+            );
             s
         }).collect();
         let connecting: Vec<ReceiverStats> = self
@@ -1710,6 +1714,47 @@ fn pending_insert(inner: &Inner, ip: Ipv4Addr, st: ReceiverStats) {
     let mut p = inner.pending.lock().unwrap();
     p.retain(|(i, _)| *i != ip);
     p.push((ip, st));
+}
+
+/// 对 `CastSession::stats()` 中的活跃接收端快照做归一化：
+/// - 若 `!alive` 且无错误详情，补齐 `"not alive"`；
+/// - 当成员已不健康（`!alive` 或 `error.is_some()`），且会话处于自动重连生效态
+///   （`auto_reconnect && !stopped && !paused`）且成员尚未熔断（`phase != "failed"`）时，
+///   在 `supervise` 线程接管前的瞬态窗口即归一化为 `phase = "reconnecting"` 并清空陈旧延迟估算，
+///   避免跨端 UI 短暂闪现 `ui_state = "error"`（「连接异常」）；
+/// - 其余情况保留原始 `phase` 并按当前时间线计算延迟估算。
+fn normalize_active_receiver_stats(
+    s: &mut ReceiverStats,
+    alive: bool,
+    offset_us: i64,
+    now_us: i64,
+    auto_reconnect: bool,
+    stopped: bool,
+    paused: bool,
+) {
+    if !alive && s.error.is_none() {
+        s.error = Some("not alive".into());
+    }
+    let unhealthy = !alive || s.error.is_some();
+    if unhealthy
+        && auto_reconnect
+        && !stopped
+        && !paused
+        && !s.phase.eq_ignore_ascii_case("failed")
+    {
+        s.phase = "reconnecting".into();
+        s.latency_e2e_est_ms = None;
+        s.latency_schedule_ahead_ms = None;
+        return;
+    }
+    let pts = s.last_pts_us.unwrap_or(0);
+    let cap = s.last_capture_us.unwrap_or(0);
+    s.latency_e2e_est_ms = latency::capture_to_play_est_ms(offset_us, pts, cap);
+    s.latency_schedule_ahead_ms = if s.last_pts_us.is_some() {
+        latency::schedule_ahead_ms(offset_us, pts, now_us)
+    } else {
+        None
+    };
 }
 
 /// 将正在握手连接中的接收端合并进统计视图，使中途加入期间 UI 可直接显示加载转圈（`latency_e2e_est_ms = null, error = null`）。
@@ -2369,5 +2414,248 @@ mod tests {
             gap >= Duration::from_millis(21) && gap <= Duration::from_millis(22),
             "expected ~21.333ms pacing gap after rebase, got {gap:?}"
         );
+    }
+
+    fn test_session_with_active_receiver(
+        cfg: CastConfig,
+        initial_stats: ReceiverStats,
+        alive: bool,
+        stopped: bool,
+        paused: bool,
+        offset_us: i64,
+    ) -> (CastSession, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        let rtsp_sock = client.try_clone().unwrap();
+        let ip: Ipv4Addr = initial_stats.ip.parse().unwrap();
+        let (media_tx, _media_rx) = sync_channel(4);
+        let handle = ReceiverHandle {
+            ip,
+            stats: Arc::new(Mutex::new(initial_stats)),
+            runtime: RuntimeWriter::for_test(client),
+            pending_ack: Arc::new(Mutex::new(None)),
+            media_tx,
+            sockets: vec![],
+            timer_stop: Arc::new(AtomicBool::new(false)),
+            alive: Arc::new(AtomicBool::new(alive)),
+            rtsp_writer: Arc::new(Mutex::new(rtsp_sock)),
+            rtsp: Arc::new(SourceRtsp::new(Ipv4Addr::LOCALHOST, 0)),
+            rtsp_cseq: Arc::new(AtomicU32::new(6)),
+            last_rx_us: Arc::new(AtomicI64::new(now_us())),
+            rx_stall: Arc::new(AtomicBool::new(false)),
+            blackhole_until: Arc::new(AtomicI64::new(0)),
+            timer_mute: Arc::new(AtomicI64::new(0)),
+            ctl_mute: Arc::new(AtomicI64::new(0)),
+        };
+        let inner = Arc::new(Inner {
+            cfg,
+            receivers: Mutex::new(vec![handle]),
+            stop: AtomicBool::new(stopped),
+            paused: AtomicBool::new(paused),
+            offset: AtomicI64::new(offset_us),
+            playback_delay_us: AtomicI64::new(400_000),
+            media: Arc::new(Mutex::new(MediaState::new(Box::new(SilenceSource { remaining: Some(0) })))),
+            clock: Mutex::new(MediaClock::new(Instant::now())),
+            aus_sent: AtomicU64::new(0),
+            timeline_corrections: AtomicU64::new(0),
+            removed: Mutex::new(vec![]),
+            control_lock: Mutex::new(()),
+            connecting: Mutex::new(vec![]),
+            pending: Mutex::new(vec![]),
+            feed_flushed_at_start: AtomicU64::new(0),
+        });
+        let session = CastSession {
+            inner,
+            media_thread: Mutex::new(None),
+            supervisor: Mutex::new(None),
+            started_at: Instant::now(),
+        };
+        (session, server)
+    }
+
+    #[test]
+    fn stats_normalizes_transient_unhealthy_active_receiver_to_reconnecting() {
+        let now = now_us();
+        let off = now + 400_000;
+
+        // 1) Control loop / audio write error while alive=true (pre-supervise 0-1s window)
+        let mut st_err = ReceiverStats {
+            ip: "192.0.2.10".into(),
+            phase: "streaming".into(),
+            last_pts_us: Some(200_000),
+            last_capture_us: Some(now - 50_000),
+            latency_e2e_est_ms: Some(650),
+            latency_schedule_ahead_ms: Some(600),
+            error: Some("control loop ended: Err(Io(Os { code: 103 }))".into()),
+            ..Default::default()
+        };
+        st_err.reconnects = 1;
+        let (session_err, _peer1) = test_session_with_active_receiver(
+            CastConfig { auto_reconnect: true, ..Default::default() },
+            st_err,
+            true,
+            false,
+            false,
+            off,
+        );
+        let snap_err = session_err.stats();
+        assert_eq!(snap_err.len(), 1);
+        assert_eq!(snap_err[0].phase, "reconnecting");
+        assert!(snap_err[0].latency_e2e_est_ms.is_none());
+        assert!(snap_err[0].latency_schedule_ahead_ms.is_none());
+        assert!(snap_err[0].error.as_deref().unwrap().contains("103"));
+        let json_err = session_err.stats_json();
+        assert!(json_err.contains("\"phase\":\"reconnecting\""), "{json_err}");
+        assert!(json_err.contains("\"ui_state\":\"reconnecting\""), "{json_err}");
+        assert!(json_err.contains("\"display_latency_ms\":null"), "{json_err}");
+        assert!(json_err.contains("\"latency_e2e_est_ms\":null"), "{json_err}");
+        assert!(json_err.contains("\"latency_schedule_ahead_ms\":null"), "{json_err}");
+        assert!(json_err.contains("\"e2e_est_ms\":null"), "{json_err}");
+        assert!(json_err.contains("\"schedule_ahead_ms\":null"), "{json_err}");
+        session_err.inner.stop.store(true, Ordering::Relaxed);
+
+        // 2) !alive with error=None (e.g., media channel disconnected before supervise runs)
+        let st_dead = ReceiverStats {
+            ip: "192.0.2.11".into(),
+            phase: "streaming".into(),
+            last_pts_us: Some(200_000),
+            last_capture_us: Some(now - 50_000),
+            latency_e2e_est_ms: Some(650),
+            latency_schedule_ahead_ms: Some(600),
+            error: None,
+            ..Default::default()
+        };
+        let (session_dead, _peer2) = test_session_with_active_receiver(
+            CastConfig { auto_reconnect: true, ..Default::default() },
+            st_dead,
+            false,
+            false,
+            false,
+            off,
+        );
+        let snap_dead = session_dead.stats();
+        assert_eq!(snap_dead.len(), 1);
+        assert_eq!(snap_dead[0].phase, "reconnecting");
+        assert_eq!(snap_dead[0].error.as_deref(), Some("not alive"));
+        assert!(snap_dead[0].latency_e2e_est_ms.is_none());
+        assert!(snap_dead[0].latency_schedule_ahead_ms.is_none());
+        let (ui_state, lat) = latency::resolve_receiver_ui_state(
+            &snap_dead[0].phase,
+            snap_dead[0].latency_e2e_est_ms,
+            snap_dead[0].error.as_deref(),
+        );
+        assert_eq!(ui_state, latency::UiReceiverState::Reconnecting);
+        assert!(lat.is_none());
+        session_dead.inner.stop.store(true, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn stats_preserves_error_when_auto_reconnect_disabled_failed_stopped_or_paused() {
+        let now = now_us();
+        let off = now + 400_000;
+        let base = |phase: &str| ReceiverStats {
+            ip: "192.0.2.20".into(),
+            phase: phase.into(),
+            last_pts_us: Some(200_000),
+            last_capture_us: Some(now - 50_000),
+            error: Some("control loop ended: eof".into()),
+            ..Default::default()
+        };
+
+        // 1) auto_reconnect == false
+        let (s_no_reconn, _p1) = test_session_with_active_receiver(
+            CastConfig { auto_reconnect: false, ..Default::default() },
+            base("streaming"),
+            true,
+            false,
+            false,
+            off,
+        );
+        let r1 = &s_no_reconn.stats()[0];
+        assert_eq!(r1.phase, "streaming");
+        assert_eq!(
+            latency::resolve_receiver_ui_state(&r1.phase, r1.latency_e2e_est_ms, r1.error.as_deref()),
+            (latency::UiReceiverState::Error, None)
+        );
+        s_no_reconn.inner.stop.store(true, Ordering::Relaxed);
+
+        // 2) phase == "failed" (circuit-broken)
+        let (s_failed, _p2) = test_session_with_active_receiver(
+            CastConfig { auto_reconnect: true, ..Default::default() },
+            base("failed"),
+            false,
+            false,
+            false,
+            off,
+        );
+        let r2 = &s_failed.stats()[0];
+        assert_eq!(r2.phase, "failed");
+        assert_eq!(
+            latency::resolve_receiver_ui_state(&r2.phase, r2.latency_e2e_est_ms, r2.error.as_deref()),
+            (latency::UiReceiverState::Error, None)
+        );
+        s_failed.inner.stop.store(true, Ordering::Relaxed);
+
+        // 3) session stopped
+        let (s_stopped, _p3) = test_session_with_active_receiver(
+            CastConfig { auto_reconnect: true, ..Default::default() },
+            base("streaming"),
+            false,
+            true,
+            false,
+            off,
+        );
+        let r3 = &s_stopped.stats()[0];
+        assert_eq!(r3.phase, "streaming");
+        assert_eq!(
+            latency::resolve_receiver_ui_state(&r3.phase, r3.latency_e2e_est_ms, r3.error.as_deref()),
+            (latency::UiReceiverState::Error, None)
+        );
+
+        // 4) session paused
+        let (s_paused, _p4) = test_session_with_active_receiver(
+            CastConfig { auto_reconnect: true, ..Default::default() },
+            base("streaming"),
+            true,
+            false,
+            true,
+            off,
+        );
+        let r4 = &s_paused.stats()[0];
+        assert_eq!(r4.phase, "streaming");
+        assert_eq!(
+            latency::resolve_receiver_ui_state(&r4.phase, r4.latency_e2e_est_ms, r4.error.as_deref()),
+            (latency::UiReceiverState::Error, None)
+        );
+        s_paused.inner.stop.store(true, Ordering::Relaxed);
+
+        // 5) healthy streaming receiver keeps phase="streaming" and computed latency
+        let healthy = ReceiverStats {
+            ip: "192.0.2.21".into(),
+            phase: "streaming".into(),
+            last_pts_us: Some(200_000),
+            last_capture_us: Some(now - 50_000),
+            error: None,
+            ..Default::default()
+        };
+        let (s_ok, _p5) = test_session_with_active_receiver(
+            CastConfig { auto_reconnect: true, ..Default::default() },
+            healthy,
+            true,
+            false,
+            false,
+            off,
+        );
+        let r5 = &s_ok.stats()[0];
+        assert_eq!(r5.phase, "streaming");
+        assert!(r5.latency_e2e_est_ms.is_some());
+        assert!(r5.latency_schedule_ahead_ms.is_some());
+        assert_eq!(
+            latency::resolve_receiver_ui_state(&r5.phase, r5.latency_e2e_est_ms, r5.error.as_deref()).0,
+            latency::UiReceiverState::Streaming
+        );
+        s_ok.inner.stop.store(true, Ordering::Relaxed);
     }
 }

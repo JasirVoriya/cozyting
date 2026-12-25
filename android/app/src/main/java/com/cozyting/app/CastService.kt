@@ -1292,10 +1292,9 @@ class CastService : Service() {
         super.onDestroy()
     }
 
-    private fun acquireLocks() {
+    internal fun acquireLocks() {
         val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        @Suppress("DEPRECATION")
-        wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "miplay")
+        wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "miplay")
             .apply { setReferenceCounted(false); acquire() }
         wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "miplay:cast")
@@ -1309,7 +1308,7 @@ class CastService : Service() {
         )
     }
 
-    private fun releaseLocks() {
+    internal fun releaseLocks() {
         runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
         runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
         wifiLock = null
