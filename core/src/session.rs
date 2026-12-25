@@ -55,20 +55,24 @@ const STARTUP_DUE_MS: [f64; 19] = [
     111.306, 128.829, 148.735, 170.391, 202.805, 211.654,
 ];
 const AU_MS: f64 = 1024.0 / 48_000.0 * 1000.0;
-/// 触发发送节拍器重锚的最小单次前向时间线修正阈值（10ms）：
-/// 过滤 0.5–5ms 级别的系统 sleep 定时器抖动，防止静音源稳态微漂移；
-/// 超过阈值或下一帧截止时刻已落后于当前时刻时，同步前移节拍锚点，避免在 `correction_us` 之上突发冲刷积压帧。
-const PACER_REANCHOR_MIN_CORRECTION_US: i64 = 10_000;
-/// 触发停顿恢复积压清理的最小单次前向时间线修正阈值（150ms）：
-/// 显著高于日常音频回调抖动，命中即表明发生过进程/调度停顿，清空队列中陈旧积压 AU。
-const STALL_FLUSH_CORRECTION_THRESHOLD_US: i64 = 150_000;
-/// 稳态流式通道允许保留的最大积压帧数（8 AU ≈ 171ms），足以吸收常规编码/调度抖动且不误触发；
-/// 超过上限（如停顿恢复后上游音频缓冲突发灌入）时裁剪至 `LIVE_BACKLOG_KEEP_AUS`。
-const MAX_LIVE_BACKLOG_AUS: usize = 8;
+/// 触发发送节拍器重锚的最小停顿阈值（600ms）：
+/// 显著高于日常切应用/回桌面/锁屏引发的 10–250ms 线程调度与采集回调抖动，
+/// 短时抖动期间保持节拍锚点不前移，让发送线程平滑追赶消化队列，避免节拍落后于 48kHz 采集速率而连环丢帧；
+/// 仅在真实长停顿（单次修正或累计节拍滞后达到阈值）时同步前移节拍锚点，防止停顿恢复把延迟锁死在数秒。
+const PACER_REANCHOR_MIN_CORRECTION_US: i64 = 600_000;
+/// 触发停顿恢复积压清理的最小单次前向时间线修正阈值（600ms）：
+/// 与 `PACER_REANCHOR_MIN_CORRECTION_US` 对齐，避免短时 UI 抖动误触发 `flush_all()` 诱发二次卡顿，
+/// 同时确保真实长停顿（如 1–3s 后台冻结）恢复时立即清空队列中陈旧积压 AU。
+const STALL_FLUSH_CORRECTION_THRESHOLD_US: i64 = 600_000;
+/// 稳态流式通道允许保留的最大积压帧数（28 AU ≈ 597ms，与 600ms 停顿阈值对齐）：
+/// 足以完整兜住 10–16 帧级别的短时上游突发与常规调度抖动而不误裁剪；
+/// 超过上限（如长停顿恢复后上游音频缓冲突发灌入数十帧）时裁剪至 `LIVE_BACKLOG_KEEP_AUS`。
+const MAX_LIVE_BACKLOG_AUS: usize = 28;
 /// 触发稳态积压裁剪后保留的最新 AU 数（2 AU ≈ 43ms），兼顾低延迟与抗瞬时欠载缓冲。
 const LIVE_BACKLOG_KEEP_AUS: usize = 2;
-/// 通道内单帧最大允许排队龄（250ms）：当队列中存在更新鲜的 AU 时，丢弃超过该龄期的陈旧帧。
-const STALE_AU_MAX_AGE_US: i64 = 250_000;
+/// 通道内单帧最大允许排队龄（800ms）：高于稳态突发缓冲上限（≈597ms）加编码开销，
+/// 避免正常 10–16 帧突发被误判陈旧，同时在真实长停顿后及时清理过时帧。
+const STALE_AU_MAX_AGE_US: i64 = 800_000;
 /// 单次轮询从流式通道非阻塞排空的安全上限，避免异常源导致无限循环。
 const MAX_DRAIN_PER_POLL: usize = 256;
 
@@ -628,18 +632,23 @@ impl MediaClock {
 
     /// 为当前 AU（`self.sent`）生成共享时间戳并计算下一帧发送截止时刻。
     ///
-    /// 当 `SharedTimeline` 发生前向修正时，若修正量达到 `PACER_REANCHOR_MIN_CORRECTION_US`
-    /// 或下一帧原截止时刻已落后于 `now_inst`，则同步前移节拍锚点（仅单向前移、不回退），
-    /// 防止停顿恢复后不等待连续冲刷积压帧把 `encoder_pts_us` 与 `correction_us` 双倍叠加。
+    /// 当 `SharedTimeline` 发生前向修正时，仅在单次修正量或当前节拍滞后量达到
+    /// `PACER_REANCHOR_MIN_CORRECTION_US`（真实停顿）时才单向前移节拍锚点，
+    /// 防止停顿恢复后不等待连续冲刷积压帧把 `encoder_pts_us` 与 `correction_us` 双倍叠加；
+    /// 短时调度抖动（如 10–250ms）不重锚节拍器，允许发送线程平滑追赶排空队列。
     fn stamp_and_pace(&mut self, output_now_us: i64, now_inst: Instant) -> PacedStamp {
         let idx = self.sent;
         let (ts, correction_delta_us) = self.timeline.stamp_with_correction(idx, output_now_us);
         let pts_us = self.timeline.next_pts_us(idx);
         let next_sent = idx + 1;
-        let raw_next_due = self.due_at(next_sent);
+        let pacer_lag_us = now_inst
+            .saturating_duration_since(self.due_at(idx))
+            .as_micros()
+            .min(i64::MAX as u128) as i64;
         if correction_delta_us > 0
-            && (correction_delta_us >= PACER_REANCHOR_MIN_CORRECTION_US || raw_next_due < now_inst)
-            && now_inst > self.due_at(idx)
+            && pacer_lag_us > 0
+            && (correction_delta_us >= PACER_REANCHOR_MIN_CORRECTION_US
+                || pacer_lag_us >= PACER_REANCHOR_MIN_CORRECTION_US)
         {
             self.reanchor_pacer(idx, now_inst);
         }
@@ -2412,10 +2421,10 @@ mod tests {
     fn media_state_drops_stale_age_aus_when_fresher_au_exists() {
         let now = 20_000_000i64;
         let (tx, rx) = sync_channel::<CapturedAu>(16);
-        // 仅 4 帧（低于 MAX_LIVE_BACKLOG_AUS），但前 3 帧龄期超过 250ms，第 4 帧为新鲜帧
-        tx.send(CapturedAu { capture_us: now - 900_000, aac: vec![1] }).unwrap();
-        tx.send(CapturedAu { capture_us: now - 600_000, aac: vec![2] }).unwrap();
-        tx.send(CapturedAu { capture_us: now - 300_000, aac: vec![3] }).unwrap();
+        // 仅 4 帧（低于 MAX_LIVE_BACKLOG_AUS），前 3 帧龄期超过 STALE_AU_MAX_AGE_US（800ms），第 4 帧为新鲜帧
+        tx.send(CapturedAu { capture_us: now - 1_500_000, aac: vec![1] }).unwrap();
+        tx.send(CapturedAu { capture_us: now - 1_100_000, aac: vec![2] }).unwrap();
+        tx.send(CapturedAu { capture_us: now - 850_000, aac: vec![3] }).unwrap();
         tx.send(CapturedAu { capture_us: now - 15_000, aac: vec![4] }).unwrap();
 
         let mut media = MediaState::new(Box::new(ChannelSource(rx)));
@@ -2425,6 +2434,312 @@ mod tests {
             PollAu::Au(au) => assert_eq!(au.aac, vec![4]),
             other => panic!("expected freshest Au, got {other:?}"),
         }
+
+        // 龄期在 300–500ms（低于 STALE_AU_MAX_AGE_US）的短时抖动帧不得被误删
+        tx.send(CapturedAu { capture_us: now - 500_000, aac: vec![10] }).unwrap();
+        tx.send(CapturedAu { capture_us: now - 300_000, aac: vec![11] }).unwrap();
+        tx.send(CapturedAu { capture_us: now - 15_000, aac: vec![12] }).unwrap();
+        for expected in [10u8, 11, 12] {
+            let (p, d) = media.poll_next_au(Duration::from_millis(5), || now);
+            assert_eq!(d, 0, "moderate 300-500ms age AU must not be false-pruned");
+            match p {
+                PollAu::Au(au) => assert_eq!(au.aac, vec![expected]),
+                other => panic!("expected Au {expected}, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn short_scheduling_jitter_catches_up_without_pacer_reanchor_or_stall_flush() {
+        // 复现 #152：400ms 均衡延迟稳态运行期间反复出现 50–250ms 的切应用/回桌面/锁屏线程调度抖动；
+        // 验证不误触发节拍重锚、不丢帧、不触发 stall flush，且后续同级抖动不再引发修正风暴；
+        // 末尾再注入 2.5s 真实后台冻结 + 100 AU 积压，验证长停顿恢复仍正常生效。
+        let playback_delay_us: i64 = 400_000;
+        let au_us: i64 = 21_333;
+        let base_us: i64 = 10_000_000;
+        let base_inst = Instant::now();
+
+        let (tx, rx) = sync_channel::<CapturedAu>(256);
+        let mut media = MediaState::new(Box::new(ChannelSource(rx)));
+        for i in 0..8 {
+            media.runway.push_back(CapturedAu {
+                capture_us: base_us - (8 - i) * au_us,
+                aac: vec![i as u8],
+            });
+        }
+        let mut clock = MediaClock::new(base_inst);
+        let mut now_us_sim = base_us;
+        let mut now_inst_sim = base_inst;
+        let mut last_pts_90khz: Option<u64> = None;
+
+        // 1) 冷启动 8 AU runway + 32 帧稳态推流
+        for frame in 0..40u64 {
+            if frame >= 8 {
+                tx.send(CapturedAu { capture_us: now_us_sim, aac: vec![(frame & 0xff) as u8] })
+                    .unwrap();
+            }
+            let (poll, dropped) = media.poll_next_au(Duration::from_millis(5), || now_us_sim);
+            assert_eq!(dropped, 0);
+            assert!(matches!(poll, PollAu::Au(_)));
+            let st = clock.stamp_and_pace(now_us_sim, now_inst_sim);
+            if let Some(prev) = last_pts_90khz {
+                assert!(st.ts.pts_90khz > prev);
+            }
+            last_pts_90khz = Some(st.ts.pts_90khz);
+            let wait = st.next_due.saturating_duration_since(now_inst_sim);
+            now_us_sim += wait.as_micros() as i64;
+            now_inst_sim = st.next_due;
+        }
+        // 模拟运行期已 rebase_and_broadcast（同步更新 TIME_OFFSET，且 behind 从 0 起步，最严苛场景）
+        let cur_idx = clock.sent;
+        let send_pos = clock.timeline.next_pts_us(cur_idx);
+        let time_offset_us = now_us_sim - send_pos + playback_delay_us;
+        clock.timeline.reanchor(cur_idx, now_us_sim);
+        clock.reanchor_pacer(cur_idx, now_inst_sim);
+
+        // 2) 反复注入 50ms / 120ms / 180ms / 250ms / 180ms / 250ms / 100ms 切屏/锁屏调度抖动
+        let mut corrections_after_peak: Option<u64> = None;
+        for (round, jitter_ms) in [50i64, 120, 180, 250, 180, 250, 100].into_iter().enumerate() {
+            let jitter_us = jitter_ms * 1000;
+            let queued = ((jitter_us + au_us - 1) / au_us) as usize;
+            let jitter_start_us = now_us_sim;
+            now_us_sim += jitter_us;
+            now_inst_sim += Duration::from_micros(jitter_us as u64);
+
+            // 调度抖动期间上游按 48kHz 持续产出对应帧数进入 ChannelSource
+            for k in 0..queued {
+                let cap = (jitter_start_us + (k as i64) * au_us).min(now_us_sim);
+                tx.send(CapturedAu { capture_us: cap, aac: vec![round as u8, k as u8] })
+                    .unwrap();
+            }
+
+            // 发送线程醒来后追赶排空全部积压帧，不得丢帧、不得触发 stall flush、不得提前重锚节拍器
+            for k in 0..queued {
+                let (poll, dropped) = media.poll_next_au(Duration::from_millis(5), || now_us_sim);
+                assert_eq!(
+                    dropped, 0,
+                    "round {round} ({jitter_ms}ms jitter) frame {k}: must not drop queued AUs"
+                );
+                match poll {
+                    PollAu::Au(au) => assert_eq!(au.aac, vec![round as u8, k as u8]),
+                    other => panic!("expected Au, got {other:?}"),
+                }
+                let st = clock.stamp_and_pace(now_us_sim, now_inst_sim);
+                assert!(
+                    !MediaClock::should_flush_backlog_after_correction(st.correction_delta_us),
+                    "round {round} ({jitter_ms}ms jitter): must not trigger stall flush (delta={}us)",
+                    st.correction_delta_us
+                );
+                if k + 1 < queued {
+                    assert!(
+                        st.next_due <= now_inst_sim,
+                        "round {round} ({jitter_ms}ms jitter) frame {k}: pacer must not reanchor so queue catches up"
+                    );
+                }
+                if let Some(prev) = last_pts_90khz {
+                    assert!(st.ts.pts_90khz > prev, "PTS must stay strictly monotonic");
+                }
+                last_pts_90khz = Some(st.ts.pts_90khz);
+                if st.next_due > now_inst_sim {
+                    let wait = st.next_due.saturating_duration_since(now_inst_sim);
+                    now_us_sim += wait.as_micros() as i64;
+                    now_inst_sim = st.next_due;
+                }
+            }
+
+            // 抖动后恢复 5 帧正常节拍
+            for _ in 0..5 {
+                tx.send(CapturedAu { capture_us: now_us_sim, aac: vec![0x7f] }).unwrap();
+                let (poll, dropped) = media.poll_next_au(Duration::from_millis(5), || now_us_sim);
+                assert_eq!(dropped, 0);
+                assert!(matches!(poll, PollAu::Au(_)));
+                let st = clock.stamp_and_pace(now_us_sim, now_inst_sim);
+                assert!(!MediaClock::should_flush_backlog_after_correction(st.correction_delta_us));
+                if let Some(prev) = last_pts_90khz {
+                    assert!(st.ts.pts_90khz > prev);
+                }
+                last_pts_90khz = Some(st.ts.pts_90khz);
+                let wait = st.next_due.saturating_duration_since(now_inst_sim);
+                now_us_sim += wait.as_micros() as i64;
+                now_inst_sim = st.next_due;
+            }
+
+            if round == 3 {
+                // 已经历最高 250ms 抖动，后续 <= 250ms 抖动不得再引发新的 timeline_corrections
+                corrections_after_peak = Some(clock.timeline.corrections);
+            } else if let Some(peak_corr) = corrections_after_peak {
+                assert_eq!(
+                    clock.timeline.corrections, peak_corr,
+                    "subsequent <=250ms jitter after high-water mark must not ratchet corrections"
+                );
+            }
+        }
+
+        // 3) 真实长停顿（2.5s 后台冻结 + 100 AU 积压）仍必须裁剪积压、重锚节拍器并触发 stall flush
+        let stall_us: i64 = 2_500_000;
+        let stall_start_us = now_us_sim;
+        now_us_sim += stall_us;
+        now_inst_sim += Duration::from_micros(stall_us as u64);
+        for k in 0..100i64 {
+            let cap = (stall_start_us + k * au_us).min(now_us_sim);
+            tx.send(CapturedAu { capture_us: cap, aac: vec![0xee] }).unwrap();
+        }
+        let (poll, dropped) = media.poll_next_au(Duration::from_millis(5), || now_us_sim);
+        assert!(dropped >= 90, "expected stale backlog trim on 2.5s stall, dropped={dropped}");
+        assert!(matches!(poll, PollAu::Au(_)));
+        let st_stall = clock.stamp_and_pace(now_us_sim, now_inst_sim);
+        assert!(MediaClock::should_flush_backlog_after_correction(st_stall.correction_delta_us));
+        assert!(
+            st_stall.next_due >= now_inst_sim + Duration::from_millis(20),
+            "2.5s stall must reanchor pacer to avoid bursting on top of correction_us"
+        );
+        assert!(st_stall.ts.pts_90khz > last_pts_90khz.unwrap());
+        let _ = media.flush_all();
+
+        let ahead_ms = latency::schedule_ahead_ms(Some(time_offset_us), st_stall.pts_us, now_us_sim).unwrap();
+        assert!(
+            (300..=500).contains(&ahead_ms),
+            "after 2.5s stall recovery, schedule_ahead_ms should return near 400ms delay, got {ahead_ms}ms"
+        );
+    }
+
+    #[test]
+    fn short_upstream_bursts_10_to_16_aus_do_not_false_trim_or_stall_flush() {
+        // 复现 #152 中上游 10–16 帧短突发（213–341ms）：验证稳态缓冲完整保留且不触发误裁剪/误 flush，
+        // 超过 MAX_LIVE_BACKLOG_AUS 的大规模积压（如 40 帧）仍正常裁剪至 LIVE_BACKLOG_KEEP_AUS。
+        let au_us: i64 = 21_333;
+        let base_us: i64 = 8_000_000;
+        let base_inst = Instant::now();
+        let (tx, rx) = sync_channel::<CapturedAu>(128);
+        let mut media = MediaState::new(Box::new(ChannelSource(rx)));
+        let mut clock = MediaClock::new(base_inst);
+        let mut now_us_sim = base_us;
+        let mut now_inst_sim = base_inst;
+        let mut last_pts_90khz: Option<u64> = None;
+
+        // 跳过冷启动窗口并重锚至稳态
+        for _ in 0..25 {
+            let st = clock.stamp_and_pace(now_us_sim, now_inst_sim);
+            last_pts_90khz = Some(st.ts.pts_90khz);
+            let wait = st.next_due.saturating_duration_since(now_inst_sim);
+            now_us_sim += wait.as_micros() as i64;
+            now_inst_sim = st.next_due;
+        }
+        let idx = clock.sent;
+        clock.timeline.reanchor(idx, now_us_sim);
+        clock.reanchor_pacer(idx, now_inst_sim);
+
+        for burst_len in [10usize, 12, 16] {
+            let burst_us = (burst_len as i64) * au_us;
+            let burst_start_us = now_us_sim;
+            now_us_sim += burst_us;
+            now_inst_sim += Duration::from_micros(burst_us as u64);
+
+            for k in 0..burst_len {
+                tx.send(CapturedAu {
+                    capture_us: burst_start_us + (k as i64) * au_us,
+                    aac: vec![burst_len as u8, k as u8],
+                })
+                .unwrap();
+            }
+
+            for k in 0..burst_len {
+                let (poll, dropped) = media.poll_next_au(Duration::from_millis(5), || now_us_sim);
+                assert_eq!(
+                    dropped, 0,
+                    "{burst_len}-AU upstream burst frame {k} must not trigger stale backlog trim"
+                );
+                match poll {
+                    PollAu::Au(au) => assert_eq!(au.aac, vec![burst_len as u8, k as u8]),
+                    other => panic!("expected burst Au #{k}, got {other:?}"),
+                }
+                let st = clock.stamp_and_pace(now_us_sim, now_inst_sim);
+                assert!(
+                    !MediaClock::should_flush_backlog_after_correction(st.correction_delta_us),
+                    "{burst_len}-AU burst must not trigger stall flush (delta={}us)",
+                    st.correction_delta_us
+                );
+                if let Some(prev) = last_pts_90khz {
+                    assert!(st.ts.pts_90khz > prev);
+                }
+                last_pts_90khz = Some(st.ts.pts_90khz);
+                if st.next_due > now_inst_sim {
+                    let wait = st.next_due.saturating_duration_since(now_inst_sim);
+                    now_us_sim += wait.as_micros() as i64;
+                    now_inst_sim = st.next_due;
+                }
+            }
+        }
+
+        // 超过 MAX_LIVE_BACKLOG_AUS 的 40 帧真实积压突发仍正常裁剪至 LIVE_BACKLOG_KEEP_AUS
+        let big_burst = 40usize;
+        for k in 0..big_burst {
+            tx.send(CapturedAu {
+                capture_us: now_us_sim - ((big_burst - k) as i64) * 1_000,
+                aac: vec![0x99, k as u8],
+            })
+            .unwrap();
+        }
+        let (poll, dropped) = media.poll_next_au(Duration::from_millis(5), || now_us_sim);
+        assert_eq!(dropped, big_burst - LIVE_BACKLOG_KEEP_AUS);
+        match poll {
+            PollAu::Au(au) => assert_eq!(au.aac, vec![0x99, (big_burst - LIVE_BACKLOG_KEEP_AUS) as u8]),
+            other => panic!("expected trimmed freshest-window Au, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn staircase_jitter_exceeding_reanchor_threshold_still_reanchors_pacer() {
+        // 若前期中等抖动已抬高 correction_us（例如 250ms -> 500ms），后续发生 750ms 真实停顿时
+        // 虽然单次 correction_delta_us 仅 250ms，但 pacer_lag_us 已达 750ms >= 600ms，仍须重锚节拍器以封顶延迟。
+        let base_us: i64 = 5_000_000;
+        let base_inst = Instant::now();
+        let mut clock = MediaClock::new(base_inst);
+        let mut t_us = base_us;
+        let mut t_inst = base_inst;
+
+        for _ in 0..25 {
+            let st = clock.stamp_and_pace(t_us, t_inst);
+            let wait = st.next_due.saturating_duration_since(t_inst);
+            t_us += wait.as_micros() as i64;
+            t_inst = st.next_due;
+        }
+        let idx = clock.sent;
+        clock.timeline.reanchor(idx, t_us);
+        clock.reanchor_pacer(idx, t_inst);
+
+        // 先经历 250ms 与 500ms 阶梯抖动（均低于 600ms，不重锚）并追赶回正轨
+        for jitter_ms in [250i64, 500] {
+            let jitter_us = jitter_ms * 1000;
+            let st = clock.stamp_and_pace(t_us + jitter_us, t_inst + Duration::from_micros(jitter_us as u64));
+            assert!(
+                st.next_due <= t_inst + Duration::from_micros(jitter_us as u64),
+                "{jitter_ms}ms jitter must not prematurely reanchor pacer"
+            );
+            // 追赶剩余帧直到 due 追上时钟
+            let target_inst = t_inst + Duration::from_micros(jitter_us as u64);
+            let target_us = t_us + jitter_us;
+            let mut cur_due = st.next_due;
+            while cur_due <= target_inst {
+                let s = clock.stamp_and_pace(target_us, target_inst);
+                cur_due = s.next_due;
+            }
+            let wait = cur_due.saturating_duration_since(target_inst);
+            t_us = target_us + wait.as_micros() as i64;
+            t_inst = cur_due;
+        }
+
+        // 随后出现 750ms 停顿（单次 delta 约 250ms，但 pacer_lag_us = 750ms >= 600ms）→ 必须重锚节拍器
+        let stall_us = 750_000i64;
+        let stall_inst = t_inst + Duration::from_micros(stall_us as u64);
+        let st_big = clock.stamp_and_pace(t_us + stall_us, stall_inst);
+        assert!(st_big.correction_delta_us > 0);
+        assert!(
+            st_big.next_due >= stall_inst + Duration::from_millis(20),
+            "750ms lag after prior staircase jitter must reanchor pacer, next_due={:?}, stall_inst={:?}",
+            st_big.next_due,
+            stall_inst
+        );
     }
 
     #[test]
