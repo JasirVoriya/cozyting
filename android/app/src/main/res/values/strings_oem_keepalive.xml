@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="oem_keepalive_rom_generic">通用 Android</string>
+    <string name="oem_keepalive_settings_title">厂商后台保活引导</string>
+    <string name="oem_keepalive_settings_sub">熄屏断连或后台被杀时，标准电池豁免可能不足，建议按以下清单设置：</string>
+    <string name="oem_keepalive_open_btn">前往 %1$s 后台设置</string>
+    <string name="oem_keepalive_open_btn_generic">打开应用电池与后台设置</string>
+    <string name="oem_keepalive_fallback_note">不同系统版本入口可能略有差异；若直达受限将自动回退至系统电池设置或应用信息页（不构成全机型保活保证）。</string>
+    <string name="oem_keepalive_toast_fallback_app_details">已打开应用信息页，请在「电池 / 耗电管理」中允许无限制后台运行</string>
+    <string name="oem_keepalive_toast_fallback_battery">已打开系统电池优化设置，请将本应用设为不受限制</string>
+    <string name="oem_keepalive_toast_open_failed">未能打开系统设置页，请手动前往「设置 → 应用管理 → 窝爱听」开启后台权限</string>
+
+    <string name="oem_keepalive_banner_action">设置后台保活 ›</string>
+    <string name="oem_keepalive_disconnect_hint">检测到连接中断或重连，可能受 %1$s 后台省电或锁屏断网限制影响</string>
+    <string name="oem_keepalive_dialog_title">%1$s 后台保活设置</string>
+
+    <string name="oem_keepalive_origin_step_1">1. 为「窝爱听」与音乐 App 开启「允许后台高耗电 / 无限制后台运行」</string>
+    <string name="oem_keepalive_origin_step_2">2. 允许锁屏与后台联网，避免熄屏后系统中断局域网连接（os error 103）</string>
+    <string name="oem_keepalive_origin_step_3">3. 在多任务最近列表锁定「窝爱听」与音乐 App 卡片</string>
+
+    <string name="oem_keepalive_color_step_1">1. 在耗电管理中为「窝爱听」与音乐 App 开启「允许完全后台行为」</string>
+    <string name="oem_keepalive_color_step_2">2. 关闭「睡眠待机优化 / 夜间省电断网」策略</string>
+    <string name="oem_keepalive_color_step_3">3. 在多任务界面锁定应用卡片，减少熄屏后台清理</string>
+
+    <string name="oem_keepalive_hyper_step_1">1. 在省电策略中将「窝爱听」与音乐 App 设为「无限制」</string>
+    <string name="oem_keepalive_hyper_step_2">2. 在应用权限管理中开启「自启动」</string>
+    <string name="oem_keepalive_hyper_step_3">3. 在多任务界面长按卡片加锁，减少系统冻结断流</string>
+
+    <string name="oem_keepalive_emui_step_1">1. 在「应用启动管理」中关闭自动管理，手动开启「允许后台活动」</string>
+    <string name="oem_keepalive_emui_step_2">2. 为「窝爱听」与音乐 App 同时开启电池优化豁免</string>
+    <string name="oem_keepalive_emui_step_3">3. 在多任务界面下滑锁定应用卡片</string>
+
+    <string name="oem_keepalive_magic_step_1">1. 在「应用启动管理」中关闭自动管理，手动允许「后台活动」</string>
+    <string name="oem_keepalive_magic_step_2">2. 将「窝爱听」与音乐 App 加入后台运行白名单（不限制耗电）</string>
+    <string name="oem_keepalive_magic_step_3">3. 在多任务界面锁定应用卡片</string>
+
+    <string name="oem_keepalive_flyme_step_1">1. 在「后台管理」中将「窝爱听」与音乐 App 设为允许后台运行</string>
+    <string name="oem_keepalive_flyme_step_2">2. 关闭待机省电对投送与音乐 App 的联网限制</string>
+    <string name="oem_keepalive_flyme_step_3">3. 在多任务界面锁定应用卡片</string>
+
+    <string name="oem_keepalive_generic_step_1">1. 在「应用信息 → 电池」中将「窝爱听」与音乐 App 设为「不受限制」</string>
+    <string name="oem_keepalive_generic_step_2">2. 关闭省电模式对后台网络与活动的限制</string>
+    <string name="oem_keepalive_generic_step_3">3. 若系统支持，在多任务最近列表锁定应用卡片</string>
+</resources>

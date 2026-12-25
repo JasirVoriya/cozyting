@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="oem_keepalive_rom_generic">標準 Android</string>
+    <string name="oem_keepalive_settings_title">メーカー別バックグラウンド維持ガイド</string>
+    <string name="oem_keepalive_settings_sub">画面オフ時の切断やバックグラウンド終了が起きる場合、標準のバッテリー最適化除外だけでは不十分なことがあります。推奨設定：</string>
+    <string name="oem_keepalive_open_btn">%1$s のバックグラウンド設定を開く</string>
+    <string name="oem_keepalive_open_btn_generic">アプリのバッテリー・バックグラウンド設定を開く</string>
+    <string name="oem_keepalive_fallback_note">OS バージョンにより設定画面の経路が異なる場合があります。直接開けない場合はシステムのバッテリー設定またはアプリ情報画面へフォールバックします（全機種での維持を保証するものではありません）。</string>
+    <string name="oem_keepalive_toast_fallback_app_details">アプリ情報画面を開きました。「バッテリー／バックグラウンド使用」を制限なしに設定してください。</string>
+    <string name="oem_keepalive_toast_fallback_battery">システムのバッテリー設定を開きました。CozyTing を制限なしに設定してください。</string>
+    <string name="oem_keepalive_toast_open_failed">システム設定を開けませんでした。「設定 → アプリ → CozyTing」から手動でバックグラウンド動作を許可してください。</string>
+
+    <string name="oem_keepalive_banner_action">バックグラウンド維持設定 ›</string>
+    <string name="oem_keepalive_disconnect_hint">接続の中断または再接続を検出しました。%1$s のバックグラウンド省電力や画面オフ時の通信制限が影響している可能性があります</string>
+    <string name="oem_keepalive_dialog_title">%1$s バックグラウンド維持設定</string>
+
+    <string name="oem_keepalive_origin_step_1">1. CozyTing と音楽アプリに「バックグラウンドでの高消費電力」／無制限動作を許可</string>
+    <string name="oem_keepalive_origin_step_2">2. 画面オフ時・バックグラウンド通信を許可し、LAN 接続の強制切断（os error 103）を防止</string>
+    <string name="oem_keepalive_origin_step_3">3. マルチタスク（履歴）画面で CozyTing と音楽アプリをロック</string>
+
+    <string name="oem_keepalive_color_step_1">1. バッテリー管理で CozyTing と音楽アプリの「バックグラウンド動作を許可」をオンにする</string>
+    <string name="oem_keepalive_color_step_2">2. 「スリープ待機最適化」／夜間省電力の通信制限をオフにする</string>
+    <string name="oem_keepalive_color_step_3">3. マルチタスク画面でアプリカードをロックし、バックグラウンド終了を抑止</string>
+
+    <string name="oem_keepalive_hyper_step_1">1. バッテリーセーバー設定で CozyTing と音楽アプリを「制限なし」にする</string>
+    <string name="oem_keepalive_hyper_step_2">2. アプリ管理で「自動起動」をオンにする</string>
+    <string name="oem_keepalive_hyper_step_3">3. マルチタスク画面でアプリを長押ししてロックし、凍結による途切れを抑止</string>
+
+    <string name="oem_keepalive_emui_step_1">1. 「アプリ起動」で自動管理をオフにし、「バックグラウンドで実行」を手動で許可</string>
+    <string name="oem_keepalive_emui_step_2">2. CozyTing と音楽アプリの両方をバッテリー最適化から除外</string>
+    <string name="oem_keepalive_emui_step_3">3. マルチタスク画面でアプリカードを下にスワイプしてロック</string>
+
+    <string name="oem_keepalive_magic_step_1">1. 「アプリ起動管理」で自動管理をオフにし、「バックグラウンド動作」を手動許可</string>
+    <string name="oem_keepalive_magic_step_2">2. CozyTing と音楽アプリをバックグラウンド許可リストに追加（電池制限なし）</string>
+    <string name="oem_keepalive_magic_step_3">3. マルチタスク画面でアプリカードをロック</string>
+
+    <string name="oem_keepalive_flyme_step_1">1. 「バックグラウンド管理」で CozyTing と音楽アプリの常時実行を許可</string>
+    <string name="oem_keepalive_flyme_step_2">2. 待機省電力による CozyTing と音楽アプリの通信制限をオフにする</string>
+    <string name="oem_keepalive_flyme_step_3">3. マルチタスク画面でアプリカードをロック</string>
+
+    <string name="oem_keepalive_generic_step_1">1. 「アプリ情報 → バッテリー」で CozyTing と音楽アプリを「制限なし」に設定</string>
+    <string name="oem_keepalive_generic_step_2">2. 省電力モードによるバックグラウンド通信・動作の制限をオフにする</string>
+    <string name="oem_keepalive_generic_step_3">3. 端末が対応している場合はマルチタスク画面でアプリカードをロック</string>
+</resources>

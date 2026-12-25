@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="oem_keepalive_rom_generic">Standard Android</string>
+    <string name="oem_keepalive_settings_title">OEM Background Keep-Alive Guide</string>
+    <string name="oem_keepalive_settings_sub">If casting drops on lock screen or in background, standard battery exemption may not be enough. Recommended steps:</string>
+    <string name="oem_keepalive_open_btn">Open %1$s Background Settings</string>
+    <string name="oem_keepalive_open_btn_generic">Open App Battery &amp; Background Settings</string>
+    <string name="oem_keepalive_fallback_note">Settings paths vary by OS version; if direct launch is restricted, this falls back to system battery or App Info settings (not a guarantee on every ROM).</string>
+    <string name="oem_keepalive_toast_fallback_app_details">Opened App Info. Set Battery / Background usage to Unrestricted.</string>
+    <string name="oem_keepalive_toast_fallback_battery">Opened system battery settings. Set CozyTing to Unrestricted.</string>
+    <string name="oem_keepalive_toast_open_failed">Could not open system settings. Please go to Settings → Apps → CozyTing to allow unrestricted background activity.</string>
+
+    <string name="oem_keepalive_banner_action">Background keep-alive ›</string>
+    <string name="oem_keepalive_disconnect_hint">Connection drop or reconnect detected; %1$s background power or lock-screen network limits may be interrupting casting</string>
+    <string name="oem_keepalive_dialog_title">%1$s Background Keep-Alive</string>
+
+    <string name="oem_keepalive_origin_step_1">1. Enable \"Allow high background power usage\" / Unrestricted background activity for CozyTing and your music app</string>
+    <string name="oem_keepalive_origin_step_2">2. Allow background &amp; lock-screen networking to prevent LAN socket aborts (os error 103)</string>
+    <string name="oem_keepalive_origin_step_3">3. Lock CozyTing and your music app in the Recents switcher</string>
+
+    <string name="oem_keepalive_color_step_1">1. Enable \"Allow background activity\" (unrestricted) in Battery settings for CozyTing and your music app</string>
+    <string name="oem_keepalive_color_step_2">2. Disable \"Sleep standby optimization\" / overnight network restriction</string>
+    <string name="oem_keepalive_color_step_3">3. Lock the app card in Recents to reduce background cleanup</string>
+
+    <string name="oem_keepalive_hyper_step_1">1. Set Battery Saver policy to \"No restrictions\" for CozyTing and your music app</string>
+    <string name="oem_keepalive_hyper_step_2">2. Enable \"Autostart\" in App permissions</string>
+    <string name="oem_keepalive_hyper_step_3">3. Lock the app card in Recents to reduce background freezing</string>
+
+    <string name="oem_keepalive_emui_step_1">1. In App Launch, switch from Automatic to Manual and enable \"Run in background\"</string>
+    <string name="oem_keepalive_emui_step_2">2. Exempt both CozyTing and your music app from battery optimization</string>
+    <string name="oem_keepalive_emui_step_3">3. Pull down on the app card in Recents to lock it</string>
+
+    <string name="oem_keepalive_magic_step_1">1. In App Launch, switch to Manual and enable \"Run in background\"</string>
+    <string name="oem_keepalive_magic_step_2">2. Allow unrestricted background running for CozyTing and your music app</string>
+    <string name="oem_keepalive_magic_step_3">3. Lock the app card in Recents</string>
+
+    <string name="oem_keepalive_flyme_step_1">1. Allow CozyTing and your music app to keep running in Background Management</string>
+    <string name="oem_keepalive_flyme_step_2">2. Disable standby power-saving network limits for CozyTing and your music app</string>
+    <string name="oem_keepalive_flyme_step_3">3. Lock the app card in Recents</string>
+
+    <string name="oem_keepalive_generic_step_1">1. In App Info → Battery, set CozyTing and your music app to \"Unrestricted\"</string>
+    <string name="oem_keepalive_generic_step_2">2. Disable power-saver restrictions on background network and activity</string>
+    <string name="oem_keepalive_generic_step_3">3. Lock the app card in Recents if supported by your device</string>
+</resources>

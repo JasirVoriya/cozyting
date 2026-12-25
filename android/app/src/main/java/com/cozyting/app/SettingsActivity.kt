@@ -42,6 +42,7 @@ import com.cozyting.app.cast.CastRouteSelection
 import com.cozyting.app.cast.PrefsDiscoveredDeviceStore
 import com.cozyting.app.compat.CaptureSelectionLayers
 import com.cozyting.app.compat.LocaleCompat
+import com.cozyting.app.compat.OemKeepAliveHelper
 import com.cozyting.app.compat.QuickSettingsTileCompat
 import com.cozyting.app.compat.WindowInsetsApplyCompat
 import com.cozyting.app.diag.AppLog
@@ -74,6 +75,8 @@ class SettingsActivity : Activity() {
     companion object {
         const val EXTRA_TRIGGER_DISCOVER = "trigger_discover"
         const val EXTRA_DEVICES_CHANGED = "devices_changed"
+        internal const val TAG_OEM_KEEPALIVE_SECTION = "oem_keepalive_section"
+        internal const val TAG_OEM_KEEPALIVE_OPEN_BTN = "oem_keepalive_open_btn"
         private const val REQ_LOCAL_PROBE = 44
         private const val REQ_FEEDBACK_IMAGES = 45
     }
@@ -409,6 +412,8 @@ class SettingsActivity : Activity() {
                 }
             },
         )
+        castCard.addView(spacer(8))
+        castCard.addView(buildOemKeepAliveGuideCard())
         castCard.addView(spacer(8))
         castCard.addView(buildQuickTileRow())
         root.addView(castCard)
@@ -810,6 +815,105 @@ class SettingsActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(4) }
             },
         )
+    }
+
+    private fun buildOemKeepAliveGuideCard(): View {
+        val rom = OemKeepAliveHelper.detectCurrentRom()
+        val romLabel = rom.localizedDisplayName(this)
+        val steps = OemKeepAliveHelper.localizedSteps(this, rom.family)
+        val card = LinearLayout(this).apply {
+            tag = TAG_OEM_KEEPALIVE_SECTION
+            orientation = LinearLayout.VERTICAL
+            background = UiComponents.roundedDrawable(
+                fillColor = palette.rowIdleBg,
+                radiusPx = UiComponents.dpf(this@SettingsActivity, UiPalette.RADIUS_CONTROL_DP.toFloat()),
+                strokeColor = palette.rowIdleBorder,
+                strokeWidthPx = dp(1).coerceAtLeast(1),
+            )
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(
+            TextView(this).apply {
+                text = getString(R.string.oem_keepalive_settings_title)
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(palette.textPrimary)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(8)
+                }
+            },
+        )
+        header.addView(
+            UiComponents.pillBadge(
+                context = this,
+                bgColor = palette.accentSoftBg,
+                textColor = palette.accentBright,
+                label = romLabel,
+            ),
+        )
+        card.addView(header)
+
+        card.addView(
+            TextView(this).apply {
+                text = getString(R.string.oem_keepalive_settings_sub)
+                textSize = 11.5f
+                setTextColor(palette.textSecondary)
+                setLineSpacing(UiComponents.dpf(this@SettingsActivity, 2f), 1f)
+                setPadding(0, dp(4), 0, dp(6))
+            },
+        )
+
+        steps.forEach { step ->
+            card.addView(
+                TextView(this).apply {
+                    text = step
+                    textSize = 11.5f
+                    setTextColor(palette.textSecondary)
+                    setLineSpacing(UiComponents.dpf(this@SettingsActivity, 2f), 1f)
+                    setPadding(dp(2), dp(1), dp(2), dp(2))
+                },
+            )
+        }
+
+        card.addView(spacer(8))
+        val openBtn = UiComponents.tonalButton(
+            context = this,
+            palette = palette,
+            label = OemKeepAliveHelper.localizedOpenButtonLabel(this, rom),
+            primary = false,
+        ) {
+            val outcome = OemKeepAliveHelper.openKeepAliveSettings(this, rom)
+            val toastRes = when {
+                !outcome.launched -> R.string.oem_keepalive_toast_open_failed
+                outcome.targetKind == OemKeepAliveHelper.LaunchTargetKind.APP_DETAILS ->
+                    R.string.oem_keepalive_toast_fallback_app_details
+                outcome.targetKind == OemKeepAliveHelper.LaunchTargetKind.BATTERY_OPTIMIZATION ->
+                    R.string.oem_keepalive_toast_fallback_battery
+                else -> 0
+            }
+            if (toastRes != 0) {
+                Toast.makeText(this, getString(toastRes), Toast.LENGTH_LONG).show()
+            }
+        }.apply {
+            tag = TAG_OEM_KEEPALIVE_OPEN_BTN
+        }
+        card.addView(openBtn)
+
+        card.addView(
+            TextView(this).apply {
+                text = getString(R.string.oem_keepalive_fallback_note)
+                textSize = 11f
+                setTextColor(palette.textTertiary)
+                setLineSpacing(UiComponents.dpf(this@SettingsActivity, 1.5f), 1f)
+                setPadding(dp(2), dp(7), dp(2), 0)
+            },
+        )
+        return card
     }
 
     private fun buildQuickTileRow(): View {
