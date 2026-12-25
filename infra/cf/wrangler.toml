@@ -16,3 +16,8 @@ R2_MACOS_PREFIX = "macos"
 [[r2_buckets]]
 binding = "RELEASES"
 bucket_name = "cozyting-releases"
+
+# Secrets 通过 `wrangler pages secret put` 注入（绝不写入 [vars]）：
+# - GITHUB_WEBHOOK_SECRET
+# - ORCA_TRIAGE_WEBHOOK_URL / ORCA_DEVELOPER_WEBHOOK_URL / ORCA_REVIEWER_WEBHOOK_URL
+# - ORCA_OPS_WEBHOOK_URL（可选；未配置时优雅跳过 ops 转发，不影响既有分诊/开发/验收路由）
