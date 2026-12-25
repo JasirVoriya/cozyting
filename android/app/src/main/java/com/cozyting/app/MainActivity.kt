@@ -86,6 +86,8 @@ import com.cozyting.app.ui.LatencyModeTone
 import com.cozyting.app.ui.LinearDragReorderController
 import com.cozyting.app.ui.NowPlayingCardController
 import com.cozyting.app.ui.PrefsCastSettingsStore
+import com.cozyting.app.ui.QqGroupDialogController
+import com.cozyting.app.ui.QqGroupNudgePolicy
 import com.cozyting.app.ui.ThemeMode
 import com.cozyting.app.ui.UiComponents
 import com.cozyting.app.ui.UiIconCache
@@ -112,6 +114,8 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        internal const val TAG_QQ_GROUP_NUDGE_BANNER = "qq_group_home_nudge_banner"
+        internal const val TAG_QS_TILE_TIP_BANNER = "qs_tile_tip_banner"
         private const val REQ_PERMS = 1
         private const val REQ_PROJECTION = 42
         private const val REQ_APP_PICKER = 43
@@ -202,6 +206,7 @@ class MainActivity : Activity() {
     private var wirelessPromptDialog: Dialog? = null
     private var volumeConfirmDialog: Dialog? = null
     private var sharedUidConsentDialog: Dialog? = null
+    private var qqGroupDialog: Dialog? = null
     private var settingsUpdateBadge: View? = null
     private var updateBanner: LinearLayout? = null
     private var updateBannerText: TextView? = null
@@ -243,7 +248,9 @@ class MainActivity : Activity() {
     private lateinit var statusBanner: LinearLayout
     private lateinit var statusDot: View
     private lateinit var statusLine: TextView
+    private lateinit var statusHelpLink: TextView
     private var qsTileTipBanner: LinearLayout? = null
+    private var qqGroupNudgeBanner: LinearLayout? = null
     private var quickTileDialog: Dialog? = null
 
     private var cachedLaunchableApps: List<LaunchableApp> = emptyList()
@@ -292,6 +299,7 @@ class MainActivity : Activity() {
     private var lastPromptedWirelessError: String = ""
     private var lastStatusMessage: String = ""
     private var lastStatusKind: StatusBannerKind = StatusBannerKind.HIDDEN
+    private var lastStatusShowCommunityHelp: Boolean = false
 
     private enum class StatusBannerKind {
         HIDDEN,
@@ -436,6 +444,8 @@ class MainActivity : Activity() {
         sharedUidConsentDialog = null
         runCatching { quickTileDialog?.dismiss() }
         quickTileDialog = null
+        runCatching { qqGroupDialog?.dismiss() }
+        qqGroupDialog = null
         quickChipDragController?.cancel()
         volumeKeyController.cancel()
         main.removeCallbacks(refreshRunnable)
@@ -548,6 +558,7 @@ class MainActivity : Activity() {
     private fun buildQsTileTipBanner(): LinearLayout {
         val canDirectAdd = QuickSettingsTileCompat.canRequestAddTile()
         val bar = LinearLayout(this).apply {
+            tag = TAG_QS_TILE_TIP_BANNER
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = UiComponents.roundedDrawable(
@@ -656,10 +667,139 @@ class MainActivity : Activity() {
         return bar
     }
 
+    private fun buildQqGroupNudgeBanner(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            tag = TAG_QQ_GROUP_NUDGE_BANNER
+            orientation = LinearLayout.VERTICAL
+            background = UiComponents.roundedDrawable(
+                fillColor = palette.panelBg,
+                radiusPx = dpf(16f),
+                strokeColor = palette.panelBorder,
+                strokeWidthPx = dp(1).coerceAtLeast(1),
+            )
+            setPadding(dp(12), dp(11), dp(10), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(10)
+            }
+            visibility = View.GONE
+        }
+
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+        }
+        val iconBox = FrameLayout(this).apply {
+            background = UiComponents.roundedDrawable(palette.accentSoftBg, dpf(10f))
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply {
+                marginEnd = dp(10)
+                topMargin = dp(1)
+            }
+            addView(
+                ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_ui_community)
+                    setColorFilter(palette.accentBright)
+                    layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                },
+            )
+        }
+        topRow.addView(iconBox)
+
+        topRow.addView(
+            TextView(this).apply {
+                text = getString(R.string.qq_group_home_nudge_text)
+                textSize = 12f
+                setLineSpacing(dpf(2f), 1f)
+                setTextColor(palette.textPrimary)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(6)
+                }
+            },
+        )
+
+        topRow.addView(
+            FrameLayout(this).apply {
+                val size = dp(26)
+                layoutParams = LinearLayout.LayoutParams(size, size)
+                background = UiComponents.rippleSurface(Color.TRANSPARENT, size / 2f, palette.ripple)
+                isClickable = true
+                isFocusable = true
+                contentDescription = getString(R.string.qq_group_home_nudge_dismiss_cd)
+                setOnClickListener {
+                    settingsStore.qqGroupNudgeDismissed = true
+                    refreshQsTileTipUi()
+                }
+                addView(
+                    ImageView(this@MainActivity).apply {
+                        setImageResource(R.drawable.ic_ui_close)
+                        setColorFilter(palette.textTertiary)
+                        layoutParams = FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER)
+                    },
+                )
+            },
+        )
+        bar.addView(topRow)
+
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPadding(dp(40), dp(8), 0, 0)
+        }
+        actionRow.addView(
+            TextView(this).apply {
+                text = getString(R.string.qq_group_home_nudge_cta)
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                background = UiComponents.rippleSurface(
+                    fillColor = palette.accent,
+                    radiusPx = dpf(999f),
+                    rippleColor = Color.argb(56, 255, 255, 255),
+                )
+                setPadding(dp(12), dp(5), dp(12), dp(5))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { showQqGroupDialog() }
+            },
+        )
+        bar.addView(actionRow)
+        return bar
+    }
+
+    private fun showQqGroupDialog() {
+        if (isFinishing || isDestroyed) return
+        runCatching { qqGroupDialog?.dismiss() }
+        qqGroupDialog = QqGroupDialogController.show(
+            activity = this,
+            palette = palette,
+            onUserInteracted = { refreshQsTileTipUi() },
+            onDismissed = {
+                qqGroupDialog = null
+                refreshQsTileTipUi()
+            },
+        )
+    }
+
+    private fun isEffectivelyCasting(): Boolean {
+        if (!::routeState.isInitialized) return CastService.running.get() && !stopRequested
+        return (CastService.running.get() && !stopRequested) ||
+            castRequested ||
+            routeState.selectedSpeakerIds.isNotEmpty()
+    }
+
     private fun refreshQsTileTipUi() {
-        val bar = qsTileTipBanner ?: return
-        val shouldShow = !settingsStore.qsTileAdded && !settingsStore.qsTileTipDismissed
-        bar.visibility = if (shouldShow) View.VISIBLE else View.GONE
+        val showQsTip = !settingsStore.qsTileAdded && !settingsStore.qsTileTipDismissed
+        qsTileTipBanner?.visibility = if (showQsTip) View.VISIBLE else View.GONE
+        val showQqNudge = QqGroupNudgePolicy.shouldShowHomeNudge(
+            castSuccessCount = settingsStore.castSuccessCount,
+            qqGroupNudgeDismissed = settingsStore.qqGroupNudgeDismissed,
+            isCasting = isEffectivelyCasting(),
+            qsTileAdded = settingsStore.qsTileAdded,
+            qsTileTipDismissed = settingsStore.qsTileTipDismissed,
+        )
+        qqGroupNudgeBanner?.visibility = if (showQqNudge) View.VISIBLE else View.GONE
     }
 
     private fun triggerQuickTileFromHome() {
@@ -723,6 +863,7 @@ class MainActivity : Activity() {
         main.removeCallbacks(hideTransientStatusRunnable)
         lastStatusMessage = ""
         lastStatusKind = StatusBannerKind.HIDDEN
+        lastStatusShowCommunityHelp = false
         if (::statusBanner.isInitialized) {
             statusBanner.visibility = View.GONE
         }
@@ -736,6 +877,7 @@ class MainActivity : Activity() {
         main.removeCallbacks(hideTransientStatusRunnable)
         lastStatusMessage = msg
         lastStatusKind = StatusBannerKind.TRANSIENT_INFO
+        lastStatusShowCommunityHelp = false
         applyStatusBannerUi()
         main.postDelayed(hideTransientStatusRunnable, durationMs)
     }
@@ -748,11 +890,12 @@ class MainActivity : Activity() {
         main.removeCallbacks(hideTransientStatusRunnable)
         lastStatusMessage = msg
         lastStatusKind = StatusBannerKind.ACTION_ALERT
+        lastStatusShowCommunityHelp = false
         applyStatusBannerUi()
         main.postDelayed(hideTransientStatusRunnable, durationMs)
     }
 
-    private fun showAlertStatus(msg: String) {
+    private fun showAlertStatus(msg: String, showCommunityHelp: Boolean = false) {
         if (msg.isBlank()) {
             clearStatusBanner()
             return
@@ -760,6 +903,7 @@ class MainActivity : Activity() {
         main.removeCallbacks(hideTransientStatusRunnable)
         lastStatusMessage = msg
         lastStatusKind = StatusBannerKind.WARNING_ALERT
+        lastStatusShowCommunityHelp = showCommunityHelp
         applyStatusBannerUi()
     }
 
@@ -797,6 +941,9 @@ class MainActivity : Activity() {
         statusDot.background = UiComponents.roundedDrawable(fgColor, dp(7) / 2f)
         statusLine.setTextColor(fgColor)
         statusLine.text = lastStatusMessage
+        if (::statusHelpLink.isInitialized) {
+            statusHelpLink.visibility = if (lastStatusShowCommunityHelp && isWarning) View.VISIBLE else View.GONE
+        }
         statusBanner.visibility = View.VISIBLE
     }
 
@@ -815,6 +962,8 @@ class MainActivity : Activity() {
         sharedUidConsentDialog = null
         runCatching { quickTileDialog?.dismiss() }
         quickTileDialog = null
+        runCatching { qqGroupDialog?.dismiss() }
+        qqGroupDialog = null
         val isDark = settingsStore.isDark(this)
         lastRenderedDark = isDark
         palette = UiPalette.forMode(isDark)
@@ -1017,7 +1166,12 @@ class MainActivity : Activity() {
             setOnClickListener {
                 val d = AppUpdateManager.activeBannerDecision(CastService.running.get()) ?: return@setOnClickListener
                 runCatching { updateDialog?.dismiss() }
-                updateDialog = UpdateDialogController.show(this@MainActivity, palette, d) {
+                updateDialog = UpdateDialogController.show(
+                    activity = this@MainActivity,
+                    palette = palette,
+                    decision = d,
+                    onOpenQqGroup = { showQqGroupDialog() },
+                ) {
                     updateDialog = null
                     refreshUpdateUi()
                 }
@@ -1328,9 +1482,33 @@ class MainActivity : Activity() {
             text = lastStatusMessage
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        statusBanner = LinearLayout(this).apply {
+        val statusMsgRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            addView(statusDot)
+            addView(statusLine)
+        }
+        statusHelpLink = TextView(this).apply {
+            text = getString(R.string.qq_group_help_compat_link)
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(palette.accentBright)
+            background = UiComponents.rippleSurface(Color.TRANSPARENT, dpf(8f), palette.ripple)
+            setPadding(dp(4), dp(4), dp(6), dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginStart = dp(11)
+                topMargin = dp(4)
+            }
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showQqGroupDialog() }
+        }
+        statusBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(9), dp(12), dp(9))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1341,8 +1519,8 @@ class MainActivity : Activity() {
             isFocusable = true
             contentDescription = getString(R.string.status_banner_dismiss_cd)
             setOnClickListener { clearStatusBanner() }
-            addView(statusDot)
-            addView(statusLine)
+            addView(statusMsgRow)
+            addView(statusHelpLink)
         }
         mainCard.addView(statusBanner)
         applyStatusBannerUi()
@@ -1352,6 +1530,9 @@ class MainActivity : Activity() {
         val qsTip = buildQsTileTipBanner()
         qsTileTipBanner = qsTip
         content.addView(qsTip)
+        val qqNudge = buildQqGroupNudgeBanner()
+        qqGroupNudgeBanner = qqNudge
+        content.addView(qqNudge)
         refreshQsTileTipUi()
 
         val scroll = ScrollView(this).apply {
@@ -1405,6 +1586,7 @@ class MainActivity : Activity() {
         headerStatusDot.background = UiComponents.roundedDrawable(dotColor, dp(7) / 2f)
         headerStatusLabel.text = label
         updateRestoreLastButton()
+        refreshQsTileTipUi()
     }
 
     private fun latencyWarningSoftColor(): Int = Color.argb(
@@ -2641,6 +2823,8 @@ class MainActivity : Activity() {
                         refreshTargetFromStore()
                         showTransientStatus(getString(R.string.main_status_switched_standard))
                     },
+                    helpLinkLabel = getString(R.string.qq_group_help_compat_link),
+                    onHelpLink = { showQqGroupDialog() },
                     onDismissed = { wirelessPromptDialog = null },
                 )
             }
@@ -2663,6 +2847,8 @@ class MainActivity : Activity() {
                     showTransientStatus(getString(R.string.main_status_switched_standard))
                 },
                 tertiaryLabel = getString(R.string.common_cancel),
+                helpLinkLabel = getString(R.string.qq_group_help_compat_link),
+                onHelpLink = { showQqGroupDialog() },
                 onDismissed = { wirelessPromptDialog = null },
             )
             WirelessRecoveryKind.REPAIR_CERT_UNTRUSTED -> UiComponents.showStyleBDialog(
@@ -2693,6 +2879,8 @@ class MainActivity : Activity() {
                     refreshTargetFromStore()
                     showTransientStatus(getString(R.string.main_status_switched_standard))
                 },
+                helpLinkLabel = getString(R.string.qq_group_help_compat_link),
+                onHelpLink = { showQqGroupDialog() },
                 onDismissed = { wirelessPromptDialog = null },
             )
             WirelessRecoveryKind.REENABLE_WIRELESS_DEBUG -> UiComponents.showStyleBDialog(
@@ -2722,6 +2910,8 @@ class MainActivity : Activity() {
                     refreshTargetFromStore()
                     showTransientStatus(getString(R.string.main_status_switched_standard))
                 },
+                helpLinkLabel = getString(R.string.qq_group_help_compat_link),
+                onHelpLink = { showQqGroupDialog() },
                 onDismissed = { wirelessPromptDialog = null },
             )
             WirelessRecoveryKind.NONE -> null
@@ -2849,7 +3039,7 @@ class MainActivity : Activity() {
                 if (lastRenderedGlobalWireless != isGlobalWirelessDisplay()) {
                     refreshTargetFromStore()
                 }
-                showAlertStatus(failMsg)
+                showAlertStatus(failMsg, showCommunityHelp = true)
                 maybePromptWirelessRecovery(failMsg)
                 if (pendingStart == null && routeState.selectedSpeakerIds.isNotEmpty()) {
                     routeState = CastRouteSelection.selectThisDevice(routeState).state
@@ -3190,7 +3380,7 @@ class MainActivity : Activity() {
                 val parsed = CastRouteSelection.parseDiscoverJsonResult(r)
                 if (parsed == null || parsed.error != null) {
                     if (!CastService.running.get() || stopRequested) {
-                        showAlertStatus(getString(R.string.main_err_discover_failed))
+                        showAlertStatus(getString(R.string.main_err_discover_failed), showCommunityHelp = true)
                     }
                     return@post
                 }
@@ -3251,7 +3441,7 @@ class MainActivity : Activity() {
                 val foundCount = parsed.rows.size
                 if (!CastService.running.get() || stopRequested) {
                     if (foundCount == 0 && next.devices.none { it.isCastSink }) {
-                        showAlertStatus(getString(R.string.main_err_no_speakers_found))
+                        showAlertStatus(getString(R.string.main_err_no_speakers_found), showCommunityHelp = true)
                     } else if (lastStatusKind == StatusBannerKind.WARNING_ALERT) {
                         clearStatusBanner()
                     }
@@ -3754,6 +3944,23 @@ class MainActivity : Activity() {
         val subMaxLines = if (::mainTargetSubtitle.isInitialized) mainTargetSubtitle.maxLines else 0
         return Triple(title, sub, subMaxLines)
     }
+
+    internal fun refreshBottomNudgeForTest() {
+        refreshQsTileTipUi()
+    }
+
+    internal fun isQqGroupNudgeVisibleForTest(): Boolean =
+        qqGroupNudgeBanner?.visibility == View.VISIBLE
+
+    internal fun isQsTileTipVisibleForTest(): Boolean =
+        qsTileTipBanner?.visibility == View.VISIBLE
+
+    internal fun showDiscoveryEmptyAlertForTest() {
+        showAlertStatus(getString(R.string.main_err_no_speakers_found), showCommunityHelp = true)
+    }
+
+    internal fun isStatusHelpLinkVisibleForTest(): Boolean =
+        ::statusHelpLink.isInitialized && statusHelpLink.visibility == View.VISIBLE
 }
 
 /**

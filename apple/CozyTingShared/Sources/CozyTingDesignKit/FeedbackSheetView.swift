@@ -28,6 +28,16 @@ public struct CozyFeedbackSheetView: View {
         }
     }
 
+    public struct SubmittedReceipt: Sendable, Equatable {
+        public let issueNumber: Int?
+        public let issueURL: URL?
+
+        public init(issueNumber: Int? = nil, issueURL: URL? = nil) {
+            self.issueNumber = issueNumber
+            self.issueURL = issueURL
+        }
+    }
+
     public let language: AppLanguage
     public let palette: DesignTokens.ThemePalette
     public let appVersion: String
@@ -44,6 +54,7 @@ public struct CozyFeedbackSheetView: View {
     @State private var submitting: Bool = false
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var shots: [SelectedShot] = []
+    @State private var submittedReceipt: SubmittedReceipt?
 
     private let env = DeviceEnvSnapshot.capture()
 
@@ -58,6 +69,7 @@ public struct CozyFeedbackSheetView: View {
         palette: DesignTokens.ThemePalette,
         appVersion: String,
         logManager: CozyTingLogManager? = nil,
+        initialReceipt: SubmittedReceipt? = nil,
         onClose: @escaping () -> Void,
         onOpenIssueURL: ((URL) -> Void)? = nil,
         onOpenQQGroup: (() -> Void)? = nil
@@ -66,6 +78,7 @@ public struct CozyFeedbackSheetView: View {
         self.palette = palette
         self.appVersion = appVersion
         self.logManager = logManager
+        self._submittedReceipt = State(initialValue: initialReceipt)
         self.onClose = onClose
         self.onOpenIssueURL = onOpenIssueURL
         self.onOpenQQGroup = onOpenQQGroup
@@ -92,6 +105,96 @@ public struct CozyFeedbackSheetView: View {
                 .cozyFocusEffectDisabled()
             }
 
+            if let receipt = submittedReceipt {
+                successReceiptView(receipt)
+            } else {
+                feedbackFormContent
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .background(palette.panelBg)
+        .onChange(of: pickerItems) { newItems in
+            Task { await ingestPickerItems(newItems) }
+        }
+    }
+
+    @ViewBuilder
+    private func successReceiptView(_ receipt: SubmittedReceipt) -> some View {
+        let headline: String = {
+            if let number = receipt.issueNumber {
+                return CozyTingL10n.format(.feedbackSuccessNumbered, language: language, number)
+            }
+            return t(.feedbackSuccess)
+        }()
+
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(palette.statusSuccess)
+                    Text(headline)
+                        .font(.system(size: 14.5, weight: .bold))
+                        .foregroundStyle(palette.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Text(t(.feedbackSuccessQqReceiptNote))
+                    .font(.system(size: DesignTokens.Typography.caption))
+                    .foregroundStyle(palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.controlSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(palette.panelBorder, lineWidth: 1)
+            )
+
+            if let onOpenQQGroup {
+                Button(action: onOpenQQGroup) {
+                    Text(t(.qqGroupHomeNudgeCta))
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(palette.accent)
+                .cozyFocusEffectDisabled()
+            }
+
+            HStack(spacing: DesignTokens.Spacing.sm) {
+                if let url = receipt.issueURL,
+                   UpdateConfig.isAllowedHTTPSURL(url),
+                   let onOpenIssueURL {
+                    Button {
+                        onOpenIssueURL(url)
+                    } label: {
+                        Text(t(.feedbackSuccessViewIssue))
+                            .font(.system(size: DesignTokens.Typography.caption, weight: .medium))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.bordered)
+                    .cozyFocusEffectDisabled()
+                }
+
+                Button(action: onClose) {
+                    Text(t(.commonDone))
+                        .font(.system(size: DesignTokens.Typography.caption, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.bordered)
+                .cozyFocusEffectDisabled()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var feedbackFormContent: some View {
             Text(t(.feedbackDialogDesc))
                 .font(.system(size: DesignTokens.Typography.micro))
                 .foregroundStyle(palette.textSecondary)
@@ -198,13 +301,6 @@ public struct CozyFeedbackSheetView: View {
                 .buttonStyle(.plain)
                 .cozyFocusEffectDisabled()
             }
-        }
-        .padding(20)
-        .frame(width: 440)
-        .background(palette.panelBg)
-        .onChange(of: pickerItems) { newItems in
-            Task { await ingestPickerItems(newItems) }
-        }
     }
 
     private var screenshotStrip: some View {
@@ -382,16 +478,8 @@ public struct CozyFeedbackSheetView: View {
         switch result {
         case .ok(let number, let url, _, _, _):
             statusIsError = false
-            if let number {
-                statusText = CozyTingL10n.format(.feedbackSuccessNumbered, language: language, number)
-            } else {
-                statusText = t(.feedbackSuccess)
-            }
-            if let url, UpdateConfig.isAllowedHTTPSURL(url) {
-                onOpenIssueURL?(url)
-            }
-            try? await Task.sleep(nanoseconds: 900_000_000)
-            onClose()
+            statusText = nil
+            submittedReceipt = SubmittedReceipt(issueNumber: number, issueURL: url)
         case .err(let message):
             statusIsError = true
             statusText = CozyTingL10n.format(.feedbackFailed, language: language, message)

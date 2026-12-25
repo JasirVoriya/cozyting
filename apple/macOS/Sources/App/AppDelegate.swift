@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var menuBarController: MenuBarStatusController?
     private var settingsWindowController: NSWindowController?
     private var updateWindowController: NSWindowController?
+    private var qqGroupWindowController: NSWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -35,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.openSettingsWindow()
             },
             onOpenQQGroup: { [weak self] in
-                self?.openSettingsWindow(openQQGroup: true)
+                self?.openQQGroupWindow()
             },
             onOpenUpdateDetail: { [weak self] decision in
                 self?.openUpdateWindow(decision: decision)
@@ -152,6 +153,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             },
             onDismiss: { [weak self] in
                 self?.updateWindowController?.close()
+            },
+            onOpenQQGroup: { [weak self] in
+                self?.openQQGroupWindow()
             }
         )
 
@@ -193,9 +197,123 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
+    func openQQGroupWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+
+        let title = CozyTingL10n.text(.qqGroupDialogTitle, language: castCoordinator.appLanguage)
+        let content = QQGroupWindowContainerView(
+            coordinator: castCoordinator,
+            onDismiss: { [weak self] in
+                self?.qqGroupWindowController?.close()
+            }
+        )
+
+        if let existing = qqGroupWindowController?.window {
+            let hosting = NSHostingController(rootView: content)
+            hosting.sizingOptions = [.minSize]
+            existing.title = title
+            existing.contentViewController = hosting
+            if existing.isMiniaturized {
+                existing.deminiaturize(nil)
+            }
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 416, height: 500),
+            styleMask: [.titled, .closable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        let hosting = NSHostingController(rootView: content)
+        hosting.sizingOptions = [.minSize]
+        window.title = title
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.contentViewController = hosting
+        window.setContentSize(NSSize(width: 416, height: 500))
+        window.contentMinSize = NSSize(width: 400, height: 420)
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center()
+        let controller = NSWindowController(window: window)
+        qqGroupWindowController = controller
+        controller.showWindow(nil)
+        window.makeKeyAndOrderFront(nil)
+    }
+
     func refreshWindowTitles(for language: AppLanguage) {
         settingsWindowController?.window?.title = CozyTingL10n.text(.settingsTitle, language: language)
         updateWindowController?.window?.title = CozyTingL10n.text(.updateDialogTitle, language: language)
+        qqGroupWindowController?.window?.title = CozyTingL10n.text(.qqGroupDialogTitle, language: language)
+    }
+}
+
+/// Standalone translucent window wrapper for `CozyQQGroupSheetView`, avoiding SwiftUI `.sheet`
+/// clipping or transient dismissal inside `NSPopover`.
+private struct QQGroupWindowContainerView: View {
+    @Bindable var coordinator: CastCoordinator
+    let onDismiss: () -> Void
+
+    @Environment(\.colorScheme) private var systemColorScheme
+
+    private var effectiveScheme: ColorScheme {
+        PlatformAdapters.preferredColorScheme(for: coordinator.themeMode) ?? systemColorScheme
+    }
+
+    private var palette: DesignTokens.ThemePalette {
+        DesignTokens.ThemePalette.palette(for: effectiveScheme)
+    }
+
+    private var qrImage: Image? {
+        guard let url = Bundle.main.url(forResource: "qq-group-qr", withExtension: "png"),
+              let nsImage = NSImage(contentsOf: url) else {
+            return nil
+        }
+        return Image(nsImage: nsImage)
+    }
+
+    var body: some View {
+        ZStack {
+            VisualEffectBackground(
+                material: .underWindowBackground,
+                blendingMode: .behindWindow,
+                state: .followsWindowActiveState
+            )
+            .ignoresSafeArea()
+
+            CozyQQGroupSheetView(
+                language: coordinator.appLanguage,
+                palette: palette,
+                qrImage: qrImage,
+                onOpenJoinURL: {
+                    NSWorkspace.shared.open(UpdateConfig.qqGroupJoinURL)
+                },
+                onSaveQR: {
+                    guard let src = Bundle.main.url(forResource: "qq-group-qr", withExtension: "png"),
+                          let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else {
+                        return
+                    }
+                    let dst = downloads.appendingPathComponent("cozyting-qq-group-qr.png")
+                    try? FileManager.default.removeItem(at: dst)
+                    if (try? FileManager.default.copyItem(at: src, to: dst)) != nil {
+                        NSWorkspace.shared.activateFileViewerSelecting([dst])
+                    }
+                },
+                onUserInteraction: {
+                    coordinator.recordQQGroupInteraction()
+                },
+                preferences: coordinator.preferences,
+                onClose: onDismiss
+            )
+            .padding(.top, 12)
+        }
+        .frame(minWidth: 400, idealWidth: 416)
+        .preferredColorScheme(PlatformAdapters.preferredColorScheme(for: coordinator.themeMode))
     }
 }
 
@@ -206,6 +324,7 @@ private struct UpdateDetailWindowContainerView: View {
     let decision: UpdateDecision
     let onSkipVersion: (String) -> Void
     let onDismiss: () -> Void
+    let onOpenQQGroup: () -> Void
 
     @Environment(\.colorScheme) private var systemColorScheme
 
@@ -235,7 +354,8 @@ private struct UpdateDetailWindowContainerView: View {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 },
                 onSkipVersion: { onSkipVersion(decision.latestTag) },
-                onDismiss: onDismiss
+                onDismiss: onDismiss,
+                onOpenQQGroup: onOpenQQGroup
             )
             .padding(.top, 12)
         }

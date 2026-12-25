@@ -651,6 +651,9 @@ class CastService : Service() {
             if (st.contains("\"error\"") && !st.contains("\"receivers\"")) {
                 stopCast(CastStopDiagnostics.TRIGGER_CONNECT_FAILED); stopSelf(); return@bg
             }
+            if (::settingsStore.isInitialized) {
+                settingsStore.incrementCastSuccessCount()
+            }
             speakerVolumesMap.forEach { (ip, vol) ->
                 if (vol != premute) {
                     NativeBridge.queueSetVolumeChecked(sessionHandle, ip, vol, volumeConfirmed)

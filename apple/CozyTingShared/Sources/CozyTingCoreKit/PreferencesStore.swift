@@ -152,12 +152,15 @@ public final class PreferencesStore: @unchecked Sendable {
         public static let updateEtag = "update_etag"
         public static let updateCachedManifestJSON = "update_cached_manifest_json"
         public static let hardwareVolumeKeysEnabled = "hardware_volume_keys_enabled"
+        public static let castSuccessCount = "cast_success_count"
+        public static let qqGroupNudgeDismissed = "qq_group_nudge_dismissed"
     }
 
     public static let defaultMasterVolume = 30
     public static let maxSpeakerVolumes = 32
     public static let maxCachedDevices = 16
     public static let maxRecentSources = 8
+    public static let maxCastSuccessCount = 1_000_000
     private static let unsetVolumeSentinel = -1
 
     private struct SpeakerVolumeEntry: Codable {
@@ -763,5 +766,50 @@ public final class PreferencesStore: @unchecked Sendable {
         set {
             lock.withLock { defaults.set(newValue, forKey: Keys.updateCachedManifestJSON) }
         }
+    }
+
+    // MARK: - Community Nudge Local State (1:1 Android Parity)
+
+    /// Distinct successful cast session starts (strictly local, zero telemetry).
+    public var castSuccessCount: Int {
+        get {
+            lock.withLock {
+                let raw = defaults.object(forKey: Keys.castSuccessCount) as? Int ?? 0
+                return min(max(raw, 0), Self.maxCastSuccessCount)
+            }
+        }
+        set {
+            lock.withLock {
+                defaults.set(min(max(newValue, 0), Self.maxCastSuccessCount), forKey: Keys.castSuccessCount)
+            }
+        }
+    }
+
+    @discardableResult
+    public func incrementCastSuccessCount() -> Int {
+        lock.withLock {
+            let current = defaults.object(forKey: Keys.castSuccessCount) as? Int ?? 0
+            let next = min(max(current, 0) + 1, Self.maxCastSuccessCount)
+            defaults.set(next, forKey: Keys.castSuccessCount)
+            return next
+        }
+    }
+
+    /// Permanently dismisses the home QQ group nudge once closed or interacted with from any entry point.
+    public var qqGroupNudgeDismissed: Bool {
+        get {
+            lock.withLock {
+                defaults.object(forKey: Keys.qqGroupNudgeDismissed) as? Bool ?? false
+            }
+        }
+        set {
+            lock.withLock {
+                defaults.set(newValue, forKey: Keys.qqGroupNudgeDismissed)
+            }
+        }
+    }
+
+    public func markQQGroupNudgeDismissed() {
+        qqGroupNudgeDismissed = true
     }
 }

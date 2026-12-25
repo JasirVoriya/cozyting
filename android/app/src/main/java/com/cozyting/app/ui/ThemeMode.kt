@@ -160,6 +160,23 @@ class PrefsCastSettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_QS_TILE_TIP_DISMISSED, false)
         set(value) = prefs.edit().putBoolean(KEY_QS_TILE_TIP_DISMISSED, value).apply()
 
+    /** 独立成功启动投送会话的累计次数（纯本地状态，用于首页社区引导时机裁决）。 */
+    var castSuccessCount: Int
+        get() = prefs.getInt(KEY_CAST_SUCCESS_COUNT, 0).coerceAtLeast(0)
+        set(value) = prefs.edit().putInt(KEY_CAST_SUCCESS_COUNT, value.coerceIn(0, MAX_CAST_SUCCESS_COUNT)).apply()
+
+    /** 记录一次独立的成功投送会话启动（避免音量/延迟调整或同会话重连重复计数）。 */
+    fun incrementCastSuccessCount(): Int {
+        val next = (castSuccessCount + 1).coerceAtMost(MAX_CAST_SUCCESS_COUNT)
+        castSuccessCount = next
+        return next
+    }
+
+    /** 用户是否已关闭首页 QQ 用户群轻引导，或已从任意入口主动交互过 QQ 群弹窗。 */
+    var qqGroupNudgeDismissed: Boolean
+        get() = prefs.getBoolean(KEY_QQ_GROUP_NUDGE_DISMISSED, false)
+        set(value) = prefs.edit().putBoolean(KEY_QQ_GROUP_NUDGE_DISMISSED, value).apply()
+
     /** 持久化总音量（0..100）；未设置过时返回 [defaultVolume]。 */
     fun loadMasterVolume(defaultVolume: Int): Int {
         val raw = prefs.getInt(KEY_MASTER_VOLUME, UNSET_VOLUME)
@@ -256,6 +273,9 @@ class PrefsCastSettingsStore(context: Context) {
         private const val KEY_UPDATE_DISMISSED_BANNER_TAG = "update_dismissed_banner_tag"
         private const val KEY_QS_TILE_ADDED = "qs_tile_added"
         private const val KEY_QS_TILE_TIP_DISMISSED = "qs_tile_tip_dismissed"
+        private const val KEY_CAST_SUCCESS_COUNT = "cast_success_count"
+        private const val KEY_QQ_GROUP_NUDGE_DISMISSED = "qq_group_nudge_dismissed"
+        private const val MAX_CAST_SUCCESS_COUNT = 1_000_000
         private const val KEY_MASTER_VOLUME = "master_volume"
         private const val KEY_SPEAKER_VOLUMES = "speaker_volumes_json"
         private const val UNSET_VOLUME = -1

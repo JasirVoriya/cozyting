@@ -566,6 +566,7 @@ public struct SettingsWindowView: View {
                     onSaveWeChatQR: { saveBundledQRToDownloads(named: "wechat-tip", outName: "cozyting-wechat-tip.png") },
                     onSaveAlipayQR: { saveBundledQRToDownloads(named: "alipay-tip", outName: "cozyting-alipay-tip.png") },
                     onSaveQQGroupQR: { saveBundledQRToDownloads(named: "qq-group-qr", outName: "cozyting-qq-group-qr.png") },
+                    onQQGroupInteraction: { coordinator.recordQQGroupInteraction() },
                     onClose: { activeSheet = nil }
                 )
 
@@ -599,6 +600,10 @@ public struct SettingsWindowView: View {
                     onSaveQR: {
                         saveBundledQRToDownloads(named: "qq-group-qr", outName: "cozyting-qq-group-qr.png")
                     },
+                    onUserInteraction: {
+                        coordinator.recordQQGroupInteraction()
+                    },
+                    preferences: coordinator.preferences,
                     onClose: { activeSheet = nil }
                 )
             }

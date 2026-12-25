@@ -314,7 +314,15 @@
     <string name="qq_group_join_fallback_toast">リンクを開けるアプリが見つからないため、番号 %1$s をコピーしました</string>
     <string name="qq_group_saved_qr_toast">QR コードを保存しました。QQ でスキャンして参加できます</string>
     <string name="qq_group_qr_content_desc">CozyTing 公式 QQ ユーザーグループ QR コード</string>
+    <string name="qq_group_home_nudge_text">CozyTing を気に入りましたか？公式ユーザーグループで最新情報や複数台チューニング・実機情報をチェック</string>
+    <string name="qq_group_home_nudge_cta">グループに参加</string>
+    <string name="qq_group_home_nudge_dismiss_cd">ユーザーグループ案内を閉じる</string>
+    <string name="qq_group_help_compat_link">互換確認・相談は QQ グループへ →</string>
+    <string name="guide_qq_group_stuck_link">ペアリングで詰まりましたか？同じ機種の仲間に質問 →</string>
+    <string name="update_dialog_qq_group_link">ユーザーグループで新バージョン・ベータ版をチェック →</string>
     <string name="feedback_qq_group_hint">使い方のご相談は公式 QQ グループ（1135143212）へ</string>
+    <string name="feedback_success_qq_receipt_note">アプリ内返信通知には未対応です。進捗確認や修正テスト版の受け取りは公式 QQ グループ（1135143212）へご参加ください。</string>
+    <string name="feedback_success_view_issue">GitHub Issue を開く</string>
     <string name="feedback_dialog_title">フィードバックを送る</string>
     <string name="feedback_dialog_desc">アプリ内で入力します。「送信」を押したときだけ通信し、エッジ経由で公開 GitHub Issue を作成します。スクリーンショットとログは任意です。</string>
     <string name="feedback_env_preview">添付予定：バージョン %1$s · 端末 %2$s · %3$s</string>

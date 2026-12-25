@@ -314,7 +314,15 @@
     <string name="qq_group_join_fallback_toast">未找到可打开链接的应用，已复制群号 %1$s</string>
     <string name="qq_group_saved_qr_toast">已保存群二维码到相册，打开 QQ 扫一扫即可</string>
     <string name="qq_group_qr_content_desc">窝爱听·CozyTing用户群二维码</string>
+    <string name="qq_group_home_nudge_text">喜欢窝爱听吗？加入官方用户群，获取新版本、交流多音箱调教与机型实测</string>
+    <string name="qq_group_home_nudge_cta">加入用户群</string>
+    <string name="qq_group_home_nudge_dismiss_cd">关闭用户群引导提示</string>
+    <string name="qq_group_help_compat_link">进群查兼容 / 求助 →</string>
+    <string name="guide_qq_group_stuck_link">配对卡住了？进群问同机型群友 →</string>
+    <string name="update_dialog_qq_group_link">加入用户群交流新版本 / 获取测试版 →</string>
     <string name="feedback_qq_group_hint">日常使用疑问？加入官方 QQ 群（1135143212）交流</string>
+    <string name="feedback_success_qq_receipt_note">应用暂不支持站内回复提醒。欢迎加入官方 QQ 用户群（1135143212），方便跟进排查进展与获取修复测试版。</string>
+    <string name="feedback_success_view_issue">查看 GitHub Issue</string>
     <string name="feedback_dialog_title">提交反馈</string>
     <string name="feedback_dialog_desc">全程在应用内填写。仅在你点「提交」时出网，经边缘网关代开公开 GitHub Issue；可附带截图与日志。</string>
     <string name="feedback_env_preview">将附带：版本 %1$s · 机型 %2$s · %3$s</string>

@@ -731,6 +731,8 @@ object UiComponents {
         onSecondary: (() -> Unit)? = null,
         tertiaryLabel: String? = null,
         onTertiary: (() -> Unit)? = null,
+        helpLinkLabel: String? = null,
+        onHelpLink: (() -> Unit)? = null,
         onDismissed: () -> Unit = {},
     ): Dialog {
         val dialog = Dialog(activity)
@@ -862,6 +864,45 @@ object UiComponents {
                 },
             )
             card.addView(footerRow)
+        }
+
+        if (!helpLinkLabel.isNullOrBlank() && onHelpLink != null) {
+            val helpRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(0, dp(activity, 8), 0, 0)
+            }
+            val linkChip = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rippleSurface(Color.TRANSPARENT, dpf(activity, 999f), palette.ripple)
+                setPadding(dp(activity, 12), dp(activity, 5), dp(activity, 12), dp(activity, 5))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    dialog.dismiss()
+                    onHelpLink()
+                }
+            }
+            linkChip.addView(
+                ImageView(activity).apply {
+                    setImageResource(R.drawable.ic_ui_community)
+                    setColorFilter(palette.accentBright)
+                    layoutParams = LinearLayout.LayoutParams(dp(activity, 13), dp(activity, 13)).apply {
+                        marginEnd = dp(activity, 6)
+                    }
+                },
+            )
+            linkChip.addView(
+                TextView(activity).apply {
+                    text = helpLinkLabel
+                    textSize = 12f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(palette.accentBright)
+                },
+            )
+            helpRow.addView(linkChip)
+            card.addView(helpRow)
         }
 
         val outer = FrameLayout(activity).apply {

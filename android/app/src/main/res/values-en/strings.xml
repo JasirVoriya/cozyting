@@ -314,7 +314,15 @@
     <string name="qq_group_join_fallback_toast">No app available to open the link; Group ID %1$s copied</string>
     <string name="qq_group_saved_qr_toast">QR code saved to Photos — scan in QQ to join</string>
     <string name="qq_group_qr_content_desc">CozyTing Official QQ User Group QR code</string>
+    <string name="qq_group_home_nudge_text">Enjoying CozyTing? Join our official QQ group for early updates, multi-speaker tuning &amp; device tips</string>
+    <string name="qq_group_home_nudge_cta">Join Group</string>
+    <string name="qq_group_home_nudge_dismiss_cd">Dismiss user group prompt</string>
+    <string name="qq_group_help_compat_link">Check compatibility / ask in QQ group →</string>
+    <string name="guide_qq_group_stuck_link">Stuck on pairing? Ask users with your device →</string>
+    <string name="update_dialog_qq_group_link">Join QQ group to discuss updates &amp; beta builds →</string>
     <string name="feedback_qq_group_hint">Quick usage question? Join Official QQ Group (1135143212)</string>
+    <string name="feedback_success_qq_receipt_note">CozyTing has no in-app reply inbox. Join our official QQ group (1135143212) to follow up on fixes &amp; test builds.</string>
+    <string name="feedback_success_view_issue">View GitHub Issue</string>
     <string name="feedback_dialog_title">Send Feedback</string>
     <string name="feedback_dialog_desc">Fill everything in the app. Network is used only when you tap Submit; an edge gateway opens a public GitHub Issue for you. Screenshots and logs are optional.</string>
     <string name="feedback_env_preview">Will include: version %1$s · device %2$s · %3$s</string>

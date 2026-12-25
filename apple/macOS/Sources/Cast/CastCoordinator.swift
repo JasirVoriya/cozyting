@@ -87,6 +87,9 @@ public final class CastCoordinator {
     public private(set) var availableUpdateBanner: UpdateDecision?
     public private(set) var hasUpdateBadge: Bool = false
     public private(set) var isPopoverVisible: Bool = false
+    public private(set) var castSuccessCount: Int
+    public private(set) var qqGroupNudgeDismissed: Bool
+    public private(set) var hasCompletedDiscovery: Bool = false
 
     // MARK: - Internal Session Handles
 
@@ -132,6 +135,8 @@ public final class CastCoordinator {
         self.lastSelectedSpeakerIds = preferences.loadLastSelectedSpeakerIds()
         self.autoDetectAudioSource = preferences.autoDetectAudioSource
         self.hardwareVolumeKeysEnabled = preferences.hardwareVolumeKeysEnabled
+        self.castSuccessCount = preferences.castSuccessCount
+        self.qqGroupNudgeDismissed = preferences.qqGroupNudgeDismissed
 
         self.sourceCatalog.refreshCatalog()
         self.favoriteSources = preferences.loadFavoriteAudioSources()
@@ -213,6 +218,28 @@ public final class CastCoordinator {
     public var isActiveSourceRunning: Bool {
         guard let bid = activeSource?.bundleIdentifier, !bid.isEmpty else { return false }
         return sourceCatalog.isRunning(bundleIdentifier: bid)
+    }
+
+    public var hasCastableSpeakers: Bool {
+        visibleDevices.contains { $0.kind != .thisDevice && $0.castable }
+    }
+
+    public var shouldShowQQGroupHomeNudge: Bool {
+        QQGroupNudgePolicy.shouldShowHomeNudge(
+            castSuccessCount: castSuccessCount,
+            qqGroupNudgeDismissed: qqGroupNudgeDismissed,
+            isCasting: isCasting,
+            hasUpdateBanner: availableUpdateBanner != nil
+        )
+    }
+
+    public func dismissQQGroupHomeNudge() {
+        qqGroupNudgeDismissed = true
+        preferences.markQQGroupNudgeDismissed()
+    }
+
+    public func recordQQGroupInteraction() {
+        dismissQQGroupHomeNudge()
     }
 
     public func clearError() {
@@ -342,6 +369,7 @@ public final class CastCoordinator {
                 rebuildDeviceList(from: [makeThisDevice(selected: true)] + incoming)
             }
             hasScheduledColdDiscoveryRetry = false
+            hasCompletedDiscovery = true
             // Clear stale discovery errors once a scan succeeds.
             if case .openLocalNetworkSettings = errorNotice?.action {
                 errorNotice = nil
@@ -1200,6 +1228,7 @@ public final class CastCoordinator {
                     return
                 }
                 self.engineStats = stats
+                self.castSuccessCount = self.preferences.incrementCastSuccessCount()
                 self.clearTransientCastErrorIfNeeded()
                 self.applyReceiverStats(stats.receivers)
                 for ip in speakerIds {
