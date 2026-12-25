@@ -103,6 +103,20 @@ class MediaProjectionBackend internal constructor(
         return switched
     }
 
+    override fun rebuildCapture(uid: Int, keepLocalOutput: Boolean): AudioCaptureBackend.StartResult {
+        val targetUid = if (uid >= 0) uid else currentUid
+        if (targetUid < 0) {
+            return AudioCaptureBackend.StartResult.Failed("UID 无效，无法重建捕获")
+        }
+        stopCaptureLoopOnly()
+        return startInternal(
+            uid = targetUid,
+            keepLocalOutput = keepLocalOutput,
+            isHotSwitch = true,
+            actionLabel = "auto_rebuild",
+        )
+    }
+
     override fun stop() {
         active.set(false)
         stopCaptureLoopOnly()
@@ -158,6 +172,7 @@ class MediaProjectionBackend internal constructor(
         uid: Int,
         keepLocalOutput: Boolean,
         isHotSwitch: Boolean,
+        actionLabel: String = if (isHotSwitch) "hot_switch" else "start",
     ): AudioCaptureBackend.StartResult {
         if (uid < 0) {
             return AudioCaptureBackend.StartResult.Failed("UID 无效，拒绝开始捕获")
@@ -220,7 +235,7 @@ class MediaProjectionBackend internal constructor(
         val status = "AudioPlaybackCapture 已开始（uid=$uid, state=$recState）"
         AppLog.i(
             TAG,
-            "MP_CAPTURE_DIAG action=${if (isHotSwitch) "hot_switch" else "start"} " +
+            "MP_CAPTURE_DIAG action=$actionLabel " +
                 "uid=$uid keepLocal=$keepLocalOutput attempts=$attempts " +
                 "state=${initializedRec.state} recState=$recState " +
                 "bufBytes=$bufBytes minBuf=$minBuf bufFrames=${initializedRec.bufferSizeInFrames} " +

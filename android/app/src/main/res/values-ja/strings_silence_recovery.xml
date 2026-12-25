@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="silence_recovery_seamless_title">シームレスモードで音声が取得できません</string>
+    <string name="silence_recovery_seamless_body">一部端末のシームレスループバックでは無音（peak=0）が続くことがあります。互換モードに切り替えてキャストを続行できます。</string>
+    <string name="silence_recovery_action_switch_compat">互換モードに切替</string>
+
+    <string name="silence_recovery_compat_rebuilding_title">無音を検出 — 音声取得を再構築中</string>
+    <string name="silence_recovery_compat_rebuilding_body">スピーカー接続を維持したまま自動復旧（%1$d/%2$d 回目）を試行しています…</string>
+
+    <string name="silence_recovery_compat_disable_mute_title">自動復旧後も音声が出力されません</string>
+    <string name="silence_recovery_compat_disable_mute_body">%1$d 回の自動再構築後も無音のままです。一部端末ではスマホのミュート中に音声取得が止まることがあります。ミュートを解除して再試行してください。</string>
+    <string name="silence_recovery_action_disable_local_mute">スマホのミュートを解除して再試行</string>
+
+    <string name="silence_recovery_compat_reconnect_title">自動復旧後も音声が出力されません</string>
+    <string name="silence_recovery_compat_reconnect_body">%1$d 回の自動再構築後も無音のままです。音楽アプリのハイレゾ/排他出力やバックグラウンド制限を確認するか、再接続をお試しください。</string>
+    <string name="silence_recovery_action_reconnect">再接続</string>
+
+    <string name="silence_recovery_toast_switched_compat">互換モードに切り替えました。キャストを再開しています…</string>
+    <string name="silence_recovery_toast_local_mute_disabled">スマホのミュートを解除しました。音声取得を再構築しています…</string>
+    <string name="silence_recovery_toast_reconnecting">スピーカーへ再接続しています…</string>
+    <string name="silence_recovery_dismiss_cd">無音復旧ガイドを閉じる</string>
+</resources>

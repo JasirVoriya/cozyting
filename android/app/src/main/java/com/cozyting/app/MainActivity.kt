@@ -57,6 +57,7 @@ import com.cozyting.app.capture.LaunchableAppCatalog
 import com.cozyting.app.capture.ManualSourceSwitchPolicy
 import com.cozyting.app.capture.PrefsTargetAppStore
 import com.cozyting.app.capture.ShellAuthMethod
+import com.cozyting.app.capture.SilenceRecoverySnapshot
 import com.cozyting.app.capture.TargetAppSelection
 import com.cozyting.app.capture.shell.PairingNotificationGuide
 import com.cozyting.app.capture.shell.ShizukuAuthClient
@@ -88,6 +89,7 @@ import com.cozyting.app.ui.NowPlayingCardController
 import com.cozyting.app.ui.PrefsCastSettingsStore
 import com.cozyting.app.ui.QqGroupDialogController
 import com.cozyting.app.ui.QqGroupNudgePolicy
+import com.cozyting.app.ui.SilenceRecoveryBannerController
 import com.cozyting.app.ui.ThemeMode
 import com.cozyting.app.ui.UiComponents
 import com.cozyting.app.ui.UiIconCache
@@ -249,6 +251,8 @@ class MainActivity : Activity() {
     private lateinit var statusDot: View
     private lateinit var statusLine: TextView
     private lateinit var statusHelpLink: TextView
+    private var silenceRecoveryBanner: SilenceRecoveryBannerController? = null
+    private var pendingCompatFallbackSpeakers: Set<String>? = null
     private var qsTileTipBanner: LinearLayout? = null
     private var qqGroupNudgeBanner: LinearLayout? = null
     private var quickTileDialog: Dialog? = null
@@ -495,6 +499,7 @@ class MainActivity : Activity() {
         refreshTargetFromStore()
         VolumeSafetyGuard.syncToNative(settingsStore.volumeGuardPolicy())
         syncCastStateFromService(forceSyncRoute = true)
+        refreshSilenceRecoveryBannerUi()
         updateLatencyCapsuleUi()
         refreshUpdateUi()
         refreshQsTileTipUi()
@@ -526,10 +531,23 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         suppressNextResumeAutoDiscover = true
         if (requestCode != REQ_PERMS) return
+        var recordAudioGranted = false
         permissions.forEachIndexed { i, p ->
             val ok = grantResults.getOrNull(i) == PackageManager.PERMISSION_GRANTED
-            if (p == Manifest.permission.RECORD_AUDIO && !ok) {
-                showActionAlert(getString(R.string.main_err_record_audio_denied))
+            if (p == Manifest.permission.RECORD_AUDIO) {
+                if (ok) {
+                    recordAudioGranted = true
+                } else {
+                    pendingCompatFallbackSpeakers = null
+                    showActionAlert(getString(R.string.main_err_record_audio_denied))
+                }
+            }
+        }
+        if (recordAudioGranted) {
+            val pending = pendingCompatFallbackSpeakers
+            pendingCompatFallbackSpeakers = null
+            if (!pending.isNullOrEmpty() && !CastService.running.get()) {
+                retrySpeakersAfterModeChange(pending)
             }
         }
     }
@@ -1522,6 +1540,18 @@ class MainActivity : Activity() {
             addView(statusMsgRow)
             addView(statusHelpLink)
         }
+        val recoveryBanner = SilenceRecoveryBannerController(
+            context = this,
+            palette = palette,
+            compact = false,
+            onSwitchToCompatibility = { handleSilenceSwitchToCompatibilityMode() },
+            onDisableLocalMute = { handleSilenceDisableLocalMute() },
+            onReconnect = { handleSilenceReconnectCast() },
+        )
+        silenceRecoveryBanner = recoveryBanner
+        mainCard.addView(recoveryBanner.rootView)
+        refreshSilenceRecoveryBannerUi()
+
         mainCard.addView(statusBanner)
         applyStatusBannerUi()
 
@@ -2743,6 +2773,65 @@ class MainActivity : Activity() {
         return requireNotNull(wirelessPromptDialog)
     }
 
+    private fun refreshSilenceRecoveryBannerUi() {
+        val isCasting = CastService.running.get() && !stopRequested
+        silenceRecoveryBanner?.render(isCasting = isCasting, state = CastService.silenceRecoveryState)
+    }
+
+    internal fun handleSilenceSwitchToCompatibilityMode() {
+        val targetSpeakers = CastService.activeReceiverIps().ifEmpty { routeState.selectedSpeakerIds }
+        settingsStore.captureEngineMode = CaptureEngineMode.STANDARD
+        AppLog.i(CastService.TAG, "SILENCE_RECOVERY action=user_switch_compat speakers=${targetSpeakers.size}")
+        castRequested = false
+        stopRequested = false
+        wasServiceRunning = false
+        pendingStart = null
+        CastService.silenceRecoveryState = SilenceRecoverySnapshot()
+        stopCast(CastService.STOP_SOURCE_MAIN_UI)
+        refreshTargetFromStore()
+        refreshSilenceRecoveryBannerUi()
+        if (targetSpeakers.isNotEmpty()) {
+            val needRecordPerm = settingsStore.sourceMode != "silent" &&
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+            if (needRecordPerm) {
+                pendingCompatFallbackSpeakers = targetSpeakers
+            }
+            retrySpeakersAfterModeChange(targetSpeakers)
+            if (lastStatusKind == StatusBannerKind.HIDDEN) {
+                showTransientStatus(getString(R.string.silence_recovery_toast_switched_compat), durationMs = 3500L)
+            }
+        } else {
+            showTransientStatus(getString(R.string.main_status_switched_standard), durationMs = 3000L)
+        }
+    }
+
+    internal fun handleSilenceDisableLocalMute() {
+        settingsStore.keepLocalOutput = true
+        AppLog.i(CastService.TAG, "SILENCE_RECOVERY action=user_disable_local_mute")
+        CastService.silenceRecoveryState = SilenceRecoverySnapshot()
+        refreshSilenceRecoveryBannerUi()
+        service(CastService.ACTION_DISABLE_LOCAL_MUTE)
+        showTransientStatus(getString(R.string.silence_recovery_toast_local_mute_disabled), durationMs = 3500L)
+    }
+
+    internal fun handleSilenceReconnectCast() {
+        val targetSpeakers = CastService.activeReceiverIps().ifEmpty { routeState.selectedSpeakerIds }
+        AppLog.i(CastService.TAG, "SILENCE_RECOVERY action=user_reconnect speakers=${targetSpeakers.size}")
+        castRequested = false
+        stopRequested = false
+        wasServiceRunning = false
+        pendingStart = null
+        CastService.silenceRecoveryState = SilenceRecoverySnapshot()
+        stopCast(CastService.STOP_SOURCE_MAIN_UI)
+        refreshSilenceRecoveryBannerUi()
+        if (targetSpeakers.isNotEmpty()) {
+            retrySpeakersAfterModeChange(targetSpeakers)
+            if (lastStatusKind == StatusBannerKind.HIDDEN) {
+                showTransientStatus(getString(R.string.silence_recovery_toast_reconnecting), durationMs = 3000L)
+            }
+        }
+    }
+
     private fun retrySpeakersAfterModeChange(speakerIds: Set<String>) {
         var next = routeState
         speakerIds.forEach { ip ->
@@ -3030,9 +3119,11 @@ class MainActivity : Activity() {
             CastService.consumeHotSwitchFeedback()?.let { feedback ->
                 showTransientStatus(feedback, durationMs = 3000L)
             }
+            refreshSilenceRecoveryBannerUi()
         } else {
             val stoppedFromRunning = wasServiceRunning
             wasServiceRunning = false
+            refreshSilenceRecoveryBannerUi()
             val failMsg = CastService.lastFailMessage
             if (failMsg.isNotBlank()) {
                 castRequested = false
@@ -3893,6 +3984,7 @@ class MainActivity : Activity() {
         CastService.setActiveReceiverIps(if (previewCasting) previewSelectedSpeakerIds else emptySet())
         CastService.lastFailMessage = ""
         CastService.lastStats = previewStats?.toString().orEmpty()
+        CastService.silenceRecoveryState = SilenceRecoverySnapshot()
         nowPlaying = previewNowPlaying
         nowPlayingUpdatedAtMs = System.currentTimeMillis()
         var nextRoute = CastRouteSelection.initial(previewDevices)

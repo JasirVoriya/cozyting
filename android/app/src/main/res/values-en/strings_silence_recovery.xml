@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="silence_recovery_seamless_title">No audio captured in Seamless mode</string>
+    <string name="silence_recovery_seamless_body">Some ROMs output silence (peak=0) in Seamless loopback mode. Switch to Compatibility mode to continue casting.</string>
+    <string name="silence_recovery_action_switch_compat">Switch to Compatibility Mode</string>
+
+    <string name="silence_recovery_compat_rebuilding_title">Silence detected — rebuilding audio capture</string>
+    <string name="silence_recovery_compat_rebuilding_body">Keeping speakers connected while attempting auto-recovery (%1$d/%2$d)…</string>
+
+    <string name="silence_recovery_compat_disable_mute_title">Still no audio after auto-recovery</string>
+    <string name="silence_recovery_compat_disable_mute_body">Audio stayed silent after %1$d auto-rebuilds. Some devices silence capture while phone mute is on — turn off phone mute and retry.</string>
+    <string name="silence_recovery_action_disable_local_mute">Turn Off Phone Mute &amp; Retry</string>
+
+    <string name="silence_recovery_compat_reconnect_title">Still no audio after auto-recovery</string>
+    <string name="silence_recovery_compat_reconnect_body">Audio stayed silent after %1$d auto-rebuilds. Check Hi-Res/exclusive output or background limits in your music app, or reconnect.</string>
+    <string name="silence_recovery_action_reconnect">Reconnect</string>
+
+    <string name="silence_recovery_toast_switched_compat">Switched to Compatibility mode, restarting cast…</string>
+    <string name="silence_recovery_toast_local_mute_disabled">Phone mute turned off (keep phone sound on), rebuilding audio capture…</string>
+    <string name="silence_recovery_toast_reconnecting">Reconnecting speakers…</string>
+    <string name="silence_recovery_dismiss_cd">Dismiss silence recovery notice</string>
+</resources>

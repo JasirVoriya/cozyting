@@ -57,6 +57,7 @@ import com.cozyting.app.capture.ManualSourceSwitchPolicy
 import com.cozyting.app.capture.PackageIdentityLookup
 import com.cozyting.app.capture.PrefsTargetAppStore
 import com.cozyting.app.capture.ShellAuthMethod
+import com.cozyting.app.capture.SilenceRecoverySnapshot
 import com.cozyting.app.capture.TargetAppSelection
 import com.cozyting.app.capture.shell.PairingNotificationGuide
 import com.cozyting.app.capture.shell.ShizukuAuthClient
@@ -78,6 +79,7 @@ import com.cozyting.app.ui.HardwareVolumeKeyController
 import com.cozyting.app.ui.NowPlayingCardController
 import com.cozyting.app.ui.PrefsCastSettingsStore
 import com.cozyting.app.ui.SharedUidConsentDialog
+import com.cozyting.app.ui.SilenceRecoveryBannerController
 import com.cozyting.app.ui.UiComponents
 import com.cozyting.app.ui.UiIconCache
 import com.cozyting.app.ui.UiPalette
@@ -177,6 +179,7 @@ class QuickCastPanelActivity : Activity() {
     private lateinit var deviceList: LinearLayout
     private lateinit var alertBanner: LinearLayout
     private lateinit var alertText: TextView
+    private var silenceRecoveryBanner: SilenceRecoveryBannerController? = null
     private var currentViewportBudget: PanelViewportBudget? = null
     private var currentWholeCardScroll: Boolean? = null
     private var lastInsetHorizontalPx: Int = 0
@@ -290,6 +293,7 @@ class QuickCastPanelActivity : Activity() {
             if (lastRenderedGlobalWireless != isGlobalWirelessDisplay()) {
                 renderAudioSourceSection()
             }
+            refreshSilenceRecoveryBannerUi()
             val stats = runCatching { JSONObject(CastService.lastStats) }.getOrNull()
             updateLatencyAndSubtitleIndicators(stats)
             if (::nowPlayingCard.isInitialized) {
@@ -362,6 +366,7 @@ class QuickCastPanelActivity : Activity() {
         bindNowPlaying()
         renderAudioSourceSection()
         renderDevices()
+        refreshSilenceRecoveryBannerUi()
     }
 
     override fun onPause() {
@@ -855,6 +860,15 @@ class QuickCastPanelActivity : Activity() {
             overScrollMode = View.OVER_SCROLL_NEVER
         }
 
+        silenceRecoveryBanner = SilenceRecoveryBannerController(
+            context = this,
+            palette = palette,
+            compact = true,
+            onSwitchToCompatibility = { handleSilenceSwitchToCompatibilityMode() },
+            onDisableLocalMute = { handleSilenceDisableLocalMute() },
+            onReconnect = { handleSilenceReconnectCast() },
+        )
+
         // 按需轻量提示条
         alertBanner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -950,6 +964,7 @@ class QuickCastPanelActivity : Activity() {
         detachFromParent(deviceList)
         detachFromParent(deviceListScrollView)
         detachFromParent(cardScrollView)
+        silenceRecoveryBanner?.rootView?.let { detachFromParent(it) }
         detachFromParent(alertBanner)
 
         if (wholeCardScroll) {
@@ -966,6 +981,7 @@ class QuickCastPanelActivity : Activity() {
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                     ),
                 )
+                silenceRecoveryBanner?.rootView?.let { addView(it) }
                 addView(alertBanner)
             }
             cardScrollView.removeAllViews()
@@ -1013,6 +1029,7 @@ class QuickCastPanelActivity : Activity() {
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                     ),
                 )
+                silenceRecoveryBanner?.rootView?.let { addView(it) }
                 addView(alertBanner)
             }
             cardView.addView(
@@ -1982,6 +1999,64 @@ class QuickCastPanelActivity : Activity() {
         }
     }
 
+    private fun refreshSilenceRecoveryBannerUi() {
+        val isCasting = CastService.running.get() && !stopRequested
+        silenceRecoveryBanner?.render(isCasting = isCasting, state = CastService.silenceRecoveryState)
+    }
+
+    private fun handleSilenceSwitchToCompatibilityMode() {
+        val targetSpeakers = CastService.activeReceiverIps().ifEmpty { routeState.selectedSpeakerIds }
+        settingsStore.captureEngineMode = CaptureEngineMode.STANDARD
+        AppLog.i(CastService.TAG, "SILENCE_RECOVERY action=user_switch_compat source=quick_panel speakers=${targetSpeakers.size}")
+        CastService.silenceRecoveryState = SilenceRecoverySnapshot()
+        stopCast()
+        stopRequested = false
+        renderAudioSourceSection()
+        refreshSilenceRecoveryBannerUi()
+        if (targetSpeakers.isNotEmpty()) {
+            var next = routeState
+            targetSpeakers.forEach { ip ->
+                next = CastRouteSelection.setSpeakerChecked(next, ip, true).state
+            }
+            routeState = next
+            rememberSelectedSpeakers(next.selectedSpeakerIds)
+            renderDevices()
+            showAlert(getString(R.string.silence_recovery_toast_switched_compat), isInfo = true)
+            startCastTo(targetSpeakers)
+        } else {
+            showAlert(getString(R.string.main_status_switched_standard), isInfo = true)
+        }
+    }
+
+    private fun handleSilenceDisableLocalMute() {
+        settingsStore.keepLocalOutput = true
+        AppLog.i(CastService.TAG, "SILENCE_RECOVERY action=user_disable_local_mute source=quick_panel")
+        CastService.silenceRecoveryState = SilenceRecoverySnapshot()
+        refreshSilenceRecoveryBannerUi()
+        startService(Intent(this, CastService::class.java).setAction(CastService.ACTION_DISABLE_LOCAL_MUTE))
+        showAlert(getString(R.string.silence_recovery_toast_local_mute_disabled), isInfo = true)
+    }
+
+    private fun handleSilenceReconnectCast() {
+        val targetSpeakers = CastService.activeReceiverIps().ifEmpty { routeState.selectedSpeakerIds }
+        AppLog.i(CastService.TAG, "SILENCE_RECOVERY action=user_reconnect source=quick_panel speakers=${targetSpeakers.size}")
+        CastService.silenceRecoveryState = SilenceRecoverySnapshot()
+        stopCast()
+        stopRequested = false
+        refreshSilenceRecoveryBannerUi()
+        if (targetSpeakers.isNotEmpty()) {
+            var next = routeState
+            targetSpeakers.forEach { ip ->
+                next = CastRouteSelection.setSpeakerChecked(next, ip, true).state
+            }
+            routeState = next
+            rememberSelectedSpeakers(next.selectedSpeakerIds)
+            renderDevices()
+            showAlert(getString(R.string.silence_recovery_toast_reconnecting), isInfo = true)
+            startCastTo(targetSpeakers)
+        }
+    }
+
     private fun stopCast() {
         castRequested = false
         stopRequested = true
@@ -2342,6 +2417,7 @@ class QuickCastPanelActivity : Activity() {
         CastService.running.set(previewCasting)
         CastService.lastFailMessage = ""
         CastService.lastStats = previewStats?.toString().orEmpty()
+        CastService.silenceRecoveryState = SilenceRecoverySnapshot()
         buildUi()
         volumeBar.progress = masterVolume
         applyMasterVolumeVisual(masterVolume)
