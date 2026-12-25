@@ -54,19 +54,36 @@ pub fn startup_runway_aus_for_delay_ms(delay_ms: i32) -> usize {
 }
 
 /// 端到端估计（捕获戳 → 协议播放点）。任一前置条件不满足则 `None`（UI 显示 —）。
-pub fn capture_to_play_est_ms(time_offset_us: i64, pts_us: i64, capture_us: i64) -> Option<i64> {
-    if time_offset_us <= 0 || capture_us <= 0 {
+///
+/// `time_offset_us` 为有符号微秒偏移（运行期重锚 `now - send_pos + delay_us` 合法可为 `0` 或负数），
+/// 因此用 `Option<i64>` 显式区分「未初始化」与「有效符号值」。
+pub fn capture_to_play_est_ms(
+    time_offset_us: Option<i64>,
+    pts_us: i64,
+    capture_us: i64,
+) -> Option<i64> {
+    let offset = time_offset_us?;
+    if capture_us <= 0 {
         return None;
     }
-    Some((time_offset_us + pts_us - capture_us) / 1000)
+    let delta_us = i128::from(offset) + i128::from(pts_us) - i128::from(capture_us);
+    i64::try_from(delta_us / 1000).ok()
 }
 
 /// 相对墙钟的播放超前量。无 TIME_OFFSET 时 `None`。
-pub fn schedule_ahead_ms(time_offset_us: i64, pts_us: i64, now_us: i64) -> Option<i64> {
-    if time_offset_us <= 0 || now_us <= 0 {
+///
+/// `time_offset_us` 为有符号微秒偏移，用 `Option<i64>` 显式区分未初始化与合法的 `<= 0` 值。
+pub fn schedule_ahead_ms(
+    time_offset_us: Option<i64>,
+    pts_us: i64,
+    now_us: i64,
+) -> Option<i64> {
+    let offset = time_offset_us?;
+    if now_us <= 0 {
         return None;
     }
-    Some((time_offset_us + pts_us - now_us) / 1000)
+    let delta_us = i128::from(offset) + i128::from(pts_us) - i128::from(now_us);
+    i64::try_from(delta_us / 1000).ok()
 }
 
 /// 将可选毫秒格式化为诊断字符串；缺失为 "—"。
@@ -130,24 +147,51 @@ mod tests {
     #[test]
     fn e2e_uses_offset_pts_and_capture() {
         // TIME_OFFSET=2_000_000, pts=0, capture=1_000_000 → 1000ms
-        assert_eq!(capture_to_play_est_ms(2_000_000, 0, 1_000_000), Some(1000));
+        assert_eq!(capture_to_play_est_ms(Some(2_000_000), 0, 1_000_000), Some(1000));
         // 含内容龄：capture 更早 → 更大
-        assert_eq!(capture_to_play_est_ms(2_000_000, 0, 500_000), Some(1500));
+        assert_eq!(capture_to_play_est_ms(Some(2_000_000), 0, 500_000), Some(1500));
         // 含 PTS 推进
-        assert_eq!(capture_to_play_est_ms(2_000_000, 21333, 1_000_000), Some(1021));
+        assert_eq!(capture_to_play_est_ms(Some(2_000_000), 21333, 1_000_000), Some(1021));
     }
 
     #[test]
     fn e2e_unknown_when_missing_offset_or_capture() {
-        assert_eq!(capture_to_play_est_ms(0, 0, 1_000_000), None);
-        assert_eq!(capture_to_play_est_ms(2_000_000, 0, 0), None);
-        assert_eq!(capture_to_play_est_ms(-1, 0, 1), None);
+        assert_eq!(capture_to_play_est_ms(None, 0, 1_000_000), None);
+        assert_eq!(capture_to_play_est_ms(Some(2_000_000), 0, 0), None);
+        assert_eq!(capture_to_play_est_ms(Some(-587_009), 3_837_009, 0), None);
+        assert_eq!(capture_to_play_est_ms(Some(-587_009), 3_837_009, -1), None);
+    }
+
+    #[test]
+    fn e2e_and_schedule_ahead_accept_zero_and_negative_time_offset() {
+        // 合法的 TIME_OFFSET == 0（如 now=3_000_000, send_pos=3_250_000, delay=250_000）
+        assert_eq!(capture_to_play_est_ms(Some(0), 3_250_000, 2_980_000), Some(270));
+        assert_eq!(schedule_ahead_ms(Some(0), 3_250_000, 3_000_000), Some(250));
+
+        // 复现 #107：运行期 set_delay 重锚后出现合法负值 TIME_OFFSET = -587_009
+        // now=3_000_000, send_pos=3_837_009, delay=250_000 → offset=-587_009
+        let e2e = capture_to_play_est_ms(Some(-587_009), 3_837_009, 2_980_000);
+        let ahead = schedule_ahead_ms(Some(-587_009), 3_837_009, 3_000_000);
+        assert_eq!(e2e, Some(270));
+        assert_eq!(ahead, Some(250));
+        assert_eq!(
+            resolve_receiver_ui_state("streaming", e2e, None),
+            (UiReceiverState::Streaming, Some(270))
+        );
+
+        // 真正未初始化（None）仍返回 None 并回退到 Connecting
+        assert_eq!(schedule_ahead_ms(None, 3_837_009, 3_000_000), None);
+        assert_eq!(
+            resolve_receiver_ui_state("streaming", capture_to_play_est_ms(None, 3_837_009, 2_980_000), None),
+            (UiReceiverState::Connecting, None)
+        );
     }
 
     #[test]
     fn schedule_ahead_and_dash() {
-        assert_eq!(schedule_ahead_ms(2_000_000, 0, 1_200_000), Some(800));
-        assert_eq!(schedule_ahead_ms(0, 0, 1_000_000), None);
+        assert_eq!(schedule_ahead_ms(Some(2_000_000), 0, 1_200_000), Some(800));
+        assert_eq!(schedule_ahead_ms(None, 0, 1_000_000), None);
+        assert_eq!(schedule_ahead_ms(Some(2_000_000), 0, 0), None);
         assert_eq!(format_ms_or_dash(Some(850)), "850");
         assert_eq!(format_ms_or_dash(None), "—");
         // 禁止把未知显示成 0
