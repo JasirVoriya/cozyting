@@ -1,90 +1,98 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-25T11:48:24Z",
+  "generated_at": "2026-12-26T06:29:57Z",
   "repo": "JasirVoriya/cozyting",
   "channels": {
     "stable": {
-      "tag": "v0.9.15",
-      "version": "0.9.15",
+      "tag": "v0.9.16",
+      "version": "0.9.16",
       "prerelease": false,
-      "published_at": "2026-12-25T11:48:22Z",
-      "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.15",
-      "notes": "> 正式版（Stable Release）：Android 无感采集新增 Shizuku / Root 授权方式，悬浮控制卡支持快捷切换音源与横屏滚动适配，新增六大主流国产 ROM 后台保活一键跳转引导与静音异常自动恢复/一键回退兼容模式；同步修复负值时钟偏移、短时网络抖动误断连、卡顿恢复延迟累积及局域网设备发现等多项稳定性问题，并接入官方 QQ 交流群与 macOS DMG 自动化发布链路。纯局域网运行，零云端、零账号、零遥测。\n\n### Added\n- **Android 无感采集支持 Shizuku 与 Root 授权**：\n  - 在现有无线调试方案之外，新增 Shizuku 与 Root（`su`）两种授权路径，减少部分机型切换 Wi-Fi 或熄屏后无线调试断开带来的重复配对成本，并保持纯本地回环与严禁退化全局/麦克风采集的安全边界；同步补齐 Shizuku Binder 注册以保障授权稳定建连。\n- **悬浮控制卡新增快捷音源切换器**：\n  - 在系统控制中心拉起的悬浮控制卡中可直接切换常用或正在播放的音乐应用，无需返回主界面重新挑选音源。\n- **Android 分 ROM 后台保活一键跳转引导**：\n  - 纯本地识别 OriginOS / FuntouchOS、ColorOS / OxygenOS / realme UI、HyperOS / MIUI、EMUI / HarmonyOS、MagicOS 与 Flyme 等主流系统，在设置页及后台断连提示中提供对应 ROM 的保活清单与一键直达系统设置入口（无法直达时自动回退系统电池优化或应用详情页）。\n- **Android 静音异常诊断、自动重建与一键回退兼容模式**：\n  - 采集持续静音（连续 `peak=0`）时提供针对性诊断与原因提示：兼容模式下自动尝试一次关闭本机静音并重建采集管线，无感模式下提供一键回退至兼容模式的快捷操作；发生音频采集底层读取失败时及时提示并停止异常会话。\n- **官方 QQ 交流群入口与场景化引导（Android & macOS 双端、官网与文档）**：\n  - 官网、多语 README 以及 Android / macOS 客户端关于与设置页接入官方 QQ 交流群 `1135143212`，并在空白扫描、兼容排查等关键场景提供低干扰加群交流入口。\n- **macOS DMG 自动化发布与边缘分发**：\n  - 发版流水线新增 Apple Silicon macOS DMG 自动构建打包及 Cloudflare R2 同步分发能力，提升国内下载可达性。\n\n### Fixed\n- **修复负值时钟偏移导致延迟显示为空及重连状态异常**：\n  - 解除核心时钟偏移初始化对非负值的隐式假设，避免音箱返回负值或零值 `TIME_OFFSET` 时造成延迟统计为空或播放状态卡滞。\n- **放宽控制通道心跳超时，减少音箱短抖动误断连**：\n  - 控制通道读超时接入配置并默认由 15 秒放宽至 30 秒，降低局域网短暂波动或音箱短时无响应导致的误断连。\n- **修复卡顿恢复后的延迟累积与瞬态重连状态抖动**：\n  - 卡顿恢复后重新锚定播放节拍并清理积压的过期音频帧，避免延迟越积越大；优化瞬态重连期间的状态展示与低延迟 Wi-Fi 锁策略，减少熄屏/弱网波动。\n- **增强局域网音箱发现与无线调试连接稳定性**：\n  - 组播发现显式绑定当前 Wi-Fi 网卡、更新 Android 局域网地址获取逻辑并在手动刷新时主动探测已缓存音箱；无线调试连接支持按本地候选地址逐个回退尝试，并细分 TLS 证书失效场景给出重新配对引导。\n- **改善兼容模式停止误判与常用音源识别**：\n  - 修复主动停止投送时误报投屏授权被系统撤销的问题；支持识别番茄小说 Google Play 版为默认音频源；优化选定应用时自动恢复单应用隔离并明确全局媒体捕获范围提示。\n- **修复悬浮控制卡横屏高度溢出**：\n  - 限制悬浮控制卡在横屏/小屏下的最大高度并启用纵向滚动，确保音箱列表与音量滑块完整可操作。\n- **增强握手失败诊断信息**：\n  - 在 `0x0028` 鉴权挑战失败时补充更完整的脱敏载荷诊断日志，便于社区排查新机型协议差异。\n\n### Changed\n- **补齐实测机型兼容矩阵与 MiPlay 硬件边界说明**：\n  - 补充 6 款社区实测 Android 机型的兼容状态、实测边界与 ROM 变通方案，并明确官方 MiPlay 硬件接收端支持范围及 Android 兼容容器相关提示。",
+      "published_at": "2026-12-26T06:29:55Z",
+      "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.16",
+      "notes": "> 正式版（Stable Release）：修复日常切应用、回桌面与锁屏瞬间的卡顿和声音变形问题，增强触屏音箱等 Android 底座小爱音箱的局域网 mDNS 发现兼容性，并升级 Android 反馈日志的脱敏设置快照与保尾截断机制以提升问题定位效率。纯局域网运行，零云端、零账号、零遥测。\n\n### Added\n- **增强 Android 反馈日志与诊断快照（#157）**：\n  - 反馈附件头部新增脱敏 App 设置与运行态快照（不含 SSID、MAC、IP 或账号等个人隐私信息）；\n  - 日志截断改为固定保留头部诊断快照与最新尾部日志，并补齐活跃投送期间的节流生命周期与卡顿打点，大幅提升社区问题定位效率。\n\n### Fixed\n- **修复切应用 / 回桌面 / 锁屏瞬间卡顿与声音变形（#153，修复 #152 / #154）**：\n  - 放宽核心发送节拍重锚与过期积压裁剪对短时线程调度抖动的敏感阈值，让日常切屏引起的短时抖动由播放缓冲平滑吸收，不再误丢帧或冲刷缓冲，同时保留真实长时间卡顿后的重锚与防延迟累积能力。\n- **修复触屏音箱等 Android 底座小爱音箱局域网发现兼容问题（#156）**：\n  - 补齐 `224.0.0.251:5353` 多播监听、修正 RFC 6762 标准查询标志、支持收到 `PTR` 后自动追查 `SRV`/`TXT`/`A` 并跨包合并解析，提升 Redmi 小爱触屏音箱 8（`X08C`）等触屏设备的局域网发现能力（已通过离线多包协议单测，待真机实测确认）。",
       "android": {
         "min_sdk": 29,
         "assets": [
           {
             "abi": "arm64-v8a",
-            "name": "cozyting-v0.9.15-arm64-v8a.apk",
-            "download_url": "https://github.com/JasirVoriya/cozyting/releases/download/v0.9.15/cozyting-v0.9.15-arm64-v8a.apk",
-            "size_bytes": 3436057,
-            "sha256": "fc23f2db1ca1c530b0f59b43d3b07e4308b734aaf7c63a4ec7a77fed06620945",
+            "name": "cozyting-v0.9.16-arm64-v8a.apk",
+            "download_url": "https://github.com/JasirVoriya/cozyting/releases/download/v0.9.16/cozyting-v0.9.16-arm64-v8a.apk",
+            "size_bytes": 3493937,
+            "sha256": "7e806b0560afe103cf8ac9e1f61c3667d5b445e9c462595a239f5ffd228ba4c1",
             "signed": true
           }
         ]
       },
       "macos": {
         "min_os": "14.2",
-        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.15",
+        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.16",
         "assets": [
           {
             "arch": "arm64",
-            "name": "cozyting-v0.9.15-macos-arm64-adhoc.dmg",
-            "download_url": "https://github.com/JasirVoriya/cozyting/releases/download/v0.9.15/cozyting-v0.9.15-macos-arm64-adhoc.dmg",
-            "size_bytes": 4568386,
-            "sha256": "145e5e46e10814bef434810739a80bf50176a427bd53b2fdef81415e70fd4f76",
+            "name": "cozyting-v0.9.16-macos-arm64-adhoc.dmg",
+            "download_url": "https://github.com/JasirVoriya/cozyting/releases/download/v0.9.16/cozyting-v0.9.16-macos-arm64-adhoc.dmg",
+            "size_bytes": 4589240,
+            "sha256": "05f6cddc529f26928ad586e665228f0634bb01b719ad4b15bc91ed0b84f1ae41",
             "signed": true
           }
         ]
       },
       "ios": {
         "min_os": "16.0",
-        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.15",
+        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.16",
         "app_store_url": ""
       }
     },
     "prerelease": {
-      "tag": "v0.9.15",
-      "version": "0.9.15",
+      "tag": "v0.9.16",
+      "version": "0.9.16",
       "prerelease": false,
-      "published_at": "2026-12-25T11:48:22Z",
-      "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.15",
-      "notes": "> 正式版（Stable Release）：Android 无感采集新增 Shizuku / Root 授权方式，悬浮控制卡支持快捷切换音源与横屏滚动适配，新增六大主流国产 ROM 后台保活一键跳转引导与静音异常自动恢复/一键回退兼容模式；同步修复负值时钟偏移、短时网络抖动误断连、卡顿恢复延迟累积及局域网设备发现等多项稳定性问题，并接入官方 QQ 交流群与 macOS DMG 自动化发布链路。纯局域网运行，零云端、零账号、零遥测。\n\n### Added\n- **Android 无感采集支持 Shizuku 与 Root 授权**：\n  - 在现有无线调试方案之外，新增 Shizuku 与 Root（`su`）两种授权路径，减少部分机型切换 Wi-Fi 或熄屏后无线调试断开带来的重复配对成本，并保持纯本地回环与严禁退化全局/麦克风采集的安全边界；同步补齐 Shizuku Binder 注册以保障授权稳定建连。\n- **悬浮控制卡新增快捷音源切换器**：\n  - 在系统控制中心拉起的悬浮控制卡中可直接切换常用或正在播放的音乐应用，无需返回主界面重新挑选音源。\n- **Android 分 ROM 后台保活一键跳转引导**：\n  - 纯本地识别 OriginOS / FuntouchOS、ColorOS / OxygenOS / realme UI、HyperOS / MIUI、EMUI / HarmonyOS、MagicOS 与 Flyme 等主流系统，在设置页及后台断连提示中提供对应 ROM 的保活清单与一键直达系统设置入口（无法直达时自动回退系统电池优化或应用详情页）。\n- **Android 静音异常诊断、自动重建与一键回退兼容模式**：\n  - 采集持续静音（连续 `peak=0`）时提供针对性诊断与原因提示：兼容模式下自动尝试一次关闭本机静音并重建采集管线，无感模式下提供一键回退至兼容模式的快捷操作；发生音频采集底层读取失败时及时提示并停止异常会话。\n- **官方 QQ 交流群入口与场景化引导（Android & macOS 双端、官网与文档）**：\n  - 官网、多语 README 以及 Android / macOS 客户端关于与设置页接入官方 QQ 交流群 `1135143212`，并在空白扫描、兼容排查等关键场景提供低干扰加群交流入口。\n- **macOS DMG 自动化发布与边缘分发**：\n  - 发版流水线新增 Apple Silicon macOS DMG 自动构建打包及 Cloudflare R2 同步分发能力，提升国内下载可达性。\n\n### Fixed\n- **修复负值时钟偏移导致延迟显示为空及重连状态异常**：\n  - 解除核心时钟偏移初始化对非负值的隐式假设，避免音箱返回负值或零值 `TIME_OFFSET` 时造成延迟统计为空或播放状态卡滞。\n- **放宽控制通道心跳超时，减少音箱短抖动误断连**：\n  - 控制通道读超时接入配置并默认由 15 秒放宽至 30 秒，降低局域网短暂波动或音箱短时无响应导致的误断连。\n- **修复卡顿恢复后的延迟累积与瞬态重连状态抖动**：\n  - 卡顿恢复后重新锚定播放节拍并清理积压的过期音频帧，避免延迟越积越大；优化瞬态重连期间的状态展示与低延迟 Wi-Fi 锁策略，减少熄屏/弱网波动。\n- **增强局域网音箱发现与无线调试连接稳定性**：\n  - 组播发现显式绑定当前 Wi-Fi 网卡、更新 Android 局域网地址获取逻辑并在手动刷新时主动探测已缓存音箱；无线调试连接支持按本地候选地址逐个回退尝试，并细分 TLS 证书失效场景给出重新配对引导。\n- **改善兼容模式停止误判与常用音源识别**：\n  - 修复主动停止投送时误报投屏授权被系统撤销的问题；支持识别番茄小说 Google Play 版为默认音频源；优化选定应用时自动恢复单应用隔离并明确全局媒体捕获范围提示。\n- **修复悬浮控制卡横屏高度溢出**：\n  - 限制悬浮控制卡在横屏/小屏下的最大高度并启用纵向滚动，确保音箱列表与音量滑块完整可操作。\n- **增强握手失败诊断信息**：\n  - 在 `0x0028` 鉴权挑战失败时补充更完整的脱敏载荷诊断日志，便于社区排查新机型协议差异。\n\n### Changed\n- **补齐实测机型兼容矩阵与 MiPlay 硬件边界说明**：\n  - 补充 6 款社区实测 Android 机型的兼容状态、实测边界与 ROM 变通方案，并明确官方 MiPlay 硬件接收端支持范围及 Android 兼容容器相关提示。",
+      "published_at": "2026-12-26T06:29:55Z",
+      "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.16",
+      "notes": "> 正式版（Stable Release）：修复日常切应用、回桌面与锁屏瞬间的卡顿和声音变形问题，增强触屏音箱等 Android 底座小爱音箱的局域网 mDNS 发现兼容性，并升级 Android 反馈日志的脱敏设置快照与保尾截断机制以提升问题定位效率。纯局域网运行，零云端、零账号、零遥测。\n\n### Added\n- **增强 Android 反馈日志与诊断快照（#157）**：\n  - 反馈附件头部新增脱敏 App 设置与运行态快照（不含 SSID、MAC、IP 或账号等个人隐私信息）；\n  - 日志截断改为固定保留头部诊断快照与最新尾部日志，并补齐活跃投送期间的节流生命周期与卡顿打点，大幅提升社区问题定位效率。\n\n### Fixed\n- **修复切应用 / 回桌面 / 锁屏瞬间卡顿与声音变形（#153，修复 #152 / #154）**：\n  - 放宽核心发送节拍重锚与过期积压裁剪对短时线程调度抖动的敏感阈值，让日常切屏引起的短时抖动由播放缓冲平滑吸收，不再误丢帧或冲刷缓冲，同时保留真实长时间卡顿后的重锚与防延迟累积能力。\n- **修复触屏音箱等 Android 底座小爱音箱局域网发现兼容问题（#156）**：\n  - 补齐 `224.0.0.251:5353` 多播监听、修正 RFC 6762 标准查询标志、支持收到 `PTR` 后自动追查 `SRV`/`TXT`/`A` 并跨包合并解析，提升 Redmi 小爱触屏音箱 8（`X08C`）等触屏设备的局域网发现能力（已通过离线多包协议单测，待真机实测确认）。",
       "android": {
         "min_sdk": 29,
         "assets": [
           {
             "abi": "arm64-v8a",
-            "name": "cozyting-v0.9.15-arm64-v8a.apk",
-            "download_url": "https://github.com/JasirVoriya/cozyting/releases/download/v0.9.15/cozyting-v0.9.15-arm64-v8a.apk",
-            "size_bytes": 3436057,
-            "sha256": "fc23f2db1ca1c530b0f59b43d3b07e4308b734aaf7c63a4ec7a77fed06620945",
+            "name": "cozyting-v0.9.16-arm64-v8a.apk",
+            "download_url": "https://github.com/JasirVoriya/cozyting/releases/download/v0.9.16/cozyting-v0.9.16-arm64-v8a.apk",
+            "size_bytes": 3493937,
+            "sha256": "7e806b0560afe103cf8ac9e1f61c3667d5b445e9c462595a239f5ffd228ba4c1",
             "signed": true
           }
         ]
       },
       "macos": {
         "min_os": "14.2",
-        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.15",
+        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.16",
         "assets": [
           {
             "arch": "arm64",
-            "name": "cozyting-v0.9.15-macos-arm64-adhoc.dmg",
-            "download_url": "https://github.com/JasirVoriya/cozyting/releases/download/v0.9.15/cozyting-v0.9.15-macos-arm64-adhoc.dmg",
-            "size_bytes": 4568386,
-            "sha256": "145e5e46e10814bef434810739a80bf50176a427bd53b2fdef81415e70fd4f76",
+            "name": "cozyting-v0.9.16-macos-arm64-adhoc.dmg",
+            "download_url": "https://github.com/JasirVoriya/cozyting/releases/download/v0.9.16/cozyting-v0.9.16-macos-arm64-adhoc.dmg",
+            "size_bytes": 4589240,
+            "sha256": "05f6cddc529f26928ad586e665228f0634bb01b719ad4b15bc91ed0b84f1ae41",
             "signed": true
           }
         ]
       },
       "ios": {
         "min_os": "16.0",
-        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.15",
+        "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.16",
         "app_store_url": ""
       }
     }
   },
   "releases": [
+    {
+      "tag": "v0.9.16",
+      "version": "0.9.16",
+      "prerelease": false,
+      "published_at": "2026-12-26T06:29:55Z",
+      "release_url": "https://github.com/JasirVoriya/cozyting/releases/tag/v0.9.16",
+      "notes": "> 正式版（Stable Release）：修复日常切应用、回桌面与锁屏瞬间的卡顿和声音变形问题，增强触屏音箱等 Android 底座小爱音箱的局域网 mDNS 发现兼容性，并升级 Android 反馈日志的脱敏设置快照与保尾截断机制以提升问题定位效率。纯局域网运行，零云端、零账号、零遥测。\n\n### Added\n- **增强 Android 反馈日志与诊断快照（#157）**：\n  - 反馈附件头部新增脱敏 App 设置与运行态快照（不含 SSID、MAC、IP 或账号等个人隐私信息）；\n  - 日志截断改为固定保留头部诊断快照与最新尾部日志，并补齐活跃投送期间的节流生命周期与卡顿打点，大幅提升社区问题定位效率。\n\n### Fixed\n- **修复切应用 / 回桌面 / 锁屏瞬间卡顿与声音变形（#153，修复 #152 / #154）**：\n  - 放宽核心发送节拍重锚与过期积压裁剪对短时线程调度抖动的敏感阈值，让日常切屏引起的短时抖动由播放缓冲平滑吸收，不再误丢帧或冲刷缓冲，同时保留真实长时间卡顿后的重锚与防延迟累积能力。\n- **修复触屏音箱等 Android 底座小爱音箱局域网发现兼容问题（#156）**：\n  - 补齐 `224.0.0.251:5353` 多播监听、修正 RFC 6762 标准查询标志、支持收到 `PTR` 后自动追查 `SRV`/`TXT`/`A` 并跨包合并解析，提升 Redmi 小爱触屏音箱 8（`X08C`）等触屏设备的局域网发现能力（已通过离线多包协议单测，待真机实测确认）。"
+    },
     {
       "tag": "v0.9.15",
       "version": "0.9.15",
