@@ -947,139 +947,34 @@ test("handleGitHubWebhook fans out triage + ops, forwards release_published, and
   assert.equal(forwarded[7].body.untrusted_github_payload.issue.number, 88);
 });
 
-test("classifyGitHubWebhook routes Stage S2 issues.labeled confirmed to qq_dev_brief with strict allowlist and noise guards", () => {
+test("classifyGitHubWebhook does NOT emit qq_dev_brief for issues.labeled confirmed or pull_request opened / ready_for_review", () => {
   const opts = { repo: REPO, allowedUsers: "JasirVoriya", enableIssueTriage: true };
-  const makeLabeledIssue = (overrides = {}) => ({
-    action: "labeled",
-    repository: { full_name: REPO },
-    sender: { login: "cozyting-triage[bot]" },
-    label: { name: "confirmed" },
-    issue: {
-      number: 155,
-      state: "open",
-      title: "[反馈/bug] 小米音箱播放 5 分钟后静音",
-      html_url: "https://github.com/JasirVoriya/cozyting/issues/155",
-      labels: [{ name: "bug" }, { name: "android" }, { name: "confirmed" }],
-    },
-    ...overrides,
-  });
 
-  // 1. Confirmed by cozyting-triage[bot] -> qq_dev_brief S2
-  const byTriage = classifyGitHubWebhook("issues", makeLabeledIssue(), opts);
-  assert.equal(byTriage.action, "dispatch");
-  assert.equal(byTriage.dispatches.length, 1);
-  assert.equal(byTriage.role, "ops");
-  assert.equal(byTriage.route, "qq_dev_brief");
-  assert.equal(byTriage.brief_stage, "confirmed");
-  assert.equal(byTriage.event_key, "issue:155:confirmed");
-  assert.equal(byTriage.subject_key, "qq-brief-issue:155:confirmed");
-  assert.equal(byTriage.number, 155);
-  assert.equal(byTriage.issue_number, 155);
-  assert.equal(byTriage.pr_number, null);
-  assert.equal(byTriage.is_pr, false);
-  assert.equal(byTriage.sender, "cozyting-triage[bot]");
-  assert.deepEqual(byTriage.refs_issues, [155]);
-
-  // 2. Confirmed by maintainer (allowedUsers) -> qq_dev_brief S2 (case-insensitive label name)
-  const byMaintainer = classifyGitHubWebhook(
-    "issues",
-    makeLabeledIssue({
-      sender: { login: "JasirVoriya" },
-      label: { name: "Confirmed" },
-    }),
-    opts,
-  );
-  assert.equal(byMaintainer.action, "dispatch");
-  assert.equal(byMaintainer.role, "ops");
-  assert.equal(byMaintainer.route, "qq_dev_brief");
-  assert.equal(byMaintainer.brief_stage, "confirmed");
-  assert.equal(byMaintainer.event_key, "issue:155:confirmed");
-
-  // 3. Confirmed by untrusted external user -> rejected
-  assert.deepEqual(
-    classifyGitHubWebhook(
-      "issues",
-      makeLabeledIssue({ sender: { login: "external-user" } }),
-      opts,
-    ),
-    { action: "ignore", reason: "sender_not_whitelisted" },
-  );
-
-  // 4. Issue carrying any noise label -> rejected
-  for (const noiseLabel of [
-    "duplicate",
-    "invalid",
-    "wontfix",
-    "question",
-    "ci",
-    "chore",
-    "documentation",
-    "automation",
-    "dependencies",
-  ]) {
+  // 1. issues.labeled confirmed (by triage bot or maintainer) -> ignored (does not trigger qq_dev_brief)
+  for (const sender of ["cozyting-triage[bot]", "JasirVoriya", "external-user"]) {
     assert.deepEqual(
       classifyGitHubWebhook(
         "issues",
-        makeLabeledIssue({
+        {
+          action: "labeled",
+          repository: { full_name: REPO },
+          sender: { login: sender },
+          label: { name: "confirmed" },
           issue: {
             number: 155,
             state: "open",
-            title: "noise case",
-            labels: [{ name: "confirmed" }, { name: noiseLabel }],
+            title: "[反馈/bug] 小米音箱播放 5 分钟后静音",
+            html_url: "https://github.com/JasirVoriya/cozyting/issues/155",
+            labels: [{ name: "bug" }, { name: "android" }, { name: "confirmed" }],
           },
-        }),
+        },
         opts,
       ),
-      { action: "ignore", reason: "issue_noise_label_excluded" },
+      { action: "ignore", reason: "issue_label_ignored" },
     );
   }
 
-  // 5. Closed issue -> rejected
-  assert.deepEqual(
-    classifyGitHubWebhook(
-      "issues",
-      makeLabeledIssue({
-        issue: {
-          number: 155,
-          state: "closed",
-          state_reason: "not_planned",
-          title: "closed issue",
-          labels: [{ name: "confirmed" }],
-        },
-      }),
-      opts,
-    ),
-    { action: "ignore", reason: "issue_not_open" },
-  );
-
-  // 6. PR-backed issue payload -> rejected
-  assert.deepEqual(
-    classifyGitHubWebhook(
-      "issues",
-      makeLabeledIssue({
-        issue: {
-          number: 155,
-          state: "open",
-          pull_request: { url: "https://api.github.com/repos/JasirVoriya/cozyting/pulls/155" },
-          labels: [{ name: "confirmed" }],
-        },
-      }),
-      opts,
-    ),
-    { action: "ignore", reason: "issue_is_pull_request" },
-  );
-
-  // 7. Non-confirmed label -> ignored
-  assert.deepEqual(
-    classifyGitHubWebhook(
-      "issues",
-      makeLabeledIssue({ label: { name: "bug" } }),
-      opts,
-    ),
-    { action: "ignore", reason: "issue_label_ignored" },
-  );
-
-  // 8. Raw S1 issues.opened NEVER emits qq_dev_brief (triage only)
+  // 2. Raw issues.opened NEVER emits qq_dev_brief (triage only)
   const rawOpened = classifyGitHubWebhook(
     "issues",
     {
@@ -1099,14 +994,12 @@ test("classifyGitHubWebhook routes Stage S2 issues.labeled confirmed to qq_dev_b
   assert.equal(rawOpened.dispatches.length, 1);
   assert.equal(rawOpened.role, "triage");
   assert.equal(rawOpened.route, "issue_triage");
-});
 
-test("classifyGitHubWebhook routes Stage S3 pull_request opened / ready_for_review to qq_dev_brief and filters internal PRs", () => {
-  const opts = { repo: REPO, allowedUsers: "JasirVoriya", enableIssueTriage: true };
-  const makePr = (action, overrides = {}, sender = "cozyting-developer[bot]") => ({
+  // 3. pull_request.opened (even user-facing fix(core): with Refs #155) -> reviewer ONLY, NO ops/qq_dev_brief
+  const makePr = (action, overrides = {}) => ({
     action,
     repository: { full_name: REPO },
-    sender: { login: sender },
+    sender: { login: "cozyting-developer[bot]" },
     pull_request: {
       number: 160,
       draft: false,
@@ -1114,119 +1007,29 @@ test("classifyGitHubWebhook routes Stage S3 pull_request opened / ready_for_revi
       body: "Addresses timeout.\n\nRefs #155",
       html_url: "https://github.com/JasirVoriya/cozyting/pull/160",
       user: { login: "cozyting-developer[bot]" },
-      labels: [],
+      labels: [{ name: "bug" }],
       head: { repo: { full_name: REPO }, sha: "abc123", ref: "fix/issue-155" },
       base: { repo: { full_name: REPO } },
       ...overrides,
     },
   });
 
-  // 1. User-facing fix(core): with Refs #155 -> fans out to reviewer + ops/qq_dev_brief (issue:155:pr_opened)
-  const withIssue = classifyGitHubWebhook("pull_request", makePr("opened"), opts);
-  assert.equal(withIssue.action, "dispatch");
-  assert.equal(withIssue.dispatches.length, 2);
-  assert.equal(withIssue.dispatches[0].role, "reviewer");
-  assert.equal(withIssue.dispatches[0].route, "pr_auto_review");
-  assert.equal(withIssue.dispatches[1].role, "ops");
-  assert.equal(withIssue.dispatches[1].route, "qq_dev_brief");
-  assert.equal(withIssue.dispatches[1].brief_stage, "pr_opened");
-  assert.equal(withIssue.dispatches[1].event_key, "issue:155:pr_opened");
-  assert.equal(withIssue.dispatches[1].subject_key, "qq-brief-issue:155:pr_opened");
-  assert.equal(withIssue.dispatches[1].pr_number, 160);
-  assert.deepEqual(withIssue.dispatches[1].refs_issues, [155]);
-
-  // 2. Linked via Related to #106 -> issue:106:pr_opened
-  const relatedPr = classifyGitHubWebhook(
-    "pull_request",
-    makePr("opened", {
-      number: 161,
-      title: "Improve reconnect Wi-Fi lock handling",
-      body: "Related to #106",
-    }),
-    opts,
-  );
-  assert.equal(relatedPr.dispatches.length, 2);
-  assert.equal(relatedPr.dispatches[1].route, "qq_dev_brief");
-  assert.equal(relatedPr.dispatches[1].event_key, "issue:106:pr_opened");
-  assert.deepEqual(relatedPr.dispatches[1].refs_issues, [106]);
-
-  // 3. feat(android): without linked issue -> pr:162:opened
-  const featNoIssue = classifyGitHubWebhook(
-    "pull_request",
-    makePr("opened", {
-      number: 162,
-      title: "feat(android): add sleep timer",
-      body: "Adds optional sleep timer.",
-    }),
-    opts,
-  );
-  assert.equal(featNoIssue.dispatches.length, 2);
-  assert.equal(featNoIssue.dispatches[1].route, "qq_dev_brief");
-  assert.equal(featNoIssue.dispatches[1].event_key, "pr:162:opened");
-  assert.equal(featNoIssue.dispatches[1].subject_key, "qq-brief-pr:162:opened");
-  assert.deepEqual(featNoIssue.dispatches[1].refs_issues, []);
-
-  // 4. ready_for_review on user-facing PR -> ops/qq_dev_brief only
-  const ready = classifyGitHubWebhook(
-    "pull_request",
-    makePr("ready_for_review", { number: 163, draft: false }),
-    opts,
-  );
-  assert.equal(ready.action, "dispatch");
-  assert.equal(ready.dispatches.length, 1);
-  assert.equal(ready.role, "ops");
-  assert.equal(ready.route, "qq_dev_brief");
-  assert.equal(ready.brief_stage, "pr_opened");
-  assert.equal(ready.event_key, "issue:155:pr_opened");
-
-  // 5. ready_for_review on noise PR -> ignored
-  assert.deepEqual(
-    classifyGitHubWebhook(
-      "pull_request",
-      makePr("ready_for_review", { title: "chore(release): prepare v0.9.16", body: "" }),
-      opts,
-    ),
-    { action: "ignore", reason: "pr_brief_filtered" },
-  );
-
-  // 6. Noise prefixes, noise labels, draft PR, Dependabot -> reviewer ONLY, NO ops
-  const nonBriefCases = [
-    { title: "chore(release): prepare v0.9.16", body: "Fixes #155" },
-    { title: "ci(macos): narrow trigger", body: "Fixes #155" },
-    { title: "docs(compatibility): add speaker matrix", body: "Fixes #81", labels: [{ name: "compatibility" }] },
-    { title: "test(core): add pacer fixtures", body: "Refs #152" },
-    { title: "build(android): tune gradle flags", body: "" },
-    { title: "style: format rust files", body: "" },
-    { title: "refactor(core): split helper", body: "Refs #155" },
-    { title: "fix(core): internal change", body: "Refs #155", labels: [{ name: "ci" }] },
-    { title: "feat(docs): update guide", body: "", labels: [{ name: "documentation" }] },
-    { title: "fix(core): work in progress", body: "Refs #155", draft: true },
-    {
-      title: "fix(deps): bump serde",
-      body: "",
-      user: { login: "dependabot[bot]" },
-      labels: [{ name: "dependencies" }],
-    },
-  ];
-  for (const overrides of nonBriefCases) {
-    const res = classifyGitHubWebhook("pull_request", makePr("opened", overrides), opts);
-    assert.equal(res.action, "dispatch");
-    assert.equal(res.dispatches.length, 1);
-    assert.equal(res.role, "reviewer");
-    assert.equal(res.route, "pr_auto_review");
-  }
-
-  // 7. synchronize / reopened do NOT trigger qq_dev_brief S3 (reviewer only)
-  for (const action of ["synchronize", "reopened"]) {
+  for (const action of ["opened", "synchronize", "reopened"]) {
     const res = classifyGitHubWebhook("pull_request", makePr(action), opts);
     assert.equal(res.action, "dispatch");
     assert.equal(res.dispatches.length, 1);
     assert.equal(res.role, "reviewer");
     assert.equal(res.route, "pr_auto_review");
   }
+
+  // 4. pull_request.ready_for_review -> ignored (does not trigger qq_dev_brief)
+  assert.deepEqual(
+    classifyGitHubWebhook("pull_request", makePr("ready_for_review"), opts),
+    { action: "ignore", reason: "pr_action_ready_for_review" },
+  );
 });
 
-test("classifyGitHubWebhook routes Stage S4 merged PRs with Related to and Refs accurately", () => {
+test("classifyGitHubWebhook routes merged PRs to qq_dev_brief (pr_merged) with Related to and Refs accurately", () => {
   const opts = { repo: REPO, allowedUsers: "JasirVoriya", enableIssueTriage: true };
   const makeMergedPr = (overrides = {}) => ({
     action: "closed",
@@ -1278,11 +1081,15 @@ test("classifyGitHubWebhook routes Stage S4 merged PRs with Related to and Refs 
   assert.equal(refsMerged.dispatches[1].event_key, "pr:171:merged");
   assert.deepEqual(refsMerged.dispatches[1].refs_issues, [107]);
 
-  // 3. docs/chore/ci merged WITH Fixes #81 -> triage/pr_merged_writeback ONLY, NO ops/qq_dev_brief
+  // 3. docs/chore/ci/test/build/style/refactor merged WITH Fixes #81 -> triage/pr_merged_writeback ONLY, NO ops/qq_dev_brief
   for (const title of [
     "docs(compatibility): record speaker findings",
     "chore(release): update version",
     "ci(macos): fix workflow",
+    "test(core): add unit tests",
+    "build(android): tune gradle",
+    "style: format files",
+    "refactor(core): tidy helper",
   ]) {
     const res = classifyGitHubWebhook(
       "pull_request",
@@ -1294,9 +1101,33 @@ test("classifyGitHubWebhook routes Stage S4 merged PRs with Related to and Refs 
     assert.equal(res.role, "triage");
     assert.equal(res.route, "pr_merged_writeback");
   }
+
+  // 4. Noise labels (ci, chore, documentation, automation, dependencies) without announce -> triage ONLY, NO ops/qq_dev_brief
+  for (const noiseLabel of [
+    "ci",
+    "chore",
+    "documentation",
+    "automation",
+    "dependencies",
+  ]) {
+    const res = classifyGitHubWebhook(
+      "pull_request",
+      makeMergedPr({
+        number: 173,
+        title: "fix(core): internal cleanup",
+        body: "Fixes #81",
+        labels: [{ name: noiseLabel }],
+      }),
+      opts,
+    );
+    assert.equal(res.action, "dispatch");
+    assert.equal(res.dispatches.length, 1);
+    assert.equal(res.role, "triage");
+    assert.equal(res.route, "pr_merged_writeback");
+  }
 });
 
-test("handleGitHubWebhook forwards qq_dev_brief S2/S3/S4 envelopes with brief_stage and event_key and isolates ops failures", async () => {
+test("handleGitHubWebhook forwards qq_dev_brief only on merged user-facing PRs and ignores confirmed / pr_opened for ops", async () => {
   const env = {
     GITHUB_REPO: REPO,
     GITHUB_WEBHOOK_SECRET: SECRET,
@@ -1312,8 +1143,8 @@ test("handleGitHubWebhook forwards qq_dev_brief S2/S3/S4 envelopes with brief_st
     return new Response("ok", { status: 200 });
   };
 
-  // 1. S2 issues.labeled confirmed -> ORCA_OPS_WEBHOOK_URL
-  const s2Res = await handleGitHubWebhook(
+  // 1. issues.labeled confirmed -> ignored (no ops call)
+  const confirmedRes = await handleGitHubWebhook(
     makeRequest("issues", "brief-del-1", {
       action: "labeled",
       repository: { full_name: REPO },
@@ -1330,21 +1161,14 @@ test("handleGitHubWebhook forwards qq_dev_brief S2/S3/S4 envelopes with brief_st
     env,
     { fetchImpl, cache },
   );
-  assert.equal(s2Res.status, 202);
-  const s2Json = await s2Res.json();
-  assert.equal(s2Json.forwarded.length, 1);
-  assert.equal(s2Json.forwarded[0].route, "qq_dev_brief");
-  assert.equal(s2Json.forwarded[0].brief_stage, "confirmed");
-  assert.equal(s2Json.forwarded[0].event_key, "issue:155:confirmed");
-  assert.equal(forwarded[0].url, env.ORCA_OPS_WEBHOOK_URL);
-  assert.equal(forwarded[0].body.cozyting_route.route, "qq_dev_brief");
-  assert.equal(forwarded[0].body.cozyting_route.brief_stage, "confirmed");
-  assert.equal(forwarded[0].body.cozyting_route.event_key, "issue:155:confirmed");
-  assert.equal(forwarded[0].body.cozyting_route.subject_key, "qq-brief-issue:155:confirmed");
-  assert.deepEqual(forwarded[0].body.cozyting_route.refs_issues, [155]);
+  assert.equal(confirmedRes.status, 200);
+  const confirmedJson = await confirmedRes.json();
+  assert.equal(confirmedJson.status, "ignored");
+  assert.equal(confirmedJson.reason, "issue_label_ignored");
+  assert.equal(forwarded.length, 0);
 
-  // 2. S3 pull_request.opened -> fans out to BOTH reviewer AND ops
-  const s3Payload = {
+  // 2. pull_request.opened -> forwards ONLY to reviewer (no ops call)
+  const openedPayload = {
     action: "opened",
     repository: { full_name: REPO },
     sender: { login: "cozyting-developer[bot]" },
@@ -1360,26 +1184,56 @@ test("handleGitHubWebhook forwards qq_dev_brief S2/S3/S4 envelopes with brief_st
       base: { repo: { full_name: REPO } },
     },
   };
-  const s3Res = await handleGitHubWebhook(
-    makeRequest("pull_request", "brief-del-2", s3Payload),
+  const openedRes = await handleGitHubWebhook(
+    makeRequest("pull_request", "brief-del-2", openedPayload),
     env,
     { fetchImpl, cache },
   );
-  assert.equal(s3Res.status, 202);
-  const s3Json = await s3Res.json();
-  assert.equal(s3Json.role, "reviewer");
-  assert.equal(s3Json.forwarded.length, 2);
-  assert.equal(forwarded[1].url, env.ORCA_REVIEWER_WEBHOOK_URL);
-  assert.equal(forwarded[1].body.cozyting_route.route, "pr_auto_review");
+  assert.equal(openedRes.status, 202);
+  const openedJson = await openedRes.json();
+  assert.equal(openedJson.role, "reviewer");
+  assert.equal(openedJson.forwarded.length, 1);
+  assert.equal(forwarded.length, 1);
+  assert.equal(forwarded[0].url, env.ORCA_REVIEWER_WEBHOOK_URL);
+  assert.equal(forwarded[0].body.cozyting_route.route, "pr_auto_review");
+
+  // 3. pull_request.closed merged -> fans out to BOTH triage AND ops(qq_dev_brief)
+  const mergedPayload = {
+    action: "closed",
+    repository: { full_name: REPO },
+    sender: { login: "cozyting-reviewer[bot]" },
+    pull_request: {
+      number: 160,
+      merged: true,
+      title: "fix(core): stabilize reconnect",
+      body: "Refs #155",
+      html_url: "https://github.com/JasirVoriya/cozyting/pull/160",
+      user: { login: "cozyting-developer[bot]" },
+      labels: [],
+      head: { repo: { full_name: REPO }, sha: "abc", ref: "fix/issue-155" },
+      base: { repo: { full_name: REPO } },
+    },
+  };
+  const mergedRes = await handleGitHubWebhook(
+    makeRequest("pull_request", "brief-del-3", mergedPayload),
+    env,
+    { fetchImpl, cache },
+  );
+  assert.equal(mergedRes.status, 202);
+  const mergedJson = await mergedRes.json();
+  assert.equal(mergedJson.forwarded.length, 2);
+  assert.equal(forwarded[1].url, env.ORCA_TRIAGE_WEBHOOK_URL);
+  assert.equal(forwarded[1].body.cozyting_route.route, "pr_merged_writeback");
   assert.equal(forwarded[2].url, env.ORCA_OPS_WEBHOOK_URL);
   assert.equal(forwarded[2].body.cozyting_route.route, "qq_dev_brief");
-  assert.equal(forwarded[2].body.cozyting_route.brief_stage, "pr_opened");
-  assert.equal(forwarded[2].body.cozyting_route.event_key, "issue:155:pr_opened");
+  assert.equal(forwarded[2].body.cozyting_route.brief_stage, "pr_merged");
+  assert.equal(forwarded[2].body.cozyting_route.event_key, "pr:160:merged");
+  assert.equal(forwarded[2].body.cozyting_route.subject_key, "qq-brief-pr:160:merged");
   assert.deepEqual(forwarded[2].body.cozyting_route.refs_issues, [155]);
 
-  // 3. S3 fan-out when ops is down still succeeds for reviewer (202)
-  const s3OpsDownRes = await handleGitHubWebhook(
-    makeRequest("pull_request", "brief-del-3", s3Payload),
+  // 4. Merged PR fan-out isolates ops failures so triage still succeeds (202)
+  const opsDownRes = await handleGitHubWebhook(
+    makeRequest("pull_request", "brief-del-4", mergedPayload),
     env,
     {
       fetchImpl: async (url) => {
@@ -1391,42 +1245,10 @@ test("handleGitHubWebhook forwards qq_dev_brief S2/S3/S4 envelopes with brief_st
       cache,
     },
   );
-  assert.equal(s3OpsDownRes.status, 202);
-  const s3OpsDownJson = await s3OpsDownRes.json();
-  assert.equal(s3OpsDownJson.forwarded.length, 1);
-  assert.equal(s3OpsDownJson.forwarded[0].role, "reviewer");
-  assert.equal(s3OpsDownJson.failed.length, 1);
-  assert.equal(s3OpsDownJson.failed[0].role, "ops");
-
-  // 4. S4 pull_request.closed merged -> fans out to BOTH triage AND ops
-  const s4Res = await handleGitHubWebhook(
-    makeRequest("pull_request", "brief-del-4", {
-      action: "closed",
-      repository: { full_name: REPO },
-      sender: { login: "cozyting-reviewer[bot]" },
-      pull_request: {
-        number: 160,
-        merged: true,
-        title: "fix(core): stabilize reconnect",
-        body: "Refs #155",
-        html_url: "https://github.com/JasirVoriya/cozyting/pull/160",
-        user: { login: "cozyting-developer[bot]" },
-        labels: [],
-        head: { repo: { full_name: REPO }, sha: "abc", ref: "fix/issue-155" },
-        base: { repo: { full_name: REPO } },
-      },
-    }),
-    env,
-    { fetchImpl, cache },
-  );
-  assert.equal(s4Res.status, 202);
-  const s4Json = await s4Res.json();
-  assert.equal(s4Json.forwarded.length, 2);
-  assert.equal(forwarded[3].url, env.ORCA_TRIAGE_WEBHOOK_URL);
-  assert.equal(forwarded[3].body.cozyting_route.route, "pr_merged_writeback");
-  assert.equal(forwarded[4].url, env.ORCA_OPS_WEBHOOK_URL);
-  assert.equal(forwarded[4].body.cozyting_route.route, "qq_dev_brief");
-  assert.equal(forwarded[4].body.cozyting_route.brief_stage, "pr_merged");
-  assert.equal(forwarded[4].body.cozyting_route.event_key, "pr:160:merged");
-  assert.deepEqual(forwarded[4].body.cozyting_route.refs_issues, [155]);
+  assert.equal(opsDownRes.status, 202);
+  const opsDownJson = await opsDownRes.json();
+  assert.equal(opsDownJson.forwarded.length, 1);
+  assert.equal(opsDownJson.forwarded[0].role, "triage");
+  assert.equal(opsDownJson.failed.length, 1);
+  assert.equal(opsDownJson.failed[0].role, "ops");
 });
