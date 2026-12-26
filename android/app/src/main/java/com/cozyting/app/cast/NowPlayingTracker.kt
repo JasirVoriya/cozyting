@@ -10,6 +10,9 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.view.KeyEvent
+import com.cozyting.app.compat.Media3ServiceCompat
 import com.cozyting.app.diag.AppLog
 import com.cozyting.app.NowPlayingNotificationListener
 
@@ -40,11 +43,15 @@ class NowPlayingTracker(
     private val main = Handler(Looper.getMainLooper())
     private val msm = context.getSystemService(MediaSessionManager::class.java)
     private val observed = linkedMapOf<MediaSession.Token, ObservedController>()
+    private val media3ServiceCache = linkedMapOf<String, Boolean>()
     private var controller: MediaController? = null
     private var initialized = false
     private var listenerRegistered = false
     private var seqCounter = 0L
     private var lastEmittedSnapshots: List<ActiveMediaSessionSelector.SessionSnapshot>? = null
+    private var pendingFallbackGeneration = 0L
+    private var pendingPlayPauseFallback: MediaControlDispatchPolicy.PendingPlayPauseFallback? = null
+    private var pendingPlayPauseFallbackRunnable: Runnable? = null
 
     private val sessionsListener =
         MediaSessionManager.OnActiveSessionsChangedListener { refreshControllers(it) }
@@ -78,6 +85,7 @@ class NowPlayingTracker(
     }
 
     fun stop() {
+        cancelPendingPlayPauseFallback()
         NowPlayingNotificationListener.unregisterSessionChangeCallback(listenerConnectedCallback)
         if (listenerRegistered) {
             runCatching { msm?.removeOnActiveSessionsChangedListener(sessionsListener) }
@@ -87,6 +95,7 @@ class NowPlayingTracker(
             runCatching { entry.controller.unregisterCallback(entry.callback) }
         }
         observed.clear()
+        media3ServiceCache.clear()
         controller = null
         initialized = false
         lastEmittedSnapshots = null
@@ -118,28 +127,167 @@ class NowPlayingTracker(
     fun playPause(): Boolean {
         val c = controller ?: return false
         val st = c.playbackState?.state
-        if (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING) {
-            c.transportControls.pause()
-        } else {
-            c.transportControls.play()
-        }
+        val action = MediaControlDispatchPolicy.resolvePlayPauseAction(st)
+        dispatchControl(c, action, initialPlaybackState = st)
         return true
     }
 
     fun skipNext() {
-        controller?.transportControls?.skipToNext()
+        val c = controller ?: return
+        dispatchControl(
+            target = c,
+            action = MediaControlDispatchPolicy.ControlAction.SKIP_NEXT,
+            initialPlaybackState = c.playbackState?.state,
+        )
     }
 
     fun skipPrevious() {
-        controller?.transportControls?.skipToPrevious()
+        val c = controller ?: return
+        dispatchControl(
+            target = c,
+            action = MediaControlDispatchPolicy.ControlAction.SKIP_PREVIOUS,
+            initialPlaybackState = c.playbackState?.state,
+        )
     }
 
     fun seekTo(posMs: Long) {
+        cancelPendingPlayPauseFallback()
         controller?.transportControls?.seekTo(posMs)
     }
 
+    private fun dispatchControl(
+        target: MediaController,
+        action: MediaControlDispatchPolicy.ControlAction,
+        initialPlaybackState: Int?,
+    ) {
+        cancelPendingPlayPauseFallback()
+        val pkg = target.packageName.orEmpty()
+        val isMedia3 = isMedia3ServicePackage(pkg)
+        val plan = MediaControlDispatchPolicy.planDispatch(
+            action = action,
+            isMedia3ServiceSession = isMedia3,
+        )
+        val outcome = MediaControlDispatchPolicy.executeImmediate(
+            plan = plan,
+            sendTransport = { sendTransportControl(target, it) },
+            sendMediaButton = { keyCode -> dispatchMediaButton(target, keyCode) },
+        )
+        AppLog.i(
+            TAG,
+            "control pkg=${pkg.ifBlank { "unknown" }} action=${action.logName} media3=$isMedia3 via=${outcome.logName}",
+        )
+        if (plan.delayedFallbackChannel == MediaControlDispatchPolicy.DispatchChannel.MEDIA_BUTTON &&
+            plan.delayedFallbackDelayMs > 0L
+        ) {
+            scheduleDelayedPlayPauseFallback(
+                target = target,
+                packageName = pkg,
+                action = action,
+                initialPlaybackState = initialPlaybackState,
+                delayMs = plan.delayedFallbackDelayMs,
+            )
+        }
+    }
+
+    private fun sendTransportControl(
+        target: MediaController,
+        action: MediaControlDispatchPolicy.ControlAction,
+    ) {
+        val controls = target.transportControls
+        when (action) {
+            MediaControlDispatchPolicy.ControlAction.PLAY -> controls.play()
+            MediaControlDispatchPolicy.ControlAction.PAUSE -> controls.pause()
+            MediaControlDispatchPolicy.ControlAction.SKIP_NEXT -> controls.skipToNext()
+            MediaControlDispatchPolicy.ControlAction.SKIP_PREVIOUS -> controls.skipToPrevious()
+        }
+    }
+
+    private fun dispatchMediaButton(target: MediaController, keyCode: Int): Boolean {
+        val downTime = SystemClock.uptimeMillis()
+        val downEvent = KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, keyCode, 0)
+        val downAccepted = runCatching {
+            target.dispatchMediaButtonEvent(downEvent)
+        }.getOrDefault(false)
+        if (!downAccepted) {
+            return false
+        }
+        val upEvent = KeyEvent(downTime, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, keyCode, 0)
+        runCatching {
+            target.dispatchMediaButtonEvent(upEvent)
+        }
+        return true
+    }
+
+    private fun isMedia3ServicePackage(packageName: String): Boolean {
+        if (packageName.isBlank()) return false
+        media3ServiceCache[packageName]?.let { return it }
+        val detected = Media3ServiceCompat.queryExportedMedia3Service(context.packageManager, packageName)
+        if (detected != null) {
+            if (media3ServiceCache.size >= MAX_MEDIA3_CACHE_SIZE) {
+                media3ServiceCache.clear()
+            }
+            media3ServiceCache[packageName] = detected
+            return detected
+        }
+        return false
+    }
+
+    private fun scheduleDelayedPlayPauseFallback(
+        target: MediaController,
+        packageName: String,
+        action: MediaControlDispatchPolicy.ControlAction,
+        initialPlaybackState: Int?,
+        delayMs: Long,
+    ) {
+        val tokenKey = observed[target.sessionToken]?.tokenKey ?: return
+        val generation = ++pendingFallbackGeneration
+        val pending = MediaControlDispatchPolicy.PendingPlayPauseFallback(
+            generation = generation,
+            tokenKey = tokenKey,
+            packageName = packageName,
+            action = action,
+            initialPlaybackState = initialPlaybackState,
+        )
+        val runnable = Runnable {
+            val currentPending = pendingPlayPauseFallback
+            if (currentPending == null || currentPending.generation != generation) {
+                return@Runnable
+            }
+            pendingPlayPauseFallback = null
+            pendingPlayPauseFallbackRunnable = null
+            val activeController = controller
+            val currentTokenKey = activeController?.sessionToken?.let { observed[it]?.tokenKey }
+            val currentState = activeController?.playbackState?.state
+            if (!MediaControlDispatchPolicy.shouldFireDelayedPlayPauseFallback(
+                    pending = currentPending,
+                    activeGeneration = pendingFallbackGeneration,
+                    currentTokenKey = currentTokenKey,
+                    currentPlaybackState = currentState,
+                )
+            ) {
+                return@Runnable
+            }
+            val targetController = activeController ?: return@Runnable
+            val ok = dispatchMediaButton(targetController, currentPending.action.mediaKeyCode)
+            AppLog.i(
+                TAG,
+                "control fallback pkg=${currentPending.packageName.ifBlank { "unknown" }} action=${currentPending.action.logName} via=media_button ok=$ok",
+            )
+        }
+        pendingPlayPauseFallback = pending
+        pendingPlayPauseFallbackRunnable = runnable
+        main.postDelayed(runnable, delayMs)
+    }
+
+    private fun cancelPendingPlayPauseFallback() {
+        pendingFallbackGeneration++
+        pendingPlayPauseFallbackRunnable?.let { main.removeCallbacks(it) }
+        pendingPlayPauseFallbackRunnable = null
+        pendingPlayPauseFallback = null
+    }
+
     private fun isPlayingState(state: Int?): Boolean =
-        state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
+        MediaControlDispatchPolicy.isPlayingPlaybackState(state)
 
     private fun refreshControllers(list: List<MediaController>?) {
         val incoming = list.orEmpty()
@@ -181,6 +329,16 @@ class NowPlayingTracker(
                     }
 
                     override fun onPlaybackStateChanged(state: PlaybackState?) {
+                        val pending = pendingPlayPauseFallback
+                        if (pending != null &&
+                            MediaControlDispatchPolicy.shouldCancelDelayedPlayPauseFallback(
+                                pending = pending,
+                                eventTokenKey = entry.tokenKey,
+                                newPlaybackState = state?.state,
+                            )
+                        ) {
+                            cancelPendingPlayPauseFallback()
+                        }
                         val nowPlaying = isPlayingState(state?.state)
                         if (!publishMetadata && entry.wasPlaying == nowPlaying) {
                             // 后台纯会话监听模式：忽略同一播放态下的定期进度刷新
@@ -194,6 +352,9 @@ class NowPlayingTracker(
                     }
 
                     override fun onSessionDestroyed() {
+                        if (pendingPlayPauseFallback?.tokenKey == entry.tokenKey) {
+                            cancelPendingPlayPauseFallback()
+                        }
                         observed.remove(token)?.let { removed ->
                             runCatching { removed.controller.unregisterCallback(removed.callback) }
                         }
@@ -250,6 +411,10 @@ class NowPlayingTracker(
             controller = chosen?.let { sel ->
                 observed.values.firstOrNull { it.tokenKey == sel.tokenKey }?.controller
             }
+            val activeTokenKey = controller?.sessionToken?.let { observed[it]?.tokenKey }
+            if (pendingPlayPauseFallback != null && pendingPlayPauseFallback?.tokenKey != activeTokenKey) {
+                cancelPendingPlayPauseFallback()
+            }
             publish()
         }
         emitSessionsIfChanged(snapshots)
@@ -303,5 +468,6 @@ class NowPlayingTracker(
 
     companion object {
         private const val TAG = "NowPlaying"
+        private const val MAX_MEDIA3_CACHE_SIZE = 64
     }
 }
