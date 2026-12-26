@@ -52,19 +52,6 @@ const REFS_ISSUE_RE =
 const RELATED_ISSUE_RE = /\brelated(?:[ \t]+to)?(?::[ \t]*|[ \t]+)#(\d+)\b/gi;
 const OPS_EXPLICIT_LABELS = new Set(["announce", "roadmap"]);
 const OPS_MERGE_ANNOUNCE_LABEL = "announce";
-const BRIEF_CONFIRMED_LABEL = "confirmed";
-const BRIEF_CONFIRMED_TRUSTED_BOTS = new Set(["cozyting-triage[bot]"]);
-const BRIEF_ISSUE_NOISE_LABELS = new Set([
-  "duplicate",
-  "invalid",
-  "wontfix",
-  "question",
-  "ci",
-  "chore",
-  "documentation",
-  "automation",
-  "dependencies",
-]);
 const BRIEF_PR_NOISE_LABELS = new Set([
   "ci",
   "chore",
@@ -1349,12 +1336,9 @@ function isDependabotPr(payload, pr) {
   );
 }
 
-function shouldEmitPrQqBrief(payload, pr, { stage, linkedIssues }) {
+function shouldEmitPrQqBrief(payload, pr, { linkedIssues }) {
   const prNumber = typeof pr?.number === "number" ? pr.number : null;
   if (!Number.isInteger(prNumber) || prNumber <= 0) {
-    return false;
-  }
-  if (stage === "pr_opened" && pr?.draft === true) {
     return false;
   }
   if (isDependabotPr(payload, pr)) {
@@ -1363,9 +1347,8 @@ function shouldEmitPrQqBrief(payload, pr, { stage, linkedIssues }) {
   const labels = extractLabelNames(pr?.labels);
   const title = String(pr?.title || "").trim();
   const hasAnnounce = labels.includes(OPS_MERGE_ANNOUNCE_LABEL);
-  const allowAnnounceOverride = stage === "pr_merged" && hasAnnounce;
 
-  if (!allowAnnounceOverride) {
+  if (!hasAnnounce) {
     if (labels.some((l) => BRIEF_PR_NOISE_LABELS.has(l))) {
       return false;
     }
@@ -1382,20 +1365,15 @@ function shouldEmitPrQqBrief(payload, pr, { stage, linkedIssues }) {
   return hasLinkedIssue || hasUserFacingLabel || hasUserFacingTitle;
 }
 
-function buildPrQqBriefDispatch(payload, pr, { stage, linkedIssues }) {
+function buildPrQqBriefDispatch(payload, pr, { linkedIssues }) {
   const prNumber = pr.number;
   const prTitle = String(pr?.title || "").trim() || null;
   const prHtmlUrl = String(pr?.html_url || "").trim() || null;
-  const eventKey =
-    stage === "pr_opened"
-      ? linkedIssues.length > 0
-        ? `issue:${linkedIssues[0]}:pr_opened`
-        : `pr:${prNumber}:opened`
-      : `pr:${prNumber}:merged`;
+  const eventKey = `pr:${prNumber}:merged`;
   return {
     role: "ops",
     route: "qq_dev_brief",
-    brief_stage: stage,
+    brief_stage: "pr_merged",
     event_key: eventKey,
     subject_key: `qq-brief-${eventKey}`,
     number: prNumber,
@@ -1605,7 +1583,7 @@ export function classifyGitHubWebhook(event, payload, options = {}) {
       if (headRepo !== repo || baseRepo !== repo) {
         return { action: "ignore", reason: "external_fork_pr" };
       }
-      const dispatches = [
+      return makeDispatchDecision([
         {
           role: "reviewer",
           route: "pr_auto_review",
@@ -1622,46 +1600,6 @@ export function classifyGitHubWebhook(event, payload, options = {}) {
           sender: String(payload?.sender?.login || ""),
           refs_issues: [],
         },
-      ];
-      if (prAction === "opened") {
-        const briefLinkedIssues = extractBriefLinkedIssues(pr?.body);
-        if (
-          shouldEmitPrQqBrief(payload, pr, {
-            stage: "pr_opened",
-            linkedIssues: briefLinkedIssues,
-          })
-        ) {
-          dispatches.push(
-            buildPrQqBriefDispatch(payload, pr, {
-              stage: "pr_opened",
-              linkedIssues: briefLinkedIssues,
-            }),
-          );
-        }
-      }
-      return makeDispatchDecision(dispatches);
-    }
-
-    if (prAction === "ready_for_review") {
-      const headRepo = pr?.head?.repo?.full_name;
-      const baseRepo = pr?.base?.repo?.full_name;
-      if (headRepo !== repo || baseRepo !== repo) {
-        return { action: "ignore", reason: "external_fork_pr" };
-      }
-      const briefLinkedIssues = extractBriefLinkedIssues(pr?.body);
-      if (
-        !shouldEmitPrQqBrief(payload, pr, {
-          stage: "pr_opened",
-          linkedIssues: briefLinkedIssues,
-        })
-      ) {
-        return { action: "ignore", reason: "pr_brief_filtered" };
-      }
-      return makeDispatchDecision([
-        buildPrQqBriefDispatch(payload, pr, {
-          stage: "pr_opened",
-          linkedIssues: briefLinkedIssues,
-        }),
       ]);
     }
 
@@ -1744,13 +1682,11 @@ export function classifyGitHubWebhook(event, payload, options = {}) {
       if (
         sameRepo &&
         shouldEmitPrQqBrief(payload, pr, {
-          stage: "pr_merged",
           linkedIssues: briefLinkedIssues,
         })
       ) {
         dispatches.push(
           buildPrQqBriefDispatch(payload, pr, {
-            stage: "pr_merged",
             linkedIssues: briefLinkedIssues,
           }),
         );
@@ -1777,76 +1713,29 @@ export function classifyGitHubWebhook(event, payload, options = {}) {
     if (issueAction === "labeled") {
       const labelName = String(payload?.label?.name || "").trim().toLowerCase();
       const sender = String(payload?.sender?.login || "");
-      if (OPS_EXPLICIT_LABELS.has(labelName)) {
-        if (!allowedUsers.has(sender)) {
-          return { action: "ignore", reason: "sender_not_whitelisted" };
-        }
-        return makeDispatchDecision([
-          {
-            role: "ops",
-            route: "ops_manual_trigger",
-            subject_key: `ops-issue:${issueNumber}`,
-            number: issueNumber,
-            issue_number: issueNumber,
-            pr_number: null,
-            is_pr: false,
-            issue_state: String(issue?.state || "open"),
-            tag_name: null,
-            title: issueTitle,
-            html_url: issueHtmlUrl,
-            sender,
-            refs_issues: [],
-          },
-        ]);
+      if (!OPS_EXPLICIT_LABELS.has(labelName)) {
+        return { action: "ignore", reason: "issue_label_ignored" };
       }
-
-      if (labelName === BRIEF_CONFIRMED_LABEL) {
-        const isPr = Boolean(
-          issue && "pull_request" in issue && issue.pull_request,
-        );
-        if (isPr) {
-          return { action: "ignore", reason: "issue_is_pull_request" };
-        }
-        if (!Number.isInteger(issueNumber) || issueNumber <= 0) {
-          return { action: "ignore", reason: "missing_issue_number" };
-        }
-        const senderAllowed =
-          allowedUsers.has(sender) ||
-          BRIEF_CONFIRMED_TRUSTED_BOTS.has(sender.toLowerCase());
-        if (!senderAllowed) {
-          return { action: "ignore", reason: "sender_not_whitelisted" };
-        }
-        const issueState = String(issue?.state || "open").toLowerCase();
-        if (issueState !== "open") {
-          return { action: "ignore", reason: "issue_not_open" };
-        }
-        const issueLabels = extractLabelNames(issue?.labels);
-        if (issueLabels.some((l) => BRIEF_ISSUE_NOISE_LABELS.has(l))) {
-          return { action: "ignore", reason: "issue_noise_label_excluded" };
-        }
-        const eventKey = `issue:${issueNumber}:confirmed`;
-        return makeDispatchDecision([
-          {
-            role: "ops",
-            route: "qq_dev_brief",
-            brief_stage: "confirmed",
-            event_key: eventKey,
-            subject_key: `qq-brief-${eventKey}`,
-            number: issueNumber,
-            issue_number: issueNumber,
-            pr_number: null,
-            is_pr: false,
-            issue_state: String(issue?.state || "open"),
-            tag_name: null,
-            title: issueTitle,
-            html_url: issueHtmlUrl,
-            sender,
-            refs_issues: [issueNumber],
-          },
-        ]);
+      if (!allowedUsers.has(sender)) {
+        return { action: "ignore", reason: "sender_not_whitelisted" };
       }
-
-      return { action: "ignore", reason: "issue_label_ignored" };
+      return makeDispatchDecision([
+        {
+          role: "ops",
+          route: "ops_manual_trigger",
+          subject_key: `ops-issue:${issueNumber}`,
+          number: issueNumber,
+          issue_number: issueNumber,
+          pr_number: null,
+          is_pr: false,
+          issue_state: String(issue?.state || "open"),
+          tag_name: null,
+          title: issueTitle,
+          html_url: issueHtmlUrl,
+          sender,
+          refs_issues: [],
+        },
+      ]);
     }
 
     if (issueAction !== "opened" && issueAction !== "reopened") {
