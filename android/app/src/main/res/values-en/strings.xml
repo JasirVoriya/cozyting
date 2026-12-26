@@ -240,7 +240,7 @@
     <string name="settings_volume_limit_hint">Confirms when raising from ≤ %1$d%% above %1$d%%; re-arms once lowered back</string>
 
     <string name="settings_auto_detect_title">Auto-Detect Playing Source</string>
-    <string name="settings_auto_detect_sub">Follows playing apps enabled in Favorite Sources (requires Notification Access; hot-switches while casting)</string>
+    <string name="settings_auto_detect_sub">Follows playing apps enabled in Favorite Sources: Seamless single-app casting supports playback-based hot-switch (including video apps without MediaSession); Compatibility mode and standby use MediaSession only (requires Notification Access)</string>
     <string name="settings_notif_access_title">Notification Access (Now Playing &amp; Auto-Detect)</string>
     <string name="settings_notif_access_sub">Reads playback metadata &amp; media controls locally; never uploads notifications</string>
     <string name="settings_status_enabled">Enabled</string>
@@ -394,7 +394,7 @@
     <string name="picker_title">Favorite Sources</string>
     <string name="picker_info_desc">About favorite sources and auto-detect</string>
     <string name="picker_info_title">Favorite Sources &amp; Auto-Detect</string>
-    <string name="picker_info_message">1. Add, remove, or long-press drag to reorder Favorite Sources. Your order syncs immediately to the main quick-switch bar.\n\n2. Auto-detect only follows apps in Favorite Sources with their Auto-Detect switch enabled. Playing another favorite music app while casting triggers seamless hot-switching.\n\n3. Both auto-detect and manual selection verify the target app\'s UID and signing certificate before capturing—never falling back to full-system capture.\n\n4. This list only shows launchable apps installed in the current Android environment or user space, and cannot list or capture apps across native HarmonyOS or isolated containers. If running inside a compatibility container, install Android music apps in the same container.</string>
+    <string name="picker_info_message">1. Add, remove, or long-press drag to reorder Favorite Sources. Your order syncs immediately to the main quick-switch bar.\n\n2. Auto-detect only follows apps in Favorite Sources with their Auto-Detect switch enabled—unlisted or disabled apps will never be switched in. During Seamless single-app casting, playback-based auto hot-switching (with debounce) also covers video and short-drama apps without MediaSession; Compatibility mode and standby support MediaSession only (requires Notification Access).\n\n3. Both auto-detect and manual selection verify the target app\'s UID and signing certificate before capturing—never falling back to full-system capture.\n\n4. This list only shows launchable apps installed in the current Android environment or user space, and cannot list or capture apps across native HarmonyOS or isolated containers. If running inside a compatibility container, install Android music apps in the same container.</string>
     <string name="picker_compat_container_title">Android Compatibility Container Detected</string>
     <string name="picker_compat_container_body">CozyTing appears to be running inside an Android compatibility container (such as Zhuoyi). Due to container isolation, native HarmonyOS music apps cannot be listed or captured. Install Android music apps inside the same container and reopen this page. If Wireless Debugging is unavailable, try Compatibility mode in Settings → Capture Engine.</string>
     <string name="picker_search_hint">Search app name or package…</string>

@@ -240,7 +240,7 @@
     <string name="settings_volume_limit_hint">%1$d%% 以下から %1$d%% 超へ上げる際に確認します（下げると再保護）</string>
 
     <string name="settings_auto_detect_title">再生中の音源を自動検出</string>
-    <string name="settings_auto_detect_sub">「よく使う音源」で自動検出オンの再生アプリへ追従（通知アクセス必要・キャスト中もシームレス切替）</string>
+    <string name="settings_auto_detect_sub">「よく使う音源」で自動検出オンの再生アプリへ追従：シームレス単体キャスト中は発音ベースの自動熱切替に対応（MediaSession 非対応の動画アプリ含む）。互換モードと待機時は MediaSession のみ対応（通知アクセス必要）</string>
     <string name="settings_notif_access_title">通知へのアクセス（再生中情報と自動検出）</string>
     <string name="settings_notif_access_sub">曲情報・再生操作・音源自動検出のみに使用し、通知内容は外部送信しません</string>
     <string name="settings_status_enabled">許可済</string>
@@ -394,7 +394,7 @@
     <string name="picker_title">よく使う音源と選択</string>
     <string name="picker_info_desc">よく使う音源と自動検出の説明</string>
     <string name="picker_info_title">よく使う音源と自動検出について</string>
-    <string name="picker_info_message">1. 「よく使う音源」は自由に追加・削除でき、長押しドラッグで並び替えるとメイン画面のクイック切替バーへ即時反映されます。\n\n2. 自動検出は「よく使う音源」に登録され、かつ自動検出スイッチがオンのアプリのみ対象です。キャスト中に別の登録済み音楽アプリを再生するとシームレスに切り替わります。\n\n3. 自動・手動のいずれでも、開始や切替前に単独 UID と署名証明書を検証し、端末全体キャプチャへのサイレントフォールバックは行いません。\n\n4. 一覧には現在の Android 環境または同一ユーザー空間内にインストールされた起動可能アプリのみが表示され、HarmonyOS ネイティブ側や別の隔離コンテナをまたいだ取得・キャプチャはできません。互換コンテナで利用する場合は、同じコンテナ内に Android 版音楽アプリをインストールしてください。</string>
+    <string name="picker_info_message">1. 「よく使う音源」は自由に追加・削除でき、長押しドラッグで並び替えるとメイン画面のクイック切替バーへ即時反映されます。\n\n2. 自動検出は「よく使う音源」に登録され、かつ自動検出スイッチがオンのアプリのみ対象です（対象外やオフのアプリは自動切替されません）。シームレスモードの単体キャスト中は連続発音の検出（デバウンス付き）による自動熱切替にも対応し、MediaSession 非対応の動画・ショート動画アプリも追従できます。互換モードおよび待機時は MediaSession のみ対応（通知アクセス必要）です。\n\n3. 自動・手動のいずれでも、開始や切替前に単独 UID と署名証明書を検証し、端末全体キャプチャへのサイレントフォールバックは行いません。\n\n4. 一覧には現在の Android 環境または同一ユーザー空間内にインストールされた起動可能アプリのみが表示され、HarmonyOS ネイティブ側や別の隔離コンテナをまたいだ取得・キャプチャはできません。互換コンテナで利用する場合は、同じコンテナ内に Android 版音楽アプリをインストールしてください。</string>
     <string name="picker_compat_container_title">Android 互換コンテナ環境を検出</string>
     <string name="picker_compat_container_body">卓易通などの Android 互換コンテナ内で動作しているようです。コンテナ隔離のため、HarmonyOS ネイティブ側の音楽アプリは一覧表示・キャプチャできません。同じコンテナ内に Android 版の音楽アプリをインストールしてから本画面を開き直してください。ワイヤレスデバッグが使えない場合は「設定 → キャプチャエンジン」で互換モードをお試しください。</string>
     <string name="picker_search_hint">アプリ名またはパッケージ名を検索…</string>

@@ -40,6 +40,7 @@ class ShellCaptureBackend(
     private val onEvent: (String) -> Unit,
     private val authMethod: ShellAuthMethod = ShellAuthMethod.WIRELESS_DEBUG,
     private val launcher: ShellHelperLauncher = ShellHelperLaunchers.forMethod(authMethod),
+    private val onActiveMediaUids: (List<Int>) -> Unit = {},
 ) : AudioCaptureBackend {
     companion object {
         private const val TAG = "ShellCaptureBackend"
@@ -493,7 +494,12 @@ class ShellCaptureBackend(
                 }
                 if (!active.get() || !isSessionRunning() || sessionGen.get() != gen) break
                 when (val outcome = sendCommandBlocking(pingJson)) {
-                    is CommandOutcome.Ok -> heartbeatPolicy.onHeartbeatSuccess()
+                    is CommandOutcome.Ok -> {
+                        heartbeatPolicy.onHeartbeatSuccess()
+                        if (currentScope == CaptureScopeMode.SINGLE_APP) {
+                            runCatching { onActiveMediaUids(outcome.response.activeMediaUids) }
+                        }
+                    }
                     is CommandOutcome.Timeout -> {
                         val canRetry = heartbeatPolicy.onHeartbeatTimeout()
                         val count = heartbeatPolicy.consecutiveTimeoutCount()
