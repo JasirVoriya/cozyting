@@ -1529,4 +1529,60 @@ mod tests {
         assert!(!revived.device.selected);
         assert!(revived.log_line.contains("8899 probe"));
     }
+
+    #[test]
+    fn touchscreen_speaker_requires_miplay_apps_and_rejects_unsupported_models() {
+        let ip_x08c: Ipv4Addr = "192.0.2.88".parse().unwrap();
+        let x08c = Speaker {
+            instance: "Redmi-X08C._MI-CONNECT._UDP.LOCAL".into(),
+            friendly_name: "Redmi 小爱触屏音箱 8".into(),
+            ipv4: Some(ip_x08c),
+            srv_port: Some(56666),
+            txt: std::collections::BTreeMap::from([
+                ("_service".into(), crate::discovery::SERVICE_MI_CONNECT.into()),
+                ("Apps".into(), "[5]".into()),
+                ("Name".into(), "Redmi 小爱触屏音箱 8".into()),
+                ("Model".into(), "X08C".into()),
+            ]),
+        };
+        let row_x08c = from_speaker(ip_x08c, &x08c);
+        assert_eq!(row_x08c.device.kind, DeviceKind::Speaker);
+        assert!(row_x08c.device.castable);
+        assert!(row_x08c.visible_by_default);
+        assert_eq!(row_x08c.device.protocol, Some(CastProtocol::MiPlay));
+
+        // Unsupported Play / LX04 or _mi-connect speaker lacking apps=5 must stay hidden & non-castable
+        let ip_lx04: Ipv4Addr = "192.0.2.89".parse().unwrap();
+        let lx04 = Speaker {
+            instance: "LX04._mi-connect._udp.local".into(),
+            friendly_name: "小爱触屏音箱".into(),
+            ipv4: Some(ip_lx04),
+            srv_port: Some(56666),
+            txt: std::collections::BTreeMap::from([
+                ("_service".into(), crate::discovery::SERVICE_MI_CONNECT.into()),
+                ("apps".into(), "[1,2]".into()),
+                ("model".into(), "LX04".into()),
+            ]),
+        };
+        let row_lx04 = from_speaker(ip_lx04, &lx04);
+        assert!(!row_lx04.device.castable);
+        assert!(!row_lx04.visible_by_default);
+        assert_eq!(row_lx04.device.protocol, None);
+
+        let ip_play: Ipv4Addr = "192.0.2.90".parse().unwrap();
+        let play = Speaker {
+            instance: "L05B._lyra-mdns._udp.local".into(),
+            friendly_name: "小爱音箱 Play".into(),
+            ipv4: Some(ip_play),
+            srv_port: Some(5353),
+            txt: std::collections::BTreeMap::from([
+                ("_service".into(), crate::discovery::SERVICE_LYRA.into()),
+                ("model".into(), "L05B".into()),
+            ]),
+        };
+        let row_play = from_speaker(ip_play, &play);
+        assert!(!row_play.device.castable);
+        assert!(!row_play.visible_by_default);
+        assert_eq!(row_play.device.protocol, None);
+    }
 }
