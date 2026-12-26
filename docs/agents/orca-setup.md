@@ -9,13 +9,13 @@ GitHub Webhook（issues / issue_comment / pull_request / release）
   → Cloudflare Pages 门卫（POST https://cozyting.pages.dev/v1/github-webhook）
       ├─ HMAC-SHA256 验签（X-Hub-Signature-256）
       ├─ 按 X-GitHub-Delivery 边缘去重
-      ├─ 硬过滤：Bot / 维护者普通评论、外部 fork PR、非白名单 ChatOps、未显式标记 `announce` 的常规合并 PR
-      └─ 按角色转发到 Orca Bot 的专属 webhook.call URL（支持合并 PR 同时扇出到 triage 与 ops；不托管任何 GitHub App 私钥）
+      ├─ 硬过滤：Bot / 维护者普通评论、外部 fork PR、非白名单 ChatOps、内部工程/噪声 PR 与未确诊原始 Issue
+      └─ 按角色转发到 Orca Bot 的专属 webhook.call URL（支持 PR 打开/合并事件同时扇出到 reviewer/triage 与 ops；不托管任何 GitHub App 私钥）
   → 本机 Orca（独立新建 Bot，全部设 --results-to chat）
-      ├─ cozyting-triage     → 分诊 / 查重 / 复发 / 合并回写（orca-role-helper.py）/ 受控派单
+      ├─ cozyting-triage     → 分诊 / 查重 / 复发 / 确诊打标 `confirmed` / 合并回写（orca-role-helper.py）/ 受控派单
       ├─ cozyting-developer  → 独立 worktree 修 bug、低风险 UX 优化或 compatibility_doc 兼容矩阵登记，走 A 档开 PR
       ├─ cozyting-reviewer   → 调 check-pr-gate.py 确定性判定 CI 与安全闸门，合规自动 Merge，否则挂 Needs you
-      └─ cozyting-ops（可选） → 事件驱动发布通告/更新素材草稿（release_published / pr_merged_update / ops_manual_trigger）
+      └─ cozyting-ops（可选） → 事件驱动发布通告/更新素材草稿与 QQ 群研发简报快讯（release_published / pr_merged_update / ops_manual_trigger / qq_dev_brief）
 ```
 
 > **重要**：不要连接 Orca 内置的 GitHub Connector（它会忽略 `cozyting-feedback[bot]` 与 `cozyting-developer[bot]` 的事件，且默认以维护者主号身份回复）。统一使用 `webhook.call` + `--results-to chat`，所有 GitHub 公开写操作一律经 `scripts/webhook-router/gh-app-token.sh <role>` 执行。
@@ -100,16 +100,20 @@ GitHub Webhook（issues / issue_comment / pull_request / release）
 
 用于在版本发布、用户可见 PR 合入或维护者手动点名时，自动产出发布动态/更新摘要/路线图草稿（交人确认后对外发布，不自行发版或直写公开渠道）。
 
-- **触发器**：`--on "webhook.call pick=body.cozyting_route.route,body.cozyting_route.delivery_id,body.cozyting_route.subject_key,body.cozyting_route.tag_name,body.cozyting_route.pr_number,body.cozyting_route.issue_number,body.cozyting_route.title,body.cozyting_route.html_url subject-from=body.cozyting_route.subject_key"`
+- **触发器**：`--on "webhook.call pick=body.cozyting_route.route,body.cozyting_route.delivery_id,body.cozyting_route.subject_key,body.cozyting_route.brief_stage,body.cozyting_route.event_key,body.cozyting_route.tag_name,body.cozyting_route.pr_number,body.cozyting_route.issue_number,body.cozyting_route.refs_issues,body.cozyting_route.title,body.cozyting_route.html_url subject-from=body.cozyting_route.subject_key"`
 - **结果输出**：`--results-to chat`
 - **会话模式**：`--runs-in new`
 - **边缘路由规则（Cloudflare 门卫，零重复唤醒、零日常噪音）**：
   1. `release_published`（`release` `published`）：`subject_key = release:<tag_name>`，含 `tag_name`、`title`、`html_url`。
-  2. `pr_merged_update`（同仓 `pull_request` `closed` 且 `merged === true`）：**仅当 PR 显式带有 `announce` 标签时触发**（普通 `feat:` / `fix:` / `bug` / `enhancement` 等常规合并 PR 不自动唤醒 `cozyting-ops`）；若该 PR 同时关联 `Fixes #N` / `Refs #N`，门卫会同时扇出到 `cozyting-triage`（`pr_merged_writeback`）与 `cozyting-ops`（`pr_merged_update`），互不抑制。
+  2. `pr_merged_update`（同仓 `pull_request` `closed` 且 `merged === true`）：**仅当 PR 显式带有 `announce` 标签时触发**（保留对外宣发更新通道）；若该 PR 同时关联 `Fixes #N` / `Refs #N`，门卫会同时扇出到 `cozyting-triage`（`pr_merged_writeback`）与 `cozyting-ops`，互不抑制。
   3. `ops_manual_trigger`（白名单 `CHATOPS_ALLOWED_USERS`）：
      - 在任意 Issue / PR 下评论 `@cozyting-ops`；
      - 给 Issue 添加 `announce` 或 `roadmap` 标签（`issues.labeled`）；
      - 给**已合并** PR 添加 `announce` 标签，或给 Open / 已合并 PR 添加 `roadmap` 标签（`pull_request.labeled`）。合并前给 Open PR 打 `announce` 会静默等待合并时由 `pr_merged_update` 触发一次，杜绝重复唤醒。
+  4. `qq_dev_brief`（QQ 群研发简报快讯，仅覆盖用户向里程碑 S2 / S3 / S4，不推送 S1 原始新开 Issue，按确定性 `event_key` 供下游实现 Exactly-Once 去重）：
+     - **Stage S2（`brief_stage: "confirmed"`）**：`issues.labeled` 且标签为 `confirmed`（非 PR、状态为 `open`），操作者须在 `CHATOPS_ALLOWED_USERS` 或为 `cozyting-triage[bot]`，且 Issue 不含排除标签（`duplicate`、`invalid`、`wontfix`、`question`、`ci`、`chore`、`documentation`、`automation`、`dependencies`）。`event_key = issue:<issue_number>:confirmed`，`subject_key = qq-brief-issue:<issue_number>:confirmed`，`refs_issues = [<issue_number>]`。
+     - **Stage S3（`brief_stage: "pr_opened"`）**：同仓非草稿、非 Dependabot PR 的 `pull_request.opened`（与 `reviewer` 的 `pr_auto_review` 并行扇出，互不影响）或 `pull_request.ready_for_review`。严格排除噪声标签（`ci`、`chore`、`documentation`、`automation`、`dependencies`）与非用户向标题前缀（`/^(ci|docs|chore|test|build|style|refactor)(\([^)]+\))?!?:/i`），且须具备用户向信号（正文经 `Fixes/Closes/Resolves/Refs/Related to #N` 关联 Issue、含 `bug`/`compatibility`/`enhancement`/`announce` 标签、或 `feat`/`fix` 标题前缀）。`event_key` 优先取 `issue:<refs_issues[0]>:pr_opened`（避免同 Issue 反复关开 PR 重复播报），无关联 Issue 时取 `pr:<pr_number>:opened`；`subject_key = qq-brief-<event_key>`。
+     - **Stage S4（`brief_stage: "pr_merged"`）**：同仓非 Dependabot 合并 PR（`pull_request.closed` 且 `merged === true`），除显式携带 `announce` 标签外同样排除噪声标签与非用户向标题前缀，且须具备上述用户向信号。`event_key = pr:<pr_number>:merged`，`subject_key = qq-brief-pr:<pr_number>:merged`，并保留 `triage` 的 `pr_merged_writeback` 与 `announce` 的 `pr_merged_update` 并行扇出。
 - **建议 Automation Prompt**：
 
 ```text
@@ -122,8 +126,9 @@ GitHub Webhook（issues / issue_comment / pull_request / release）
 
 按 cozyting_route.route 分流：
 1. release_published：读取 tag_name 对应的 Release 说明与变更事实，整理版本发布宣发草稿（中/英/日要点 + 诚实测试边界），在 Orca 设为 Needs you 供维护者审阅后发布。
-2. pr_merged_update：记录用户向合并 PR（pr_number / title / html_url）的亮点摘要，沉淀为下一版本更新亮点候选。
+2. pr_merged_update：记录带 announce 标签的用户向合并 PR（pr_number / title / html_url）的亮点摘要，沉淀为下一版本更新亮点候选。
 3. ops_manual_trigger：根据触发的 Issue / PR（issue_number / pr_number / title / html_url）起草对应公告、FAQ 或路线图更新建议，并在 Orca 交由维护者确认。
+4. qq_dev_brief：按 brief_stage（confirmed / pr_opened / pr_merged）与确定性 event_key 去重，生成简明 QQ 群研发进度快讯（不推送未确诊原始 Issue 或内部工程变更）。
 ```
 
 ### 5. （可选）每周定时巡检 Automation

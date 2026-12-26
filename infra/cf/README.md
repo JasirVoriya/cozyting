@@ -34,7 +34,7 @@
 - `GET /v1/feedback/:id/logs` — 读取该包日志
 - `GET /v1/feedback/:id/media/:name` — 读取该包媒体（`01.jpg` 等）
 - `GET /v1/feedback/by-issue/:number` — 按 Issue 号反查反馈包 meta（Issue→资源）
-- `POST /v1/github-webhook` — GitHub Webhook 门卫（校验 `X-Hub-Signature-256` HMAC、按 `X-GitHub-Delivery` 边缘去重、硬过滤 Bot/维护者普通评论与外部 fork PR 及非白名单 ChatOps，按角色分流转发到 Orca 三个核心 Bot 及可选 `cozyting-ops` 运营 Bot 的私密 `webhook.call` URL；支持同一合并 PR 事件同时扇出到 `triage` 与 `ops`；不托管任何 GitHub App 私钥）
+- `POST /v1/github-webhook` — GitHub Webhook 门卫（校验 `X-Hub-Signature-256` HMAC、按 `X-GitHub-Delivery` 边缘去重、硬过滤 Bot/维护者普通评论与外部 fork PR 及非白名单 ChatOps，按角色分流转发到 Orca 三个核心 Bot 及可选 `cozyting-ops` 运营 Bot 的私密 `webhook.call` URL；支持同一 PR 打开/合并事件同时扇出到 `reviewer`/`triage` 与 `ops`（含 `qq_dev_brief` S2/S3/S4 确定性快讯通道）；不托管任何 GitHub App 私钥）
 - 其余路径 — `env.ASSETS.fetch` 静态官网
 
 ### 反馈包布局（R2）
@@ -91,7 +91,14 @@ echo -n "<Orca ops webhook URL>" | npm run secret:orca-ops-url
 > 可选环境变量（在 Pages Dashboard → Settings → Environment variables 配置）：
 > - `CHATOPS_ALLOWED_USERS`：允许通过 `@cozyting-developer` / `@cozyting-reviewer` / `@cozyting-ops` 评论派单，或通过给 Issue/PR 打 `announce` / `roadmap` 标签触发 `ops_manual_trigger` 的 GitHub 登录名，逗号分隔（默认 `JasirVoriya`）。
 > - `ENABLE_ISSUE_TRIAGE`：是否启用普通社区 Issue / 评论分诊（默认 `true`，设 `false` 可临时暂停）。
-> - `ORCA_OPS_WEBHOOK_URL`（Secret，可选）：接收 `release.published`（`release_published`）、带 `announce` 标签的同仓合并 PR（`pr_merged_update`，与 `pr_merged_writeback` 自动扇出互不干扰；普通 `feat:`/`fix:`/`bug`/`enhancement` 合并 PR 不再自动唤醒）以及白名单触发的 `ops_manual_trigger`（`@cozyting-ops` 评论、`issues.labeled` 加 `announce`/`roadmap`、已合并 PR 加 `announce` 或任意 PR 加 `roadmap`）；需在 GitHub Webhook 额外勾选 `release` 事件。
+> - `ORCA_OPS_WEBHOOK_URL`（Secret，可选）：接收以下 `ops` 路由（未配置时优雅跳过，不影响 `triage`/`developer`/`reviewer`）：
+>   - `release_published`：`release.published`（`subject_key = release:<tag_name>`），需在 GitHub Webhook 额外勾选 `release` 事件。
+>   - `pr_merged_update`：带 `announce` 标签的同仓合并 PR（与 `triage/pr_merged_writeback` 自动扇出互不干扰）。
+>   - `ops_manual_trigger`：白名单触发的 `@cozyting-ops` 评论、`issues.labeled` 加 `announce`/`roadmap`、已合并 PR 加 `announce` 或任意 PR 加 `roadmap`。
+>   - `qq_dev_brief`：面向用户向里程碑的确定性 QQ 群研发简报通道（不推送 S1 原始新开 Issue，信封附 `brief_stage` 与 `event_key` 供下游 Exactly-Once 去重）：
+>     - **S2（`brief_stage: "confirmed"`）**：`issues.labeled` 加 `confirmed`（仅限维护者白名单或 `cozyting-triage[bot]`，Open 非 PR，排除 `duplicate`/`invalid`/`wontfix`/`question`/`ci`/`chore`/`documentation`/`automation`/`dependencies`），`event_key = issue:<issue_number>:confirmed`。
+>     - **S3（`brief_stage: "pr_opened"`）**：同仓非草稿、非 Dependabot 的 `pull_request.opened`（与 `reviewer/pr_auto_review` 并行扇出）或 `pull_request.ready_for_review`，排除噪声标签与 `ci`/`docs`/`chore`/`test`/`build`/`style`/`refactor` 标题前缀，要求关联 Issue（`Fixes/Closes/Resolves/Refs/Related to #N`）、用户向标签（`bug`/`compatibility`/`enhancement`/`announce`）或 `feat`/`fix` 标题前缀；`event_key = issue:<first_issue>:pr_opened`（无关联 Issue 时 `pr:<pr_number>:opened`）。
+>     - **S4（`brief_stage: "pr_merged"`）**：同仓非 Dependabot 合并 PR（`pull_request.closed` 且 `merged === true`），除显式 `announce` 标签外同样排除噪声标签与非用户向标题前缀，要求具备用户向信号；`event_key = pr:<pr_number>:merged`（保留 `triage/pr_merged_writeback` 与 `announce` 的 `pr_merged_update` 扇出）。
 
 ## 本地组装与部署
 
