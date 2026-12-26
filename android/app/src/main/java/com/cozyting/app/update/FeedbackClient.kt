@@ -1,5 +1,6 @@
 package com.cozyting.app.update
 
+import com.cozyting.app.diag.AppLogStore
 import com.cozyting.app.diag.DeviceEnvInfo
 import org.json.JSONArray
 import org.json.JSONObject
@@ -40,6 +41,31 @@ object FeedbackClient {
         data class Err(val message: String) : Result()
     }
 
+    /**
+     * 安全兜底裁剪：常规路径已由 [AppLogStore.buildBoundedExportText] 按区保尾裁剪；
+     * 若调用方直接传入超长日志，仍优先保留顶部诊断头与最新尾部，避免头部截断丢掉最新日志。
+     */
+    internal fun boundLogsForPayload(
+        logs: String?,
+        maxChars: Int = UpdateConfig.MAX_FEEDBACK_LOG_CHARS,
+    ): String? {
+        if (logs == null) return null
+        if (maxChars <= 0) return ""
+        if (logs.length <= maxChars) return logs
+
+        val runtimeSectionSep = "\n\n=== Runtime"
+        val splitIdx = logs.indexOf(runtimeSectionSep)
+        if (splitIdx in 1..(maxChars / 2)) {
+            val headerPart = logs.substring(0, splitIdx)
+            val bodyPart = logs.substring(splitIdx + 2)
+            val remain = maxChars - headerPart.length - 2
+            if (remain > 0) {
+                return headerPart + "\n\n" + AppLogStore.trimKeepingTail(bodyPart, remain)
+            }
+        }
+        return AppLogStore.trimKeepingTail(logs, maxChars)
+    }
+
     fun submit(payload: Payload): Result {
         if (!UpdateConfig.isAllowedHttpsUrl(UpdateConfig.FEEDBACK_API_URL)) {
             return Result.Err("invalid feedback url")
@@ -61,7 +87,7 @@ object FeedbackClient {
             .put("build_display", env.buildDisplay)
             .put("android_release", env.androidRelease)
             .put("android_sdk", env.androidSdk)
-            .put("logs", payload.logs?.take(UpdateConfig.MAX_FEEDBACK_LOG_CHARS) ?: JSONObject.NULL)
+            .put("logs", boundLogsForPayload(payload.logs, UpdateConfig.MAX_FEEDBACK_LOG_CHARS) ?: JSONObject.NULL)
 
         if (payload.media.isNotEmpty()) {
             val arr = JSONArray()

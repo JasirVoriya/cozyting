@@ -75,4 +75,10 @@ object AppLog {
         val store = init(appCtx)
         return store.writeExportFile(appCtx.cacheDir, header)
     }
+
+    fun exportBoundedText(context: Context, header: String, maxChars: Int): String {
+        val appCtx = context.applicationContext ?: context
+        val store = init(appCtx)
+        return store.buildBoundedExportText(header, maxChars)
+    }
 }

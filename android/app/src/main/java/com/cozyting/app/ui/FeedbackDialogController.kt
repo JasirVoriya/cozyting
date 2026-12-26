@@ -26,6 +26,7 @@ import android.widget.Toast
 import com.cozyting.app.R
 import com.cozyting.app.diag.AppLog
 import com.cozyting.app.diag.DeviceEnvInfo
+import com.cozyting.app.diag.FeedbackDiagnosticsSnapshot
 import com.cozyting.app.update.FeedbackClient
 import com.cozyting.app.update.FeedbackMediaEncoder
 import com.cozyting.app.update.UpdateConfig
@@ -513,7 +514,9 @@ object FeedbackDialogController {
             ioExecutor.execute {
                 val logs = if (includeLogs.isChecked) {
                     runCatching {
-                        AppLog.exportFile(activity.applicationContext, buildDiagHeader(env)).readText()
+                        val appCtx = activity.applicationContext
+                        val header = buildDiagHeader(appCtx, env)
+                        AppLog.exportBoundedText(appCtx, header, UpdateConfig.MAX_FEEDBACK_LOG_CHARS)
                     }.getOrNull()
                 } else {
                     null
@@ -809,16 +812,8 @@ object FeedbackDialogController {
         }
     }
 
-    private fun buildDiagHeader(env: DeviceEnvInfo): String {
-        return buildString {
-            appendLine("=== CozyTing Feedback Attachment ===")
-            appendLine("app_version: ${env.appVersion} (${env.appVersionCode})")
-            appendLine("device_name: ${env.displayDeviceName}")
-            appendLine("market_name: ${env.marketName.ifBlank { "-" }}")
-            appendLine("brand/model: ${env.brand} / ${env.modelCode}")
-            appendLine("oem_rom: ${env.oemRomLabel}")
-            appendLine("android: ${env.androidRelease} (API ${env.androidSdk})")
-            appendLine("build_display: ${env.buildDisplay}")
-        }
+    internal fun buildDiagHeader(context: android.content.Context, env: DeviceEnvInfo): String {
+        val snapshot = FeedbackDiagnosticsSnapshot.capture(context)
+        return FeedbackDiagnosticsSnapshot.buildFeedbackHeader(env, snapshot)
     }
 }

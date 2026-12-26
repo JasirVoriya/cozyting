@@ -831,9 +831,9 @@ class LogViewerActivity : Activity() {
     }
 
     private fun exportAndShareLogs() {
-        val header = buildDiagnosticHeader()
         ioExecutor.execute {
             val result = runCatching {
+                val header = buildDiagnosticHeader()
                 val file = AppLog.exportFile(applicationContext, header)
                 val authority = "${applicationContext.packageName}.update.fileprovider"
                 val uri = FileProvider.getUriForFile(applicationContext, authority, file)
@@ -885,6 +885,7 @@ class LogViewerActivity : Activity() {
 
     private fun buildDiagnosticHeader(): String {
         val now = SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())
+        val snapshot = FeedbackDiagnosticsSnapshot.capture(applicationContext)
         return buildString {
             appendLine("=== CozyTing Diagnostic Logs ===")
             appendLine("exported_at: $now")
@@ -893,7 +894,9 @@ class LogViewerActivity : Activity() {
             appendLine("android_sdk: ${Build.VERSION.SDK_INT} (Android ${Build.VERSION.RELEASE})")
             appendLine("device: ${Build.MANUFACTURER} ${Build.MODEL}")
             appendLine("locale: ${Locale.getDefault().toLanguageTag()}")
-        }
+            appendLine()
+            appendLine(snapshot.formatSnapshotSection())
+        }.trimEnd()
     }
 
     private fun highlightSearch(text: String, query: String): CharSequence {

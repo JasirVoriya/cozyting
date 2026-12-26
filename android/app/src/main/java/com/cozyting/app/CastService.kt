@@ -6,9 +6,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import androidx.core.content.ContextCompat
 import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -20,6 +23,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import com.cozyting.app.diag.AppLog
+import com.cozyting.app.diag.CastLifecycleTelemetry
 import com.cozyting.app.capture.AndroidPackageIdentityLookup
 import com.cozyting.app.capture.AudioCaptureBackend
 import com.cozyting.app.capture.AutoSourceSelectionPolicy
@@ -473,6 +477,48 @@ class CastService : Service() {
     @Volatile internal var noAudioHintPosted = false
     internal val silenceTracker = CaptureSilenceTracker()
     internal val silenceRecoveryPolicy = SilenceRecoveryPolicy()
+    internal val lifecycleTelemetry = CastLifecycleTelemetry()
+    @Volatile private var lifecycleReceiverRegistered = false
+    private val lifecycleReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (!running.get()) return
+            val action = intent?.action ?: return
+            val pm = runCatching { getSystemService(PowerManager::class.java) }.getOrNull()
+            val interactive = runCatching { pm?.isInteractive }.getOrNull()
+            val powerSave = runCatching { pm?.isPowerSaveMode }.getOrNull()
+            val engine = activeEngineMode.id
+            val nowMs = clockMsProvider()
+            val line = when (action) {
+                Intent.ACTION_SCREEN_OFF -> lifecycleTelemetry.recordScreenEvent(
+                    screenOn = false,
+                    interactive = interactive,
+                    powerSave = powerSave,
+                    engine = engine,
+                    paused = paused,
+                    nowMs = nowMs,
+                )
+                Intent.ACTION_SCREEN_ON -> lifecycleTelemetry.recordScreenEvent(
+                    screenOn = true,
+                    interactive = interactive,
+                    powerSave = powerSave,
+                    engine = engine,
+                    paused = paused,
+                    nowMs = nowMs,
+                )
+                PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> lifecycleTelemetry.recordPowerSaveChanged(
+                    powerSave = powerSave ?: false,
+                    interactive = interactive,
+                    engine = engine,
+                    paused = paused,
+                    nowMs = nowMs,
+                )
+                else -> null
+            }
+            if (line != null) {
+                AppLog.i(TAG, line)
+            }
+        }
+    }
     internal var clockMsProvider: () -> Long = { SystemClock.elapsedRealtime() }
     internal var autoRebuildExecutorForTest: ((Runnable) -> Unit)? = null
     @Volatile private var activeSilenceHint: String = ""
@@ -548,6 +594,7 @@ class CastService : Service() {
             ACTION_PAUSE -> {
                 bg("pause") {
                     paused = true
+                    lifecycleTelemetry.resetCaptureTiming()
                     silenceRecoveryPolicy.onPlaybackPausedOrInactive()?.let { cleared ->
                         silenceRecoveryState = cleared
                         main.post {
@@ -562,7 +609,16 @@ class CastService : Service() {
                 }
                 return START_NOT_STICKY
             }
-            ACTION_RESUME -> { bg("resume") { event("恢复: " + NativeBridge.resume(h)); paused = false; updateNotification(); QuickSettingsTileCompat.requestListeningState(this) }; return START_NOT_STICKY }
+            ACTION_RESUME -> {
+                bg("resume") {
+                    lifecycleTelemetry.resetCaptureTiming()
+                    event("恢复: " + NativeBridge.resume(h))
+                    paused = false
+                    updateNotification()
+                    QuickSettingsTileCompat.requestListeningState(this)
+                }
+                return START_NOT_STICKY
+            }
             ACTION_ADD -> {
                 val ip = intent.getStringExtra(EXTRA_IP).orEmpty().trim()
                 val reqVol = intent.getIntExtra(EXTRA_VOLUME, -1)
@@ -697,6 +753,7 @@ class CastService : Service() {
         lastStats = mergeConnectingReceivers("", initialIps.toSet())
         updateNotification(force = true)
         acquireLocks()
+        registerLifecycleTelemetryReceiver()
 
         if (source == "app") {
             if (activeEngineMode == CaptureEngineMode.WIRELESS_DEBUG) {
@@ -906,6 +963,7 @@ class CastService : Service() {
         noAudioHintPosted = false
         silenceTracker.reset()
         silenceRecoveryPolicy.reset()
+        lifecycleTelemetry.reset()
         activeSilenceHint = ""
         silenceHintMessage = ""
         silenceRecoveryState = SilenceRecoverySnapshot()
@@ -1155,6 +1213,7 @@ class CastService : Service() {
                 is AudioCaptureBackend.StartResult.Started -> {
                     activeMuteHandling = result.muteHandling
                     silenceTracker.resetForRecoveryProbe()
+                    lifecycleTelemetry.resetCaptureTiming()
                     silenceRecoveryState = silenceRecoveryPolicy.onRebuildFinished(
                         succeeded = true,
                         keepLocalOutput = activeKeepLocalOutput,
@@ -1232,6 +1291,7 @@ class CastService : Service() {
                 when (result) {
                     is AudioCaptureBackend.StartResult.Started -> {
                         activeMuteHandling = result.muteHandling
+                        lifecycleTelemetry.resetCaptureTiming()
                         val okLine = "SILENCE_RECOVERY action=disable_local_mute_result " +
                             "ok=true keepLocal=true detail=${result.statusLine}"
                         runCatching { AppLog.i(TAG, okLine) }
@@ -1310,6 +1370,14 @@ class CastService : Service() {
                     }
                     val tick = ++statsTick
                     evaluateSilenceTick(targetSessionPlaying)
+                    val audioMode = runCatching { getSystemService(AudioManager::class.java)?.mode }.getOrNull()
+                    if (audioMode != null) {
+                        lifecycleTelemetry.recordAudioModeIfChanged(
+                            audioMode = audioMode,
+                            engine = activeEngineMode.id,
+                            nowMs = clockMsProvider(),
+                        )?.let { AppLog.i(TAG, it) }
+                    }
                     // 主路径为系统 MediaSession 事件回调；此处仅每 10 秒低频兜底一次且仅在快照变化时触发业务
                     if (source == "app" && tick % 10 == 0 && settingsStore.autoDetectAudioSource) {
                         main.post {
@@ -1585,6 +1653,7 @@ class CastService : Service() {
                     noAudioHintPosted = false
                     silenceTracker.reset()
                     silenceRecoveryPolicy.reset()
+                    lifecycleTelemetry.resetCaptureTiming()
                     activeSilenceHint = ""
                     silenceHintMessage = ""
                     silenceRecoveryState = SilenceRecoverySnapshot()
@@ -1717,6 +1786,7 @@ class CastService : Service() {
 
     private fun onCapturedPcmFrame(enc: AacEncoder, buf: ByteArray, len: Int) {
         if (paused || !running.get()) return
+        val arrivalMs = clockMsProvider()
         var framePeak = 0
         var i = 0
         while (i + 1 < len) {
@@ -1749,7 +1819,17 @@ class CastService : Service() {
             AppLog.i(TAG, "capture blocks=$blocks peak=$pcmPeak aacProduced=${enc.produced}")
             pcmPeak = 0
         }
+        val encodeStartMs = clockMsProvider()
         enc.encode(buf, len)
+        val encodeElapsedMs = (clockMsProvider() - encodeStartMs).coerceAtLeast(0L)
+        val stallLines = lifecycleTelemetry.recordCaptureTiming(
+            frameArrivalMs = arrivalMs,
+            encodeElapsedMs = encodeElapsedMs,
+            engine = activeEngineMode.id,
+        )
+        for (line in stallLines) {
+            AppLog.w(TAG, line)
+        }
     }
 
     internal fun registerProjectionCallback(createdProjection: MediaProjection): MediaProjection.Callback {
@@ -1793,6 +1873,7 @@ class CastService : Service() {
         activeInitialIps = emptyList()
         clearActiveReceiverIps()
         lastNotificationSignature = ""
+        unregisterLifecycleTelemetryReceiver()
         releaseLocks()
         runCatching { getSystemService(NotificationManager::class.java).cancel(NOTIF_ID) }
         QuickSettingsTileCompat.requestListeningState(this)
@@ -1848,6 +1929,7 @@ class CastService : Service() {
         activeGrantSession?.let { sessionPolicy.hasReusableGrant(it) }
         activeGrantSession = null
         captureUid = -1
+        unregisterLifecycleTelemetryReceiver()
         releaseLocks()
         // 通知可被用户关掉后仍可通过 App 停止；这里主动取消 ongoing
         runCatching { getSystemService(NotificationManager::class.java).cancel(NOTIF_ID) }
@@ -1863,6 +1945,7 @@ class CastService : Service() {
             AppLog.i(TAG, "STOP_TRIGGER trigger=${CastStopDiagnostics.TRIGGER_ON_DESTROY} running=false")
         }
         stopCast(CastStopDiagnostics.TRIGGER_ON_DESTROY)
+        unregisterLifecycleTelemetryReceiver()
         stopAutoSourceMonitor()
         switchExecutor.shutdownNow()
         super.onDestroy()
@@ -1890,6 +1973,28 @@ class CastService : Service() {
         wifiLock = null
         wakeLock = null
         AppLog.i(TAG, "locks released")
+    }
+
+    private fun registerLifecycleTelemetryReceiver() {
+        if (lifecycleReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        }
+        val registered = runCatching {
+            ContextCompat.registerReceiver(this, lifecycleReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            true
+        }.getOrDefault(false)
+        if (registered) {
+            lifecycleReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterLifecycleTelemetryReceiver() {
+        if (!lifecycleReceiverRegistered) return
+        lifecycleReceiverRegistered = false
+        runCatching { unregisterReceiver(lifecycleReceiver) }
     }
 
     private fun startForegroundCompat() {
