@@ -21,6 +21,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
 import com.cozyting.app.diag.AppLog
 import com.cozyting.app.diag.CastLifecycleTelemetry
@@ -44,6 +45,7 @@ import com.cozyting.app.capture.SilenceRecoverySnapshot
 import com.cozyting.app.capture.TargetAppSelection
 import com.cozyting.app.capture.shell.PairingNotificationGuide
 import com.cozyting.app.capture.shell.ShellCaptureBackend
+import com.cozyting.app.cast.ActiveAudioUidSelector
 import com.cozyting.app.cast.ActiveMediaSessionSelector
 import com.cozyting.app.cast.AndroidStreamMusicVolume
 import com.cozyting.app.cast.CastNotificationFormatter
@@ -459,8 +461,16 @@ class CastService : Service() {
     @Volatile private var activeMuteHandling: AudioCaptureBackend.LocalMuteHandling =
         AudioCaptureBackend.LocalMuteHandling.MANAGED_BY_GLOBAL_STREAM_MUTE
     @Volatile private var activeKeepLocalOutput: Boolean = false
+    private enum class HotSwitchTrigger {
+        MANUAL,
+        MEDIA_SESSION,
+        ACTIVE_AUDIO_UID,
+    }
+
     private val switchExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "capture-switch") }
     private var sessionTracker: NowPlayingTracker? = null
+    private val activeAudioUidSelector = ActiveAudioUidSelector()
+    @Volatile private var autoSourceMonitorActive = false
     private var blockedUntilNewPlaySeq: Map<String, Long> = emptyMap()
     private var initialBlockedPackage: String? = null
     private var initialSessionsSnapshotted = false
@@ -472,7 +482,7 @@ class CastService : Service() {
     @Volatile internal var dropped = 0L
     private var projectionType = false
     private var activeGrantSession: String? = null
-    private var captureUid: Int = -1
+    @Volatile private var captureUid: Int = -1
     private val sessionPolicy = ProjectionSessionPolicy()
     @Volatile internal var noAudioHintPosted = false
     internal val silenceTracker = CaptureSilenceTracker()
@@ -657,16 +667,34 @@ class CastService : Service() {
                 val blocked = intent.getStringExtra(EXTRA_MANUAL_OVERRIDE_BLOCKED_PKG)?.trim()
                     ?.takeIf { it.isNotEmpty() }
                 if (running.get() && source == "app" && pkg.isNotEmpty()) {
+                    val currentSnaps = sessionTracker?.currentSessionsSnapshot().orEmpty()
                     if (blocked != null) {
-                        val currentSnaps = sessionTracker?.currentSessionsSnapshot().orEmpty()
                         val blockedSeq = currentSnaps
                             .filter { it.packageName == blocked && it.isPlaying }
                             .maxOfOrNull { it.lastBecamePlayingSeq }
                             ?: Long.MAX_VALUE
                         blockedUntilNewPlaySeq = blockedUntilNewPlaySeq + (blocked to blockedSeq)
                     }
+                    val prevPkg = targetPackage
+                    if (prevPkg.isNotBlank() && prevPkg != pkg) {
+                        val prevSeq = currentSnaps
+                            .filter { it.packageName == prevPkg && it.isPlaying }
+                            .maxOfOrNull { it.lastBecamePlayingSeq }
+                        if (prevSeq != null) {
+                            blockedUntilNewPlaySeq = blockedUntilNewPlaySeq + (prevPkg to prevSeq)
+                        }
+                    }
+                    activeAudioUidSelector.onManualSwitchRequested(
+                        currentUid = captureUid,
+                        blockedUid = blocked?.let { uidForPackage(it) } ?: -1,
+                        newTargetUid = uidForPackage(pkg),
+                    )
                     if (pkg != targetPackage && pkg != switchingToPackage) {
-                        requestHotSwitchTarget(pkg, label.ifEmpty { resolveAppLabel(pkg) }, autoDetected = false)
+                        requestHotSwitchTarget(
+                            newPackage = pkg,
+                            newLabel = label.ifEmpty { resolveAppLabel(pkg) },
+                            trigger = HotSwitchTrigger.MANUAL,
+                        )
                     }
                 }
                 return START_NOT_STICKY
@@ -1493,13 +1521,35 @@ class CastService : Service() {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
         }.getOrDefault(pkg.substringAfterLast('.').ifBlank { pkg })
 
+    private fun packagesForUid(uid: Int): List<String> =
+        if (uid <= 0) {
+            emptyList()
+        } else {
+            runCatching { packageManager.getPackagesForUid(uid)?.toList().orEmpty() }.getOrDefault(emptyList())
+        }
+
+    private fun uidForPackage(pkg: String): Int =
+        if (pkg.isBlank()) {
+            -1
+        } else {
+            runCatching { packageManager.getApplicationInfo(pkg, 0).uid }.getOrDefault(-1)
+        }
+
     private fun startAutoSourceMonitor() {
         val pendingInitialBlocked = initialBlockedPackage
         stopAutoSourceMonitor()
-        if (!running.get() || source != "app") return
+        if (!running.get() || source != "app" || activeScopeMode != CaptureScopeMode.SINGLE_APP) return
         initialBlockedPackage = pendingInitialBlocked
         initialSessionsSnapshotted = false
         blockedUntilNewPlaySeq = emptyMap()
+        activeAudioUidSelector.reset()
+        pendingInitialBlocked?.let { blockedPkg ->
+            val blockedUid = uidForPackage(blockedPkg)
+            if (blockedUid > 0 && blockedUid != captureUid) {
+                activeAudioUidSelector.suppressUidUntilStopped(blockedUid)
+            }
+        }
+        autoSourceMonitorActive = true
         sessionTracker = NowPlayingTracker(
             context = this,
             onUpdate = {},
@@ -1509,15 +1559,54 @@ class CastService : Service() {
     }
 
     private fun stopAutoSourceMonitor() {
+        autoSourceMonitorActive = false
         sessionTracker?.stop()
         sessionTracker = null
+        activeAudioUidSelector.reset()
         blockedUntilNewPlaySeq = emptyMap()
         initialBlockedPackage = null
         initialSessionsSnapshotted = false
     }
 
+    private fun onShellActiveMediaUids(activeMediaUids: List<Int>) {
+        if (!autoSourceMonitorActive || !running.get()) {
+            activeAudioUidSelector.reset()
+            return
+        }
+        val globalEnabled = if (::settingsStore.isInitialized) settingsStore.autoDetectAudioSource else false
+        val configuredSourceMode = if (::settingsStore.isInitialized) settingsStore.sourceMode else source
+        val effectiveSourceMode = if (source == "app" && configuredSourceMode == "app") "app" else "silent"
+        val favs = if (::targetStore.isInitialized) targetStore.loadFavoriteSources() else emptyList()
+        val decision = activeAudioUidSelector.onHeartbeat(
+            input = ActiveAudioUidSelector.Input(
+                isCasting = running.get(),
+                engineMode = activeEngineMode,
+                scopeMode = activeScopeMode,
+                sourceMode = effectiveSourceMode,
+                globalAutoDetectEnabled = globalEnabled,
+                currentSelectedPackage = targetPackage,
+                currentSelectedUid = captureUid,
+                selfPackage = packageName,
+                selfUid = Process.myUid(),
+                favoriteSources = favs,
+                activeMediaUids = activeMediaUids,
+                nowMs = clockMsProvider(),
+                switchInProgress = switchingToPackage != null,
+            ),
+            packagesForUid = { uid -> packagesForUid(uid) },
+        )
+        val switchTo = decision as? ActiveAudioUidSelector.Decision.SwitchTo ?: return
+        if (switchTo.packageName == targetPackage || switchTo.packageName == switchingToPackage) return
+        requestHotSwitchTarget(
+            newPackage = switchTo.packageName,
+            newLabel = resolveAppLabel(switchTo.packageName),
+            trigger = HotSwitchTrigger.ACTIVE_AUDIO_UID,
+            candidateUid = switchTo.uid,
+        )
+    }
+
     private fun onActiveSessionsChanged(sessions: List<ActiveMediaSessionSelector.SessionSnapshot>) {
-        if (!running.get() || source != "app") return
+        if (!running.get() || source != "app" || activeScopeMode != CaptureScopeMode.SINGLE_APP) return
         if (!initialSessionsSnapshotted) {
             initialSessionsSnapshotted = true
             val initialBlocked = linkedMapOf<String, Long>()
@@ -1572,16 +1661,53 @@ class CastService : Service() {
         )
         val nextPkg = (decision as? AutoSourceSelectionPolicy.Decision.AutoSelect)?.packageName ?: return
         if (nextPkg == targetPackage || nextPkg == switchingToPackage) return
-        requestHotSwitchTarget(nextPkg, resolveAppLabel(nextPkg), autoDetected = true)
+        requestHotSwitchTarget(
+            newPackage = nextPkg,
+            newLabel = resolveAppLabel(nextPkg),
+            trigger = HotSwitchTrigger.MEDIA_SESSION,
+        )
     }
 
-    private fun requestHotSwitchTarget(newPackage: String, newLabel: String, autoDetected: Boolean) {
+    private fun onHotSwitchSucceededOnMain(
+        trigger: HotSwitchTrigger,
+        previousPackage: String,
+        previousUid: Int,
+        newPackage: String,
+        newUid: Int,
+    ) {
+        if (!running.get()) return
+        activeAudioUidSelector.onTargetSwitched(
+            previousUid = previousUid,
+            newUid = newUid,
+            suppressCurrentlyActiveOthers = trigger == HotSwitchTrigger.MANUAL,
+        )
+        if (trigger != HotSwitchTrigger.MEDIA_SESSION &&
+            previousPackage.isNotBlank() &&
+            previousPackage != newPackage
+        ) {
+            val prevPlayingSeq = sessionTracker?.currentSessionsSnapshot()
+                ?.filter { it.packageName == previousPackage && it.isPlaying }
+                ?.maxOfOrNull { it.lastBecamePlayingSeq }
+            if (prevPlayingSeq != null) {
+                blockedUntilNewPlaySeq = blockedUntilNewPlaySeq + (previousPackage to prevPlayingSeq)
+            }
+        }
+    }
+
+    private fun requestHotSwitchTarget(
+        newPackage: String,
+        newLabel: String,
+        trigger: HotSwitchTrigger,
+        candidateUid: Int = -1,
+    ) {
         switchingToPackage = newPackage
         switchExecutor.execute {
             try {
-                hotSwitchCaptureTarget(newPackage, newLabel, autoDetected)
+                hotSwitchCaptureTarget(newPackage, newLabel, trigger, candidateUid)
             } finally {
-                if (switchingToPackage == newPackage) switchingToPackage = null
+                main.post {
+                    if (switchingToPackage == newPackage) switchingToPackage = null
+                }
             }
         }
     }
@@ -1617,12 +1743,18 @@ class CastService : Service() {
      * 在保持当前采集后端与音箱投送会话不断线的前提下，按严格单 UID 热切换捕获目标。
      * 任何解析或重建失败一律 fail-closed（尝试恢复原 UID，无法恢复则停止会话），绝不退化全系统捕获。
      */
-    private fun hotSwitchCaptureTarget(newPackage: String, newLabel: String, autoDetected: Boolean) {
+    private fun hotSwitchCaptureTarget(
+        newPackage: String,
+        newLabel: String,
+        trigger: HotSwitchTrigger,
+        candidateUid: Int = -1,
+    ) {
         synchronized(captureLock) {
             val backend = captureBackend ?: return
             if (!running.get() || source != "app" || activeScopeMode != CaptureScopeMode.SINGLE_APP) return
             if (newPackage.isBlank() || newPackage == targetPackage) return
 
+            val autoDetected = trigger != HotSwitchTrigger.MANUAL
             val locCtx = com.cozyting.app.ui.AppLocaleManager.localizedContext(this)
             val modeLabel = if (autoDetected) "自动" else "手动"
             val approvedShared = targetStore.loadSharedUidConsent(newPackage)
@@ -1631,6 +1763,9 @@ class CastService : Service() {
                 is CaptureTargetResult.Ok -> r
                 is CaptureTargetResult.Fail -> {
                     event("${modeLabel}切换音源被拒绝[${r.reason}]: ${r.messageZh}")
+                    if (trigger == HotSwitchTrigger.ACTIVE_AUDIO_UID && candidateUid > 0) {
+                        main.post { activeAudioUidSelector.suppressUidUntilStopped(candidateUid) }
+                    }
                     if (!autoDetected) {
                         hotSwitchFeedback.set(locCtx.getString(R.string.cast_hotswitch_rejected, r.localizedMessage(locCtx)))
                         main.post { targetChangeListener?.invoke() }
@@ -1641,7 +1776,12 @@ class CastService : Service() {
             val prevPkg = targetPackage
             val prevUid = captureUid
             val prevLabel = targetLabel.ifBlank { prevPkg.substringAfterLast('.') }
-            event("正在${modeLabel}热切换音源：$prevLabel -> $newLabel（uid $prevUid -> ${resolved.uid}）")
+            val triggerTag = when (trigger) {
+                HotSwitchTrigger.MANUAL -> "手动"
+                HotSwitchTrigger.MEDIA_SESSION -> "自动"
+                HotSwitchTrigger.ACTIVE_AUDIO_UID -> "发声自动"
+            }
+            event("正在${triggerTag}热切换音源：$prevLabel -> $newLabel（uid $prevUid -> ${resolved.uid}）")
 
             when (val switched = backend.hotSwitchUid(resolved.uid, activeKeepLocalOutput)) {
                 is AudioCaptureBackend.StartResult.Started -> {
@@ -1669,13 +1809,20 @@ class CastService : Service() {
                         hotSwitchFeedback.set(locCtx.getString(R.string.cast_hotswitch_ok, newLabel))
                     }
                     event(
-                        if (autoDetected) {
-                            "已自动切换音源：$newLabel（uid=${resolved.uid}）"
-                        } else {
-                            "已切换音源：$newLabel（uid=${resolved.uid}）"
+                        when (trigger) {
+                            HotSwitchTrigger.MANUAL -> "已切换音源：$newLabel（uid=${resolved.uid}）"
+                            HotSwitchTrigger.MEDIA_SESSION -> "已自动切换音源：$newLabel（uid=${resolved.uid}）"
+                            HotSwitchTrigger.ACTIVE_AUDIO_UID -> "已按活跃发声自动切换音源：$newLabel（uid=${resolved.uid}）"
                         },
                     )
                     main.post {
+                        onHotSwitchSucceededOnMain(
+                            trigger = trigger,
+                            previousPackage = prevPkg,
+                            previousUid = prevUid,
+                            newPackage = resolved.packageName,
+                            newUid = resolved.uid,
+                        )
                         updateNotification()
                         targetChangeListener?.invoke()
                     }
@@ -1684,6 +1831,12 @@ class CastService : Service() {
                     if (switched.messageZh.contains("已恢复原音源")) {
                         lastFailMessage = ""
                         event("无法热切换至 $newLabel，已保持当前音源 $prevLabel：${switched.messageZh}")
+                        if (trigger == HotSwitchTrigger.ACTIVE_AUDIO_UID) {
+                            val failedUid = if (candidateUid > 0) candidateUid else resolved.uid
+                            if (failedUid > 0) {
+                                main.post { activeAudioUidSelector.suppressUidUntilStopped(failedUid) }
+                            }
+                        }
                         if (!autoDetected) {
                             hotSwitchFeedback.set(locCtx.getString(R.string.cast_hotswitch_reverted, newLabel, prevLabel))
                         }
@@ -1734,6 +1887,11 @@ class CastService : Service() {
                     isSessionRunning = { running.get() },
                     onEvent = { event(it) },
                     authMethod = activeShellAuthMethod,
+                    onActiveMediaUids = { uids ->
+                        if (autoSourceMonitorActive && running.get()) {
+                            main.post { onShellActiveMediaUids(uids) }
+                        }
+                    },
                 )
             }
         }
@@ -1885,6 +2043,7 @@ class CastService : Service() {
         if (!running.getAndSet(false)) return
         projectionLifecycleGuard.beginIntentionalStop()
         event(CastStopDiagnostics.stopCleanupEvent(trigger))
+        autoSourceMonitorActive = false
         switchingToPackage = null
         hotSwitchFeedback.set("")
         main.post { stopAutoSourceMonitor() }

@@ -1,5 +1,6 @@
 package com.cozyting.app.capture.shell
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -172,6 +173,7 @@ object ShellCaptureProtocol {
         error: String = "",
         pong: Boolean = false,
         diag: CaptureDiagMeta? = null,
+        activeMediaUids: List<Int> = emptyList(),
     ): String = JSONObject().apply {
         put("ok", ok)
         if (muteHandling.isNotBlank()) put("mute_handling", muteHandling)
@@ -179,6 +181,18 @@ object ShellCaptureProtocol {
         if (error.isNotBlank()) put("error", error)
         if (pong) put("pong", true)
         if (diag != null) put("diag", diag.toJson())
+        if (activeMediaUids.isNotEmpty()) {
+            val seen = HashSet<Int>(activeMediaUids.size)
+            val arr = JSONArray()
+            for (uid in activeMediaUids) {
+                if (uid > 0 && seen.add(uid)) {
+                    arr.put(uid)
+                }
+            }
+            if (arr.length() > 0) {
+                put("active_media_uids", arr)
+            }
+        }
     }.toString()
 
     data class ParsedResponse(
@@ -188,6 +202,7 @@ object ShellCaptureProtocol {
         val error: String,
         val pong: Boolean,
         val diag: CaptureDiagMeta? = null,
+        val activeMediaUids: List<Int> = emptyList(),
     )
 
     fun parseResponse(line: String?): ParsedResponse? {
@@ -201,8 +216,27 @@ object ShellCaptureProtocol {
                 error = o.optString("error", ""),
                 pong = o.optBoolean("pong", false),
                 diag = CaptureDiagMeta.fromJson(o.optJSONObject("diag")),
+                activeMediaUids = parsePositiveUidArray(o.optJSONArray("active_media_uids")),
             )
         }.getOrNull()
+    }
+
+    private fun parsePositiveUidArray(arr: JSONArray?): List<Int> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val out = ArrayList<Int>(arr.length())
+        val seen = HashSet<Int>(arr.length())
+        for (i in 0 until arr.length()) {
+            val raw = arr.opt(i)
+            val uid = when (raw) {
+                is Number -> raw.toInt()
+                is String -> raw.trim().toIntOrNull() ?: -1
+                else -> -1
+            }
+            if (uid > 0 && seen.add(uid)) {
+                out.add(uid)
+            }
+        }
+        return out
     }
 
     /**

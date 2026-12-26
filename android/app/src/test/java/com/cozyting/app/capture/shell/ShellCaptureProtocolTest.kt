@@ -158,4 +158,133 @@ class ShellCaptureProtocolTest {
         assertTrue(ShellCaptureProtocol.HEARTBEAT_MAX_CONSECUTIVE_TIMEOUTS >= 2)
         assertTrue(ShellCaptureProtocol.AUTO_RESPAWN_MAX_ATTEMPTS >= 1)
     }
+
+    @Test
+    fun pingResponseActiveMediaUidsRoundTripAndBackwardCompatibility() {
+        val encoded = ShellCaptureProtocol.encodeResponse(
+            ok = true,
+            pong = true,
+            activeMediaUids = listOf(10300, 10200, 10300, 0, -5),
+        )
+        val parsed = ShellCaptureProtocol.parseResponse(encoded)!!
+        assertTrue(parsed.ok)
+        assertTrue(parsed.pong)
+        assertEquals(listOf(10300, 10200), parsed.activeMediaUids)
+
+        // Empty list omits field and parses back as empty
+        val emptyEncoded = ShellCaptureProtocol.encodeResponse(ok = true, pong = true, activeMediaUids = emptyList())
+        assertFalse(emptyEncoded.contains("active_media_uids"))
+        assertEquals(emptyList<Int>(), ShellCaptureProtocol.parseResponse(emptyEncoded)!!.activeMediaUids)
+
+        // Legacy pong without active_media_uids field parses cleanly
+        val legacy = ShellCaptureProtocol.parseResponse("""{"ok":true,"pong":true}""")!!
+        assertTrue(legacy.ok)
+        assertTrue(legacy.pong)
+        assertEquals(emptyList<Int>(), legacy.activeMediaUids)
+
+        // Null / malformed / mixed active_media_uids degrade safely
+        assertEquals(
+            emptyList<Int>(),
+            ShellCaptureProtocol.parseResponse("""{"ok":true,"pong":true,"active_media_uids":null}""")!!.activeMediaUids,
+        )
+        assertEquals(
+            emptyList<Int>(),
+            ShellCaptureProtocol.parseResponse("""{"ok":true,"pong":true,"active_media_uids":"bad"}""")!!.activeMediaUids,
+        )
+        assertEquals(
+            listOf(10421, 10422),
+            ShellCaptureProtocol.parseResponse(
+                """{"ok":true,"pong":true,"active_media_uids":[10421,-1,0,"10422",10421,"oops",null]}""",
+            )!!.activeMediaUids,
+        )
+    }
+
+    private class FakeAudioAttributes(private val usage: Int) {
+        @Suppress("unused")
+        fun getUsage(): Int = usage
+    }
+
+    private class FakePlaybackConfig(
+        private val usage: Int,
+        private val state: Int,
+        private val uid: Int,
+    ) {
+        @Suppress("unused")
+        fun getAudioAttributes(): FakeAudioAttributes = FakeAudioAttributes(usage)
+
+        @Suppress("unused")
+        fun getPlayerState(): Int = state
+
+        @Suppress("unused")
+        fun getClientUid(): Int = uid
+    }
+
+    private class FakeActiveOnlyPlaybackConfig(
+        private val usage: Int,
+        private val active: Boolean,
+        private val uid: Int,
+    ) {
+        @Suppress("unused")
+        fun getAudioAttributes(): FakeAudioAttributes = FakeAudioAttributes(usage)
+
+        @Suppress("unused")
+        fun isActive(): Boolean = active
+
+        @Suppress("unused")
+        fun getClientUid(): Int = uid
+    }
+
+    private class ThrowingPlaybackConfig {
+        @Suppress("unused")
+        fun getAudioAttributes(): FakeAudioAttributes = throw SecurityException("hidden api blocked")
+
+        @Suppress("unused")
+        fun getPlayerState(): Int = AudioPlaybackUidProbe.DEFAULT_PLAYER_STATE_STARTED
+
+        @Suppress("unused")
+        fun getClientUid(): Int = 10999
+    }
+
+    private class MissingMethodsPlaybackConfig
+
+    @Test
+    fun audioPlaybackUidProbeFiltersUsageStateSelfUidAndDegradesSafely() {
+        val usageMedia = 1 // AudioAttributes.USAGE_MEDIA
+        val usageNotification = 5 // AudioAttributes.USAGE_NOTIFICATION
+        val stateStarted = AudioPlaybackUidProbe.DEFAULT_PLAYER_STATE_STARTED
+        val statePaused = 3
+        val stateStopped = 4
+
+        val configs = listOf<Any?>(
+            null,
+            FakePlaybackConfig(usage = usageMedia, state = stateStarted, uid = 10500),
+            FakePlaybackConfig(usage = usageMedia, state = stateStarted, uid = 10200),
+            FakePlaybackConfig(usage = usageMedia, state = stateStarted, uid = 10500), // duplicate
+            FakePlaybackConfig(usage = usageMedia, state = stateStarted, uid = 2000), // helper self UID
+            FakePlaybackConfig(usage = usageMedia, state = stateStarted, uid = 0), // non-positive
+            FakePlaybackConfig(usage = usageMedia, state = stateStarted, uid = -1), // invalid
+            FakePlaybackConfig(usage = usageMedia, state = statePaused, uid = 10300), // paused
+            FakePlaybackConfig(usage = usageMedia, state = stateStopped, uid = 10301), // stopped
+            FakePlaybackConfig(usage = usageNotification, state = stateStarted, uid = 10302), // non-media usage
+            FakeActiveOnlyPlaybackConfig(usage = usageMedia, active = true, uid = 10400), // isActive fallback
+            FakeActiveOnlyPlaybackConfig(usage = usageMedia, active = false, uid = 10401), // inactive
+            ThrowingPlaybackConfig(), // SecurityException degraded
+            MissingMethodsPlaybackConfig(), // missing reflection methods degraded
+        )
+
+        val result = AudioPlaybackUidProbe.extractActiveMediaUidsFromConfigs(
+            configs = configs,
+            excludedUids = setOf(2000),
+            startedStateValue = stateStarted,
+        )
+        assertEquals(listOf(10200, 10400, 10500), result)
+
+        // All failing configs degrade cleanly to emptyList
+        val degraded = AudioPlaybackUidProbe.extractActiveMediaUidsFromConfigs(
+            configs = listOf(ThrowingPlaybackConfig(), MissingMethodsPlaybackConfig(), null),
+            excludedUids = setOf(2000),
+            startedStateValue = stateStarted,
+        )
+        assertEquals(emptyList<Int>(), degraded)
+    }
 }

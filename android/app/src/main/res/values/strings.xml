@@ -240,7 +240,7 @@
     <string name="settings_volume_limit_hint">从 ≤ %1$d%% 调高超过 %1$d%% 时将弹窗确认，降回安全区后自动重新保护</string>
 
     <string name="settings_auto_detect_title">自动识别正在播放的音源</string>
-    <string name="settings_auto_detect_sub">自动跟随「常用音源」中开启自动识别且正在播放的 App（需通知使用权，投送中切歌自动热切换）</string>
+    <string name="settings_auto_detect_sub">跟随「常用音源」中开启自动识别的播放 App：无感单 App 投送中支持按发声自动热切（含无 MediaSession 的视频 App）；兼容模式与待机仅支持 MediaSession（需通知使用权）</string>
     <string name="settings_notif_access_title">通知使用权（正在播放与自动识别）</string>
     <string name="settings_notif_access_sub">用于读取正在播放曲目、播控及自动识别常用音源，不上传通知内容</string>
     <string name="settings_status_enabled">已开启</string>
@@ -394,7 +394,7 @@
     <string name="picker_title">常用音源与选择</string>
     <string name="picker_info_desc">音源与自动识别说明</string>
     <string name="picker_info_title">常用音源与自动识别说明</string>
-    <string name="picker_info_message">1. 「常用音源」支持自由添加、移除以及长按拖动排序，排序结果会实时同步至主界面快捷切换栏。\n\n2. 自动识别仅会从「常用音源」且已开启「自动识别」开关的 App 中跟随；即使旧软件未关闭，投送途中切到另一个常用音乐 App 播放也会自动热切换，名单外或关闭开关的应用不会被自动切入。\n\n3. 无论自动识别还是手动点选，开始投送与热切换前都会实时校验独立 UID 与签名，绝不退化为全系统捕获。\n\n4. 应用列表仅展示当前 Android 环境或同一用户空间内已安装的可启动应用，无法跨鸿蒙原生侧或其他隔离容器读取与捕获；如在兼容容器内运行，请将所需 Android 版音乐软件安装在同一容器中。</string>
+    <string name="picker_info_message">1. 「常用音源」支持自由添加、移除以及长按拖动排序，排序结果会实时同步至主界面快捷切换栏。\n\n2. 自动识别仅会从「常用音源」且已开启「自动识别」开关的 App 中跟随，名单外或关闭开关的应用不会被自动切入。无感模式单 App 投送中支持按连续发声（防抖）自动热切换，可覆盖短视频/短剧等无 MediaSession 的视频 App；兼容模式与待机仅支持 MediaSession 自动识别（需通知使用权）。\n\n3. 无论自动识别还是手动点选，开始投送与热切换前都会实时校验独立 UID 与签名，绝不退化为全系统捕获。\n\n4. 应用列表仅展示当前 Android 环境或同一用户空间内已安装的可启动应用，无法跨鸿蒙原生侧或其他隔离容器读取与捕获；如在兼容容器内运行，请将所需 Android 版音乐软件安装在同一容器中。</string>
     <string name="picker_compat_container_title">检测到 Android 兼容容器环境</string>
     <string name="picker_compat_container_body">当前似乎运行在卓易通等 Android 兼容容器内，受容器隔离限制，无法读取或捕获鸿蒙原生侧的音乐软件。请在同一容器内安装 Android 版音乐软件后重新打开本页；若无线调试不可用，可在「设置 → 采集引擎」改用兼容模式尝试。</string>
     <string name="picker_search_hint">搜索应用名称或包名…</string>

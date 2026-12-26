@@ -100,6 +100,7 @@ internal class ShellAudioHelperSession(
     private val writeStartMs = AtomicLong(0L)
 
     @Volatile private var activeHandle: AudioPolicyReflector.CaptureHandle? = null
+    @Volatile private var currentScopeMode: CaptureScopeMode? = null
     @Volatile private var captureThread: Thread? = null
     @Volatile private var controlSocket: Socket? = null
     @Volatile private var pcmSocket: Socket? = null
@@ -198,8 +199,18 @@ internal class ShellAudioHelperSession(
             lastHeartbeatMs.set(System.currentTimeMillis())
             val parsed = ShellCaptureProtocol.parseCommand(line) ?: continue
             val resp = when (parsed.cmd) {
-                ShellCaptureProtocol.CMD_PING ->
-                    ShellCaptureProtocol.encodeResponse(ok = true, pong = true)
+                ShellCaptureProtocol.CMD_PING -> {
+                    val activeMediaUids = if (currentScopeMode == CaptureScopeMode.SINGLE_APP) {
+                        AudioPlaybackUidProbe.probeActiveMediaUids(context)
+                    } else {
+                        emptyList()
+                    }
+                    ShellCaptureProtocol.encodeResponse(
+                        ok = true,
+                        pong = true,
+                        activeMediaUids = activeMediaUids,
+                    )
+                }
 
                 ShellCaptureProtocol.CMD_START_SINGLE_UID ->
                     handleStartOrSwitch(context, CaptureScopeMode.SINGLE_APP, parsed.uid, parsed.muteLocal, isHotSwitch = false)
@@ -247,6 +258,7 @@ internal class ShellAudioHelperSession(
             if (delayMs > 0L) runCatching { Thread.sleep(delayMs) }
             when (val opened = AudioPolicyReflector.openCapture(context, scopeMode, uid, muteLocal)) {
                 is AudioPolicyReflector.OpenResult.Ok -> {
+                    currentScopeMode = scopeMode
                     startPcmPumpLocked(opened.handle)
                     val diag = opened.handle.snapshotDiagAfterStart()
                     logInfo("capture started ${diag.toLogSummary()}")
@@ -313,6 +325,7 @@ internal class ShellAudioHelperSession(
         captureGen.incrementAndGet()
         val oldHandle = activeHandle
         activeHandle = null
+        currentScopeMode = null
         val oldThread = captureThread
         captureThread = null
         runCatching { oldHandle?.release() }
