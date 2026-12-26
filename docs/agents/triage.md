@@ -19,7 +19,8 @@
 
 - 过滤探测单：标题或正文含 `status-probe`、`edge-probe`、`do-not-open` 等字样的 issue（例如 `status-probe-do-not-open`）不当正式用户工单，允许 `cozyting-triage[bot]` 直接**补打 `invalid` 并以 `not_planned` 关闭**，不发评论、不制造噪音，也不要交给开发开 PR。
 - 过滤维护者自己开的路线图 / 征集帖（例如 #26 macOS 客户端路线图），除非社区有新的实质评论。
-- 按仓库现有标签补打，不要自创标签。以仓库实际现有标签为准，当前参考清单：`accessibility`、`android`、`bug`、`ci`、`cli`、`compatibility`、`dependencies`、`design`、`documentation`、`duplicate`、`enhancement`、`good first issue`、`help wanted`、`i18n`、`invalid`、`ios`、`macos`、`promo`、`question`、`rust`、`rust-core`、`user-feedback`、`wontfix`。
+- 按仓库现有标签补打，不要自创标签。以仓库实际现有标签为准，当前参考清单：`accessibility`、`android`、`bug`、`ci`、`cli`、`compatibility`、`confirmed`、`dependencies`、`design`、`documentation`、`duplicate`、`enhancement`、`good first issue`、`help wanted`、`i18n`、`invalid`、`ios`、`macos`、`promo`、`question`、`rust`、`rust-core`、`user-feedback`、`wontfix`。
+- **确诊打标（`confirmed` → QQ 群研发简报 S2）**：当分诊通过日志、复现步骤或源码核查**确认**该 Open Issue 属于真实可复现的用户向 Bug 或兼容问题（且不含 `duplicate` / `invalid` / `wontfix` / `question` / `ci` / `chore` / `documentation` / `automation` / `dependencies` 等非用户向或排除类标签）时，在向开发派单前或同步阶段补打仓库已有标签 `confirmed`。Cloudflare 门卫会仅放行维护者白名单或 `cozyting-triage[bot]` 添加的 `confirmed` 标签，并确定性派发 `qq_dev_brief`（Stage S2，`event_key: issue:<id>:confirmed`）到 `cozyting-ops`；原始新开未核验 Issue（S1）、探测单、重复单、纯答疑或材料不足单**严禁**打 `confirmed`。
 
 ## 向用户汇报
 
