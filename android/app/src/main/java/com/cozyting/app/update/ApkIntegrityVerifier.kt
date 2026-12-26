@@ -1,7 +1,7 @@
 package com.cozyting.app.update
 
 import android.content.Context
-import android.content.pm.PackageManager
+import android.content.pm.PackageInfo
 import com.cozyting.app.compat.PackageSigningCompat
 import java.io.File
 import java.io.FileInputStream
@@ -82,26 +82,39 @@ object ApkIntegrityVerifier {
         apkFile: File,
         expectedSha256: String,
     ): VerifyResult {
+        val pm = context.packageManager
+        val installedPkg = context.packageName
+        return verifyApkForUpgrade(
+            apkFile = apkFile,
+            expectedSha256 = expectedSha256,
+            installedPackageName = installedPkg,
+            archiveInfoLookup = { path -> PackageSigningCompat.packageArchiveInfoForSigning(pm, path) },
+            installedInfoLookup = { pkg ->
+                runCatching { PackageSigningCompat.packageInfoForSigning(pm, pkg) }.getOrNull()
+            },
+        )
+    }
+
+    internal fun verifyApkForUpgrade(
+        apkFile: File,
+        expectedSha256: String,
+        installedPackageName: String,
+        archiveInfoLookup: (archiveFilePath: String) -> PackageInfo?,
+        installedInfoLookup: (packageName: String) -> PackageInfo?,
+    ): VerifyResult {
         val shaRes = verifySha256(apkFile, expectedSha256)
         if (shaRes is VerifyResult.Failed) return shaRes
 
-        val pm = context.packageManager
-        @Suppress("DEPRECATION")
-        val archiveInfo = runCatching {
-            pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
-        }.getOrNull()
+        val archiveInfo = runCatching { archiveInfoLookup(apkFile.absolutePath) }.getOrNull()
             ?: return VerifyResult.Failed("无法解析下载的 APK 安装包，文件可能不完整")
 
-        val installedPkg = context.packageName
-        if (archiveInfo.packageName != installedPkg) {
+        if (archiveInfo.packageName != installedPackageName) {
             return VerifyResult.Failed(
-                "安装包包名（${archiveInfo.packageName}）与当前应用（$installedPkg）不一致，请改用浏览器手动安装",
+                "安装包包名（${archiveInfo.packageName}）与当前应用（$installedPackageName）不一致，请改用浏览器手动安装",
             )
         }
 
-        val installedInfo = runCatching {
-            PackageSigningCompat.packageInfoForSigning(pm, installedPkg)
-        }.getOrNull()
+        val installedInfo = runCatching { installedInfoLookup(installedPackageName) }.getOrNull()
         val installedDigests = installedInfo?.let { signerDigests(it) }.orEmpty()
         val archiveDigests = signerDigests(archiveInfo)
 
@@ -116,7 +129,7 @@ object ApkIntegrityVerifier {
         return VerifyResult.Ok
     }
 
-    private fun signerDigests(info: android.content.pm.PackageInfo): Set<String> {
+    private fun signerDigests(info: PackageInfo): Set<String> {
         val signers = PackageSigningCompat.apkContentsSigners(info) ?: return emptySet()
         val md = MessageDigest.getInstance("SHA-256")
         return signers.map { sig ->

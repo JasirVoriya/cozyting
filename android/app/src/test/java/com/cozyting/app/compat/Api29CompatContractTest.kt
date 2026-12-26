@@ -77,6 +77,21 @@ class Api29CompatContractTest {
     fun packageSigningLookup_usesApi28SafeFlagsNotApi33OnlyOverload() {
         assertTrue(PackageSigningCompat.usesLegacyGetPackageInfoFlags)
         assertEquals(28, PackageSigningCompat.SIGNING_CERTS_SINCE)
+        @Suppress("DEPRECATION")
+        val expectedArchiveFlags =
+            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES or
+                android.content.pm.PackageManager.GET_SIGNATURES
+        assertEquals(expectedArchiveFlags, PackageSigningCompat.ARCHIVE_SIGNING_FLAGS)
+
+        // 入口类字节码不得直接依赖 API33+ PackageInfoFlags（避免 API29 类校验/调用失败）
+        val entry = PackageSigningCompat::class.java
+        val path = entry.name.replace('.', '/') + ".class"
+        val bytes = requireNotNull(entry.classLoader).getResourceAsStream(path)!!.readBytes()
+        val asString = bytes.toString(Charsets.ISO_8859_1)
+        assertFalse(
+            "PackageSigningCompat.class must not reference PackageManager\$PackageInfoFlags",
+            asString.contains("PackageManager\$PackageInfoFlags"),
+        )
     }
 
     @Test
