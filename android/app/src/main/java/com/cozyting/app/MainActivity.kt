@@ -66,6 +66,8 @@ import com.cozyting.app.capture.shell.WirelessAdbShellClient
 import com.cozyting.app.capture.shell.WirelessDebugGuideActivity
 import rikka.shizuku.Shizuku
 import com.cozyting.app.cast.ActiveMediaSessionSelector
+import com.cozyting.app.cast.AutoConnectLastSpeakersPolicy
+import com.cozyting.app.cast.AutoConnectSessionGuard
 import com.cozyting.app.cast.CastProtocol
 import com.cozyting.app.cast.CastRouteSelection
 import com.cozyting.app.cast.CastRouteSelection.Effect
@@ -87,10 +89,12 @@ import com.cozyting.app.ui.LatencyModePreset
 import com.cozyting.app.ui.LatencyModeSelection
 import com.cozyting.app.ui.LatencyModeTone
 import com.cozyting.app.ui.LinearDragReorderController
+import com.cozyting.app.ui.MasterVolumeMuteController
 import com.cozyting.app.ui.NowPlayingCardController
 import com.cozyting.app.ui.PrefsCastSettingsStore
 import com.cozyting.app.ui.QqGroupDialogController
 import com.cozyting.app.ui.QqGroupNudgePolicy
+import com.cozyting.app.ui.SharedMasterVolumeMuteState
 import com.cozyting.app.ui.SilenceRecoveryBannerController
 import com.cozyting.app.ui.ThemeMode
 import com.cozyting.app.ui.UiComponents
@@ -120,6 +124,7 @@ class MainActivity : Activity() {
     companion object {
         internal const val TAG_QQ_GROUP_NUDGE_BANNER = "qq_group_home_nudge_banner"
         internal const val TAG_QS_TILE_TIP_BANNER = "qs_tile_tip_banner"
+        internal const val TAG_MASTER_MUTE_BTN = "main_master_mute_btn"
         private const val REQ_PERMS = 1
         private const val REQ_PROJECTION = 42
         private const val REQ_APP_PICKER = 43
@@ -217,6 +222,8 @@ class MainActivity : Activity() {
     private var updateBannerText: TextView? = null
     private lateinit var refreshBtn: FrameLayout
     private lateinit var nowPlayingCard: NowPlayingCardController
+    private lateinit var masterMuteBtn: FrameLayout
+    private lateinit var masterMuteIcon: ImageView
     private lateinit var volumeBar: UiComponents.VolumeGuardSeekBar
     private lateinit var volumePctView: TextView
     private val volumeKeyController by lazy {
@@ -289,6 +296,9 @@ class MainActivity : Activity() {
     private var masterVolume: Int = 30
     private var masterVolumeConfirmedHigh: Boolean = false
     private val speakerVolume = linkedMapOf<String, Int>()
+    private var lastSyncedVolumeRevision: Long = -1L
+    private var needFreshAutoConnectSession: Boolean = true
+    private var internalSubPageLaunched: Boolean = false
     private var lastSelectedSpeakerIds: List<String> = emptyList()
     private val latencyIndicators = linkedMapOf<String, LatencyIndicatorViews>()
     private val speakerSubtitles = linkedMapOf<String, TextView>()
@@ -349,6 +359,7 @@ class MainActivity : Activity() {
     private val refreshRunnable = object : Runnable {
         override fun run() {
             syncCastStateFromService(forceSyncRoute = false)
+            syncSharedVolumeMuteState()
             val stats = runCatching { JSONObject(CastService.lastStats) }.getOrNull()
             updateLatencyAndSubtitleIndicators(stats)
             updateHeaderStatusPill()
@@ -391,6 +402,8 @@ class MainActivity : Activity() {
                 speakerVolume[id] = VolumeSafetyGuard.clampForColdStartRestore(volPolicy, v)
             }
         }
+        syncSharedVolumeMuteState()
+        needFreshAutoConnectSession = true
         lastSelectedSpeakerIds = deviceStore.loadLastSelectedSpeakerIds()
         val cachedDevices = deviceStore.loadDevices()
         val initialDevices = CastRouteSelection.prioritizeDevices(
@@ -477,6 +490,37 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations && !internalSubPageLaunched) {
+            needFreshAutoConnectSession = true
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun startActivityForResult(intent: Intent?, requestCode: Int, options: Bundle?) {
+        if (isInternalNavigationIntent(intent, requestCode)) {
+            markInternalSubPageLaunched()
+        }
+        super.startActivityForResult(intent, requestCode, options)
+    }
+
+    private fun isInternalNavigationIntent(intent: Intent?, requestCode: Int): Boolean {
+        if (requestCode == REQ_SETTINGS || requestCode == REQ_APP_PICKER || requestCode == REQ_PROJECTION) {
+            return true
+        }
+        if (intent?.component?.packageName == packageName) return true
+        val action = intent?.action.orEmpty()
+        return action == Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS ||
+            action == Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS ||
+            action == Settings.ACTION_SETTINGS
+    }
+
+    private fun markInternalSubPageLaunched() {
+        internalSubPageLaunched = true
+        AutoConnectSessionGuard.onInternalSubPageLaunched()
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (volumeKeyController.onDispatchKeyEvent(event)) return true
         return super.dispatchKeyEvent(event)
@@ -495,8 +539,10 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (!::settingsStore.isInitialized) return
+        internalSubPageLaunched = false
         val currentLangId = AppLocaleManager.readSelectedLanguage(this).id
         if (appliedLanguageId.isNotEmpty() && currentLangId != appliedLanguageId) {
+            markInternalSubPageLaunched()
             recreate()
             return
         }
@@ -510,6 +556,7 @@ class MainActivity : Activity() {
         refreshTargetFromStore()
         VolumeSafetyGuard.syncToNative(settingsStore.volumeGuardPolicy())
         syncCastStateFromService(forceSyncRoute = true)
+        syncSharedVolumeMuteState()
         refreshSilenceRecoveryBannerUi()
         updateLatencyCapsuleUi()
         refreshUpdateUi()
@@ -519,6 +566,11 @@ class MainActivity : Activity() {
         nowPlayingTracker?.refresh()
         bindNowPlaying()
         maybeAutoSelectFromNowPlaying()
+        if (needFreshAutoConnectSession) {
+            needFreshAutoConnectSession = false
+            AutoConnectSessionGuard.beginFreshStandbySession()
+        }
+        maybeAutoConnectLastSpeakers(afterFirstDiscovery = false)
         maybeAutoDiscoverOnResume()
     }
 
@@ -1314,19 +1366,28 @@ class MainActivity : Activity() {
         )
         mainCard.addView(nowPlayingCard.rootView)
 
-        // —— 总音量条（带实时百分比与安全上限刻度，拖动时增量更新音箱行不整表重建；跨过安全上限时弹窗二次确认） ——
+        // —— 总音量条（带左侧一键静音热区、实时百分比与安全上限联动，拖动时增量更新音箱行不整表重建；跨过安全上限时弹窗二次确认） ——
         val volRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(6), 0, dp(12))
+            setPadding(0, dp(2), 0, dp(8))
         }
-        volRow.addView(
-            ImageView(this).apply {
-                setImageResource(R.drawable.ic_ui_volume)
-                setColorFilter(palette.textSecondary)
-                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(8) }
-            },
-        )
+        masterMuteIcon = ImageView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+        }
+        val muteBtnSize = dp(34)
+        masterMuteBtn = FrameLayout(this).apply {
+            tag = TAG_MASTER_MUTE_BTN
+            layoutParams = LinearLayout.LayoutParams(muteBtnSize, muteBtnSize).apply {
+                marginEnd = dp(2)
+            }
+            background = UiComponents.rippleSurface(Color.TRANSPARENT, muteBtnSize / 2f, palette.ripple)
+            isClickable = true
+            isFocusable = true
+            addView(masterMuteIcon)
+            setOnClickListener { handleMasterMuteToggle() }
+        }
+        volRow.addView(masterMuteBtn)
         val masterPolicy = settingsStore.volumeGuardPolicy()
         val masterWarning = VolumeSafetyGuard.isInHighVolumeZone(masterPolicy, masterVolume)
         volumePctView = TextView(this).apply {
@@ -1368,6 +1429,7 @@ class MainActivity : Activity() {
         }
         volRow.addView(volumeBar)
         volRow.addView(volumePctView)
+        updateMasterMuteButtonVisual(masterVolume)
         mainCard.addView(volRow)
 
         // —— 3. 投送音源卡 ——
@@ -2281,11 +2343,14 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun restoreLastUsedSpeakers() {
+    private fun restoreLastUsedSpeakers(fromAutoConnect: Boolean = false) {
         val restorable = CastRouteSelection.resolveRestorableSpeakerIds(routeState.devices, lastSelectedSpeakerIds)
         if (restorable.isEmpty()) {
             updateRestoreLastButton()
             return
+        }
+        if (!fromAutoConnect) {
+            AutoConnectSessionGuard.onUserStartedCast()
         }
         var next = routeState
         restorable.forEach { id ->
@@ -2296,6 +2361,78 @@ class MainActivity : Activity() {
         renderDevices()
         if (next.selectedSpeakerIds.isNotEmpty()) {
             startCastTo(next.selectedSpeakerIds)
+        }
+    }
+
+    private fun isPreviewOrAutomationIntent(): Boolean {
+        val i = intent ?: return false
+        return i.getBooleanExtra("ui_preview", false) ||
+            i.getBooleanExtra("autostart", false) ||
+            i.getBooleanExtra("stop", false) ||
+            i.hasExtra("ips")
+    }
+
+    private fun buildAutoConnectInput(): AutoConnectLastSpeakersPolicy.EvaluationInput {
+        val appMode = settingsStore.sourceMode != "silent"
+        val requestedEngine = settingsStore.captureEngineMode
+        val requestedShellAuth = settingsStore.shellAuthMethod
+        val shizukuSnap = if (appMode &&
+            requestedEngine == CaptureEngineMode.WIRELESS_DEBUG &&
+            requestedShellAuth == ShellAuthMethod.SHIZUKU
+        ) {
+            ShizukuAuthClient.queryStatus(this)
+        } else {
+            null
+        }
+        val readiness = AutoConnectLastSpeakersPolicy.evaluateCaptureReadiness(
+            sdkInt = Build.VERSION.SDK_INT,
+            sourceMode = settingsStore.sourceMode,
+            captureEngineMode = requestedEngine,
+            captureScopeMode = settingsStore.captureScopeMode,
+            shellAuthMethod = requestedShellAuth,
+            hasPairedCertificate = PairingNotificationGuide.keyStore(this).isPaired(),
+            keepLocalOutput = settingsStore.keepLocalOutput,
+            shizukuBinderReady = shizukuSnap?.binderReady == true,
+            shizukuPermissionGranted = shizukuSnap?.permissionGranted == true,
+            selectedPackage = selectedPackage,
+        )
+        val castableDevicesExist = routeState.devices.any { it.isCastSink && it.castable }
+        val restorable = CastRouteSelection.resolveRestorableSpeakerIds(routeState.devices, lastSelectedSpeakerIds)
+        val isCastingOrConnecting = (CastService.running.get() && !stopRequested) ||
+            castRequested ||
+            pendingStart != null ||
+            routeState.selectedSpeakerIds.isNotEmpty()
+        return AutoConnectLastSpeakersPolicy.EvaluationInput(
+            settingEnabled = settingsStore.autoConnectLastSpeakers,
+            isPreviewOrAutomation = isPreviewOrAutomationIntent(),
+            isCastingOrConnecting = isCastingOrConnecting,
+            restorableSpeakerIds = restorable,
+            hasAnyCachedCastableDevices = castableDevicesExist,
+            hasLastSelectedSpeakerIds = lastSelectedSpeakerIds.isNotEmpty(),
+            hasValidAudioSource = readiness.hasValidAudioSource,
+            requiresSystemPromptOrSetup = readiness.requiresSystemPromptOrSetup,
+        )
+    }
+
+    private fun maybeAutoConnectLastSpeakers(afterFirstDiscovery: Boolean): Boolean {
+        if (!::settingsStore.isInitialized || !::routeState.isInitialized) return false
+        val input = buildAutoConnectInput()
+        val decision = if (afterFirstDiscovery) {
+            AutoConnectSessionGuard.evaluateAfterFirstDiscovery(input)
+        } else {
+            AutoConnectSessionGuard.evaluateOnSessionEntry(input)
+        }
+        return when (decision) {
+            is AutoConnectLastSpeakersPolicy.Decision.AutoConnect -> {
+                AppLog.i(
+                    CastService.TAG,
+                    "AUTO_CONNECT trigger=main afterDiscovery=$afterFirstDiscovery speakers=${decision.speakerIds.joinToString(",")}",
+                )
+                restoreLastUsedSpeakers(fromAutoConnect = true)
+                true
+            }
+            AutoConnectLastSpeakersPolicy.Decision.DeferUntilFirstDiscovery,
+            is AutoConnectLastSpeakersPolicy.Decision.Skip -> false
         }
     }
 
@@ -2542,18 +2679,32 @@ class MainActivity : Activity() {
         effects.forEach { e ->
             when (e) {
                 is Effect.StopCastToThisDevice -> {
+                    AutoConnectSessionGuard.onManualLocalPlaybackStop()
                     castRequested = false
                     stopRequested = true
                     pendingStart = null
                     stopCast(CastService.STOP_SOURCE_MAIN_UI)
+                    updateMasterMuteButtonVisual(masterVolume)
                     updateLatencyAndSubtitleIndicators(null)
                     updateHeaderStatusPill()
                     clearStatusBanner()
                 }
-                is Effect.StartCast -> startCastTo(e.speakerIds)
+                is Effect.StartCast -> {
+                    AutoConnectSessionGuard.onUserStartedCast()
+                    startCastTo(e.speakerIds)
+                }
                 is Effect.AddSpeaker -> {
                     stopRequested = false
                     if (CastService.running.get() || castRequested) {
+                        if (SharedMasterVolumeMuteState.onCastSpeakersActivated(
+                                speakerIds = setOf(e.id),
+                                currentMasterVolume = masterVolume,
+                                currentSpeakerVolumes = speakerVolume,
+                            )
+                        ) {
+                            lastSyncedVolumeRevision = SharedMasterVolumeMuteState.currentRevision()
+                        }
+                        updateMasterMuteButtonVisual(masterVolume)
                         CastService.primeConnectingReceivers(setOf(e.id))
                         updateLatencyAndSubtitleIndicators(runCatching { JSONObject(CastService.lastStats) }.getOrNull())
                         service(CastService.ACTION_ADD) {
@@ -2659,6 +2810,15 @@ class MainActivity : Activity() {
                 speakerVolume[id] = masterVolume
             }
         }
+        if (SharedMasterVolumeMuteState.onCastSpeakersActivated(
+                speakerIds = speakerIds,
+                currentMasterVolume = masterVolume,
+                currentSpeakerVolumes = speakerVolume,
+            )
+        ) {
+            lastSyncedVolumeRevision = SharedMasterVolumeMuteState.currentRevision()
+        }
+        updateMasterMuteButtonVisual(masterVolume)
         val initialPremute = if (speakerIds.size == 1) {
             speakerVolume[speakerIds.first()] ?: masterVolume
         } else {
@@ -3655,6 +3815,7 @@ class MainActivity : Activity() {
                         clearStatusBanner()
                     }
                 }
+                maybeAutoConnectLastSpeakers(afterFirstDiscovery = true)
             }
         }.start()
     }
@@ -3837,6 +3998,129 @@ class MainActivity : Activity() {
         volumePctView.setTextColor(
             if (warning) volumeWarningColor(onSelectedRow = false) else palette.textSecondary,
         )
+        updateMasterMuteButtonVisual(clamped)
+    }
+
+    private fun updateMasterMuteButtonVisual(displayMasterVolume: Int = masterVolume) {
+        if (!::masterMuteBtn.isInitialized || !::masterMuteIcon.isInitialized) return
+        val selectedIds = if (::routeState.isInitialized) routeState.selectedSpeakerIds else emptySet()
+        val muted = SharedMasterVolumeMuteState.isEffectivelyMuted(
+            currentMasterVolume = displayMasterVolume,
+            selectedSpeakerIds = selectedIds,
+            currentSpeakerVolumes = speakerVolume,
+        )
+        masterMuteIcon.setImageResource(
+            if (muted) R.drawable.ic_ui_volume_muted else R.drawable.ic_ui_volume,
+        )
+        masterMuteIcon.setColorFilter(if (muted) palette.accentBright else palette.textSecondary)
+        masterMuteBtn.contentDescription = getString(
+            if (muted) R.string.volume_unmute_cd else R.string.volume_mute_cd,
+        )
+    }
+
+    private fun syncSharedVolumeMuteState() {
+        val synced = SharedMasterVolumeMuteState.snapshot()
+        if (synced.revision == lastSyncedVolumeRevision) return
+        lastSyncedVolumeRevision = synced.revision
+        synced.masterVolume?.let { masterVolume = it }
+        synced.speakerVolumes.forEach { (id, v) -> speakerVolume[id] = v }
+        if (::volumeBar.isInitialized) {
+            volumeBar.progress = masterVolume
+            applyMasterVolumeVisual(masterVolume)
+        }
+        speakerVolumeViews.forEach { (id, pair) ->
+            val v = speakerVolume[id] ?: masterVolume
+            pair.first.progress = v
+            applySpeakerVolumeVisual(id, v)
+        }
+    }
+
+    private fun handleMasterMuteToggle() {
+        val policy = settingsStore.volumeGuardPolicy()
+        val action = SharedMasterVolumeMuteState.toggle(
+            currentMasterVolume = masterVolume,
+            selectedSpeakerIds = routeState.selectedSpeakerIds,
+            currentSpeakerVolumes = speakerVolume,
+            policy = policy,
+        )
+        when (action) {
+            is MasterVolumeMuteController.ToggleAction.ApplyMute -> {
+                applyMuteVolumes(
+                    targetMaster = action.targetMasterVolume,
+                    targetSpeakers = action.targetSpeakerVolumes,
+                    confirmed = false,
+                    sendGroupZero = true,
+                )
+            }
+            is MasterVolumeMuteController.ToggleAction.ApplyUnmute -> {
+                applyMuteVolumes(
+                    targetMaster = action.targetMasterVolume,
+                    targetSpeakers = action.targetSpeakerVolumes,
+                    confirmed = action.confirmedHighVolume,
+                    sendGroupZero = false,
+                )
+            }
+            is MasterVolumeMuteController.ToggleAction.RequireConfirmUnmute -> {
+                showVolumeConfirmDialog(
+                    speakerName = null,
+                    currentVolume = action.currentMasterVolume,
+                    targetVolume = action.confirmDisplayTargetVolume,
+                    safeLimit = action.safeLimit,
+                ) {
+                    val confirmedAction = SharedMasterVolumeMuteState.confirmUnmute(action)
+                    applyMuteVolumes(
+                        targetMaster = confirmedAction.targetMasterVolume,
+                        targetSpeakers = confirmedAction.targetSpeakerVolumes,
+                        confirmed = confirmedAction.confirmedHighVolume,
+                        sendGroupZero = false,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun applyMuteVolumes(
+        targetMaster: Int,
+        targetSpeakers: Map<String, Int>,
+        confirmed: Boolean,
+        sendGroupZero: Boolean,
+    ) {
+        val clampedMaster = targetMaster.coerceIn(0, 100)
+        val policy = settingsStore.volumeGuardPolicy()
+        masterVolume = clampedMaster
+        lastSyncedVolumeRevision = SharedMasterVolumeMuteState.currentRevision()
+        if (!BuildConfig.IS_ACCEPTANCE) {
+            settingsStore.saveMasterVolume(clampedMaster)
+        }
+        val anyHigh = VolumeSafetyGuard.isInHighVolumeZone(policy, clampedMaster) ||
+            targetSpeakers.values.any { VolumeSafetyGuard.isInHighVolumeZone(policy, it) }
+        masterVolumeConfirmedHigh = when {
+            !anyHigh -> false
+            confirmed -> true
+            else -> masterVolumeConfirmedHigh
+        }
+        if (::volumeBar.isInitialized) {
+            volumeBar.progress = clampedMaster
+        }
+        targetSpeakers.forEach { (id, vol) ->
+            val v = vol.coerceIn(0, 100)
+            speakerVolume[id] = v
+            speakerVolumeViews[id]?.first?.progress = v
+            applySpeakerVolumeVisual(id, v)
+        }
+        applyMasterVolumeVisual(clampedMaster)
+        if (!BuildConfig.IS_ACCEPTANCE && targetSpeakers.isNotEmpty()) {
+            settingsStore.saveSpeakerVolumes(speakerVolume)
+        }
+        if (CastService.running.get() || castRequested) {
+            if (sendGroupZero || targetSpeakers.isEmpty()) {
+                setVolume("", clampedMaster, confirmed = confirmed)
+            } else {
+                targetSpeakers.forEach { (id, vol) ->
+                    setVolume(id, vol.coerceIn(0, 100), confirmed = confirmed)
+                }
+            }
+        }
     }
 
     private fun applySpeakerVolumeVisual(deviceId: String, value: Int) {
@@ -3887,11 +4171,16 @@ class MainActivity : Activity() {
             volumeBar.progress = clamped
         }
         applyMasterVolumeVisual(clamped)
+        val updatedSelected = linkedMapOf<String, Int>()
         routeState.selectedSpeakerIds.forEach { id ->
             speakerVolume[id] = clamped
+            updatedSelected[id] = clamped
             speakerVolumeViews[id]?.first?.progress = clamped
             applySpeakerVolumeVisual(id, clamped)
         }
+        SharedMasterVolumeMuteState.recordMasterVolumeCommit(clamped, updatedSelected)
+        lastSyncedVolumeRevision = SharedMasterVolumeMuteState.currentRevision()
+        updateMasterMuteButtonVisual(clamped)
         if (!BuildConfig.IS_ACCEPTANCE && routeState.selectedSpeakerIds.isNotEmpty()) {
             settingsStore.saveSpeakerVolumes(speakerVolume)
         }
@@ -3909,11 +4198,14 @@ class MainActivity : Activity() {
     private fun commitSpeakerVolume(deviceId: String, target: Int, confirmed: Boolean) {
         val clamped = target.coerceIn(0, 100)
         speakerVolume[deviceId] = clamped
+        SharedMasterVolumeMuteState.recordSpeakerVolumeCommit(deviceId, clamped)
+        lastSyncedVolumeRevision = SharedMasterVolumeMuteState.currentRevision()
         if (!BuildConfig.IS_ACCEPTANCE) {
             settingsStore.saveSpeakerVolume(deviceId, clamped)
         }
         speakerVolumeViews[deviceId]?.first?.progress = clamped
         applySpeakerVolumeVisual(deviceId, clamped)
+        updateMasterMuteButtonVisual(masterVolume)
         if (CastService.running.get() || castRequested) {
             setVolume(deviceId, clamped, confirmed = confirmed)
         }
@@ -3997,6 +4289,21 @@ class MainActivity : Activity() {
     internal fun currentMasterVolumeForTest(): Int = masterVolume
 
     internal fun currentSpeakerVolumeForTest(deviceId: String): Int? = speakerVolume[deviceId]
+
+    internal fun triggerMasterMuteToggleForTest(): Dialog? {
+        handleMasterMuteToggle()
+        return volumeConfirmDialog?.takeIf { it.isShowing }
+    }
+
+    internal fun isMasterMutedVisualForTest(): Boolean =
+        SharedMasterVolumeMuteState.isEffectivelyMuted(
+            currentMasterVolume = masterVolume,
+            selectedSpeakerIds = if (::routeState.isInitialized) routeState.selectedSpeakerIds else emptySet(),
+            currentSpeakerVolumes = speakerVolume,
+        )
+
+    internal fun triggerAutoConnectCheckForTest(afterFirstDiscovery: Boolean = false): Boolean =
+        maybeAutoConnectLastSpeakers(afterFirstDiscovery = afterFirstDiscovery)
 
     private fun updateLatencyAndSubtitleIndicators(stats: JSONObject?) {
         val failed = CastService.lastFailMessage.isNotBlank()

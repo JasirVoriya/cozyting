@@ -49,6 +49,7 @@ import com.cozyting.app.capture.shell.ShellCaptureBackend
 import com.cozyting.app.cast.ActiveAudioUidSelector
 import com.cozyting.app.cast.ActiveMediaSessionSelector
 import com.cozyting.app.cast.AndroidStreamMusicVolume
+import com.cozyting.app.cast.AutoConnectSessionGuard
 import com.cozyting.app.cast.CastNotificationFormatter
 import com.cozyting.app.cast.CastStopDiagnostics
 import com.cozyting.app.cast.LocalOutputMute
@@ -633,6 +634,9 @@ class CastService : Service() {
                 val stopSource = CastStopDiagnostics.normalizeActionStopSource(
                     intent.getStringExtra(EXTRA_STOP_SOURCE),
                 )
+                if (stopSource == STOP_SOURCE_NOTIFICATION) {
+                    AutoConnectSessionGuard.onManualLocalPlaybackStop()
+                }
                 event(CastStopDiagnostics.actionStopEvent(stopSource, running.get()))
                 stopCast(CastStopDiagnostics.actionStopTriggerLabel(stopSource))
                 stopSelf()

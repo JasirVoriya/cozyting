@@ -21,6 +21,7 @@ struct PreferencesStoreTests {
         #expect(store.keepLocalOutput == false)
         #expect(store.muteLocalAudio == true)
         #expect(store.autoDetectAudioSource == true)
+        #expect(store.autoConnectLastSpeakers == false)
         #expect(store.volumeGuardEnabled == true)
         #expect(store.volumeGuardSafeLimit == 60)
         #expect(store.showAllDiscovered == false)

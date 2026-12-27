@@ -1,4 +1,5 @@
 import AppKit
+import CozyTingDesignKit
 import SwiftUI
 
 /// Authentic macOS behind-window frosted glass (`NSVisualEffectView`) bridge for SwiftUI.
@@ -154,11 +155,15 @@ public struct ControlCenterVolumeBar: View {
     public let guardEnabled: Bool
     public let height: CGFloat
     public let accessibilityLabelText: String
+    public let isMuted: Bool
+    public let muteAccessibilityLabel: String?
+    public let onToggleMute: (() -> Void)?
     public let onCommit: (Int) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var dragValue: Double?
     @State private var isHovered: Bool = false
+    @State private var isMuteHovered: Bool = false
 
     public init(
         value: Int,
@@ -166,6 +171,9 @@ public struct ControlCenterVolumeBar: View {
         guardEnabled: Bool,
         height: CGFloat = 22,
         accessibilityLabelText: String = "Volume",
+        isMuted: Bool = false,
+        muteAccessibilityLabel: String? = nil,
+        onToggleMute: (() -> Void)? = nil,
         onCommit: @escaping (Int) -> Void
     ) {
         self.value = value
@@ -173,6 +181,9 @@ public struct ControlCenterVolumeBar: View {
         self.guardEnabled = guardEnabled
         self.height = height
         self.accessibilityLabelText = accessibilityLabelText
+        self.isMuted = isMuted
+        self.muteAccessibilityLabel = muteAccessibilityLabel
+        self.onToggleMute = onToggleMute
         self.onCommit = onCommit
     }
 
@@ -184,6 +195,16 @@ public struct ControlCenterVolumeBar: View {
         guardEnabled && Int(displayed.rounded()) > safeLimit
     }
 
+    private var effectiveMuted: Bool {
+        if onToggleMute != nil {
+            if let dragValue {
+                return Int(min(max(dragValue, 0), 100).rounded()) <= 0
+            }
+            return isMuted
+        }
+        return isMuted || Int(displayed.rounded()) <= 0
+    }
+
     private var speakerSymbol: String {
         let v = Int(displayed.rounded())
         if v <= 0 { return "speaker.slash.fill" }
@@ -193,11 +214,44 @@ public struct ControlCenterVolumeBar: View {
     }
 
     public var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: onToggleMute != nil ? 6 : 8) {
+            if let onToggleMute {
+                Button(action: onToggleMute) {
+                    CozyTingIconView(
+                        effectiveMuted ? .volumeMuted : .volume,
+                        size: 13,
+                        weight: .semibold
+                    )
+                    .foregroundStyle(effectiveMuted ? Color.accentColor : Color.secondary)
+                    .frame(width: 26, height: 26)
+                    .background(
+                        Circle().fill(
+                            Color.primary.opacity(isMuteHovered ? 0.13 : 0.0)
+                        )
+                    )
+                    .contentShape(Circle())
+                }
+                .buttonStyle(GlassPressButtonStyle())
+                .focusEffectDisabled()
+                .onHover { hovering in
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        isMuteHovered = hovering
+                    }
+                }
+                .accessibilityLabel(muteAccessibilityLabel ?? accessibilityLabelText)
+                .help(muteAccessibilityLabel ?? accessibilityLabelText)
+            }
+
             GeometryReader { geo in
+                let hasExternalMuteButton = onToggleMute != nil
                 let trackWidth = max(geo.size.width, height)
                 let fraction = displayed / 100.0
-                let fillWidth = height + (trackWidth - height) * fraction
+                let fillWidth: CGFloat = {
+                    if hasExternalMuteButton {
+                        return fraction <= 0 ? 0 : max(trackWidth * fraction, height)
+                    }
+                    return height + (trackWidth - height) * fraction
+                }()
 
                 ZStack(alignment: .leading) {
                     // Recessed frosted glass capsule track
@@ -213,37 +267,51 @@ public struct ControlCenterVolumeBar: View {
                         )
 
                     // Bright Apple Control Center fill pill
-                    Capsule()
-                        .fill(
-                            isAboveSafeLimit
-                                ? Color.orange.opacity(0.92)
-                                : (colorScheme == .dark ? Color.white.opacity(0.90) : Color.white.opacity(0.96))
-                        )
-                        .frame(width: fillWidth, height: height)
-                        .shadow(
-                            color: Color.black.opacity(colorScheme == .dark ? 0.18 : 0.14),
-                            radius: 2,
-                            x: 0,
-                            y: 0.5
-                        )
+                    if fillWidth > 0 {
+                        Capsule()
+                            .fill(
+                                isAboveSafeLimit
+                                    ? Color.orange.opacity(0.92)
+                                    : (colorScheme == .dark ? Color.white.opacity(0.90) : Color.white.opacity(0.96))
+                            )
+                            .frame(width: fillWidth, height: height)
+                            .shadow(
+                                color: Color.black.opacity(colorScheme == .dark ? 0.18 : 0.14),
+                                radius: 2,
+                                x: 0,
+                                y: 0.5
+                            )
+                    }
 
-                    // High-contrast speaker glyph anchored cleanly inside leading circle
-                    Image(systemName: speakerSymbol)
-                        .font(.system(size: height * 0.46, weight: .semibold))
-                        .foregroundStyle(isAboveSafeLimit ? Color.white : Color.black.opacity(0.62))
-                        .frame(width: height, height: height)
+                    // High-contrast speaker glyph anchored cleanly inside leading circle (for per-speaker sliders)
+                    if !hasExternalMuteButton {
+                        Image(systemName: speakerSymbol)
+                            .font(.system(size: height * 0.46, weight: .semibold))
+                            .foregroundStyle(isAboveSafeLimit ? Color.white : Color.black.opacity(0.62))
+                            .frame(width: height, height: height)
+                    }
                 }
                 .contentShape(Capsule())
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { gesture in
-                            let usable = max(trackWidth - height, 1)
-                            let raw = (gesture.location.x - height * 0.5) / usable
+                            let raw: CGFloat
+                            if hasExternalMuteButton {
+                                raw = gesture.location.x / max(trackWidth, 1)
+                            } else {
+                                let usable = max(trackWidth - height, 1)
+                                raw = (gesture.location.x - height * 0.5) / usable
+                            }
                             dragValue = min(max(raw, 0), 1) * 100.0
                         }
                         .onEnded { gesture in
-                            let usable = max(trackWidth - height, 1)
-                            let raw = (gesture.location.x - height * 0.5) / usable
+                            let raw: CGFloat
+                            if hasExternalMuteButton {
+                                raw = gesture.location.x / max(trackWidth, 1)
+                            } else {
+                                let usable = max(trackWidth - height, 1)
+                                raw = (gesture.location.x - height * 0.5) / usable
+                            }
                             let finalVal = Int((min(max(raw, 0), 1) * 100.0).rounded())
                             dragValue = nil
                             onCommit(finalVal)

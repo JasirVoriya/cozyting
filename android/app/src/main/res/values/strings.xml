@@ -126,6 +126,8 @@
     <string name="main_alert_global_only_api30">已记住音源「%1$s」；Android 11–12 无感模式仅支持全局媒体，如需单 App 隔离请在设置改用兼容模式</string>
 
     <!-- Volume Safety Guard Dialog -->
+    <string name="volume_mute_cd">一键静音</string>
+    <string name="volume_unmute_cd">取消静音并恢复音量</string>
     <string name="volume_guard_title">音量超过安全上限（%1$d%%）</string>
     <string name="volume_guard_msg_master">确定要将总音量从 %1$d%% 调至 %2$d%% 吗？</string>
     <string name="volume_guard_msg_speaker">确定要将「%1$s」的音量从 %2$d%% 调至 %3$d%% 吗？</string>
@@ -242,6 +244,8 @@
 
     <string name="settings_auto_detect_title">自动识别正在播放的音源</string>
     <string name="settings_auto_detect_sub">跟随「常用音源」中开启自动识别的播放 App：无感单 App 投送中支持按发声自动热切（含无 MediaSession 的视频 App）；兼容模式与待机仅支持 MediaSession（需通知使用权）</string>
+    <string name="settings_auto_connect_last_title">打开时自动连接上次音箱</string>
+    <string name="settings_auto_connect_last_sub">默认关闭。仅在待机、上次音箱可用、已有音源且无需额外系统授权弹窗（如无感模式已就绪）时自动恢复；主动切回本机播放后不会反复重连</string>
     <string name="settings_notif_access_title">通知使用权（正在播放与自动识别）</string>
     <string name="settings_notif_access_sub">用于读取正在播放曲目、播控及自动识别常用音源，不上传通知内容</string>
     <string name="settings_status_enabled">已开启</string>

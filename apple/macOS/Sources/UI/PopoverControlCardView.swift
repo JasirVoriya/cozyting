@@ -562,13 +562,18 @@ public struct PopoverControlCardView: View {
                     }
                 }
 
-                // Authentic macOS Control Center Glass Capsule Volume Slider
+                // Authentic macOS Control Center Glass Capsule Volume Slider with one-tap mute button
                 ControlCenterVolumeBar(
                     value: coordinator.masterVolume,
                     safeLimit: coordinator.volumeGuardSafeLimit,
                     guardEnabled: coordinator.volumeGuardEnabled,
                     height: 22,
-                    accessibilityLabelText: t(.a11yVolumeSliderLabel)
+                    accessibilityLabelText: t(.a11yVolumeSliderLabel),
+                    isMuted: coordinator.isMasterMuted,
+                    muteAccessibilityLabel: t(coordinator.isMasterMuted ? .a11yVolumeUnmuteLabel : .a11yVolumeMuteLabel),
+                    onToggleMute: {
+                        Task { await coordinator.toggleMasterMute() }
+                    }
                 ) { newVol in
                     Task { await coordinator.requestMasterVolume(newVol) }
                 }
