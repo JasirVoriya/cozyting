@@ -108,6 +108,7 @@
     <string name="main_this_device_idle_sub">スマホスピーカー</string>
     <string name="main_device_reconnecting">%1$s · 再接続中…</string>
     <string name="main_device_error">%1$s · 接続エラー</string>
+    <string name="main_device_taken_over">%1$s · 外部切替済</string>
     <string name="main_device_streaming">%1$s · キャスト中</string>
     <string name="main_device_connecting">%1$s · 接続中…</string>
 

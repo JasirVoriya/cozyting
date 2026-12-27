@@ -525,6 +525,11 @@ pub fn queue_add_receiver(handle: i64, ip_raw: &str) -> String {
     let ready = {
         let mut c = e.coord.lock().unwrap();
         CoordState::add_unique(&mut c.desired, ip);
+        if let Some(sess) = e.session.lock().unwrap().clone() {
+            if sess.is_receiver_taken_over(ip) {
+                c.submitted.retain(|x| *x != ip);
+            }
+        }
         if !c.submitted.contains(&ip) {
             CoordState::add_unique(&mut c.pending_connecting, ip);
         }

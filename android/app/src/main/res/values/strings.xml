@@ -108,6 +108,7 @@
     <string name="main_this_device_idle_sub">手机扬声器</string>
     <string name="main_device_reconnecting">%1$s · 重连中…</string>
     <string name="main_device_error">%1$s · 连接异常</string>
+    <string name="main_device_taken_over">%1$s · 已被接管/暂停</string>
     <string name="main_device_streaming">%1$s · 投送中</string>
     <string name="main_device_connecting">%1$s · 连接中…</string>
 

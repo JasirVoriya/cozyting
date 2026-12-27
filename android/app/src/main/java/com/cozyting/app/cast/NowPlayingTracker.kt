@@ -52,6 +52,17 @@ class NowPlayingTracker(
     private var pendingFallbackGeneration = 0L
     private var pendingPlayPauseFallback: MediaControlDispatchPolicy.PendingPlayPauseFallback? = null
     private var pendingPlayPauseFallbackRunnable: Runnable? = null
+    internal var isMedia3ServicePackageOverrideForTest: ((String) -> Boolean)? = null
+    internal var sendTransportOverrideForTest: ((MediaController, MediaControlDispatchPolicy.ControlAction) -> Unit)? = null
+    internal var dispatchMediaButtonOverrideForTest: ((MediaController, Int) -> Boolean)? = null
+    internal var packageNameOverrideForTest: ((MediaController) -> String)? = null
+    internal var playbackStateOverrideForTest: ((MediaController) -> Int?)? = null
+
+    private fun resolvePackageName(target: MediaController): String =
+        packageNameOverrideForTest?.invoke(target) ?: target.packageName.orEmpty()
+
+    private fun resolvePlaybackState(target: MediaController): Int? =
+        playbackStateOverrideForTest?.invoke(target) ?: target.playbackState?.state
 
     private val sessionsListener =
         MediaSessionManager.OnActiveSessionsChangedListener { refreshControllers(it) }
@@ -124,6 +135,43 @@ class NowPlayingTracker(
 
     fun currentSessionsSnapshot(): List<ActiveMediaSessionSelector.SessionSnapshot> = buildSnapshots()
 
+    internal fun refreshControllersForTest(list: List<MediaController>?) {
+        refreshControllers(list)
+    }
+
+    /**
+     * 向当前活跃（且正在播放）的音源 MediaSession 发送一次显式 PAUSE 指令（绝不触发 PLAY / toggle）。
+     * 优先匹配 [preferredPackage]（如当前投送目标 App），无匹配时回退至正在播放的活跃非自身会话；
+     * 若无任何正在播放的 MediaSession（或无通知使用权），安全静默返回 `false`。
+     * 复用既有 [MediaControlDispatchPolicy]（含 Media3 `MediaSessionService` 兼容媒体键路径）。
+     */
+    fun pauseActiveSession(preferredPackage: String = ""): Boolean {
+        if (observed.isEmpty()) {
+            refresh()
+        }
+        val target = selectControllerToPause(preferredPackage) ?: return false
+        val st = resolvePlaybackState(target)
+        if (!MediaControlDispatchPolicy.isPlayingPlaybackState(st)) {
+            return false
+        }
+        dispatchControl(
+            target = target,
+            action = MediaControlDispatchPolicy.ControlAction.PAUSE,
+            initialPlaybackState = st,
+        )
+        return true
+    }
+
+    private fun selectControllerToPause(preferredPackage: String): MediaController? {
+        val snapshots = buildSnapshots()
+        val chosen = ActiveMediaSessionSelector.selectPlayingSessionToPause(
+            sessions = snapshots,
+            preferredPackage = preferredPackage,
+            selfPackage = context.packageName,
+        ) ?: return null
+        return observed.values.firstOrNull { it.tokenKey == chosen.tokenKey }?.controller
+    }
+
     fun playPause(): Boolean {
         val c = controller ?: return false
         val st = c.playbackState?.state
@@ -161,7 +209,7 @@ class NowPlayingTracker(
         initialPlaybackState: Int?,
     ) {
         cancelPendingPlayPauseFallback()
-        val pkg = target.packageName.orEmpty()
+        val pkg = resolvePackageName(target)
         val isMedia3 = isMedia3ServicePackage(pkg)
         val plan = MediaControlDispatchPolicy.planDispatch(
             action = action,
@@ -193,6 +241,10 @@ class NowPlayingTracker(
         target: MediaController,
         action: MediaControlDispatchPolicy.ControlAction,
     ) {
+        sendTransportOverrideForTest?.let {
+            it(target, action)
+            return
+        }
         val controls = target.transportControls
         when (action) {
             MediaControlDispatchPolicy.ControlAction.PLAY -> controls.play()
@@ -203,6 +255,7 @@ class NowPlayingTracker(
     }
 
     private fun dispatchMediaButton(target: MediaController, keyCode: Int): Boolean {
+        dispatchMediaButtonOverrideForTest?.let { return it(target, keyCode) }
         val downTime = SystemClock.uptimeMillis()
         val downEvent = KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, keyCode, 0)
         val downAccepted = runCatching {
@@ -220,6 +273,7 @@ class NowPlayingTracker(
 
     private fun isMedia3ServicePackage(packageName: String): Boolean {
         if (packageName.isBlank()) return false
+        isMedia3ServicePackageOverrideForTest?.let { return it(packageName) }
         media3ServiceCache[packageName]?.let { return it }
         val detected = Media3ServiceCompat.queryExportedMedia3Service(context.packageManager, packageName)
         if (detected != null) {
@@ -255,8 +309,13 @@ class NowPlayingTracker(
             }
             pendingPlayPauseFallback = null
             pendingPlayPauseFallbackRunnable = null
-            val activeController = controller
-            val currentTokenKey = activeController?.sessionToken?.let { observed[it]?.tokenKey }
+            val targetEntry = if (publishMetadata) {
+                controller?.sessionToken?.let { observed[it] }
+            } else {
+                observed.values.firstOrNull { it.tokenKey == currentPending.tokenKey }
+            }
+            val activeController = targetEntry?.controller
+            val currentTokenKey = targetEntry?.tokenKey
             val currentState = activeController?.playbackState?.state
             if (!MediaControlDispatchPolicy.shouldFireDelayedPlayPauseFallback(
                     pending = currentPending,
@@ -310,7 +369,7 @@ class NowPlayingTracker(
 
         incoming.forEachIndexed { index, mc ->
             val token = mc.sessionToken
-            val playingNow = isPlayingState(mc.playbackState?.state)
+            val playingNow = isPlayingState(resolvePlaybackState(mc))
             val existing = observed[token]
             if (existing == null) {
                 val initSeq = when {
@@ -318,7 +377,7 @@ class NowPlayingTracker(
                     isInitialSnapshot -> (incoming.size - index).toLong()
                     else -> ++seqCounter
                 }
-                val tokenKey = "${mc.packageName}@${System.identityHashCode(token)}"
+                val tokenKey = "${resolvePackageName(mc)}@${System.identityHashCode(token)}"
                 lateinit var entry: ObservedController
                 val cb = object : MediaController.Callback() {
                     override fun onMetadataChanged(metadata: MediaMetadata?) {
@@ -390,7 +449,7 @@ class NowPlayingTracker(
             .map { entry ->
                 ActiveMediaSessionSelector.SessionSnapshot(
                     tokenKey = entry.tokenKey,
-                    packageName = entry.controller.packageName.orEmpty(),
+                    packageName = resolvePackageName(entry.controller),
                     isPlaying = entry.wasPlaying,
                     lastBecamePlayingSeq = entry.lastBecamePlayingSeq,
                     listOrderIndex = entry.listOrderIndex,

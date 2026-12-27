@@ -33,6 +33,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case statusConnecting
     case statusReconnecting
     case statusError
+    case statusTakenOver
     case menuPauseCast
     case menuResumeCast
     case menuSwitchBackToMac
@@ -360,6 +361,7 @@ public enum CozyTingL10n {
         .statusConnecting: "连接中…",
         .statusReconnecting: "重连中…",
         .statusError: "连接异常",
+        .statusTakenOver: "已被接管/暂停",
         .menuPauseCast: "暂停投送",
         .menuResumeCast: "恢复投送",
         .menuSwitchBackToMac: "切回本机播放",
@@ -589,7 +591,7 @@ public enum CozyTingL10n {
         .settingsFirewallTitle: "macOS 防火墙与局域网接入",
         .settingsFirewallSub: "MiPlay 需要音箱反向连回本机；若开启了防火墙请允许 CozyTing 传入连接",
         .settingsOpenFirewall: "打开防火墙",
-        .errSpeakerSeized: "检测到局域网内其他设备（如手机端窝爱听或小米播控）正在抢占「%@」，导致反复断开重连；请先停止另一台设备的投送。",
+        .errSpeakerSeized: "「%@」已被小爱语音或其他设备接管，已暂停投送以防抢回；点击恢复可重新连接。",
 
         .errAccessibilityMediaKeys: "控制该播放器媒体键需要授予「辅助功能」权限。",
         .errOpenAccessibilitySettings: "打开辅助功能设置",
@@ -631,6 +633,7 @@ public enum CozyTingL10n {
         .statusConnecting: "Connecting…",
         .statusReconnecting: "Reconnecting…",
         .statusError: "Connection error",
+        .statusTakenOver: "Taken over",
         .menuPauseCast: "Pause Cast",
         .menuResumeCast: "Resume Cast",
         .menuSwitchBackToMac: "Switch Back to Mac",
@@ -860,7 +863,7 @@ public enum CozyTingL10n {
         .settingsFirewallTitle: "macOS Firewall & Local Network",
         .settingsFirewallSub: "MiPlay speakers connect back to your Mac; allow CozyTing if Firewall is enabled",
         .settingsOpenFirewall: "Firewall Settings",
-        .errSpeakerSeized: "Another device on your LAN (such as CozyTing on a phone) is seizing \"%@\", causing repeated disconnects. Stop casting on the other device first.",
+        .errSpeakerSeized: "\"%@\" was taken over by a voice assistant or another device. Casting paused to prevent hijack; click Resume to reconnect.",
 
         .errAccessibilityMediaKeys: "Accessibility permission is required to send media keys to this player.",
         .errOpenAccessibilitySettings: "Accessibility Settings",
@@ -902,6 +905,7 @@ public enum CozyTingL10n {
         .statusConnecting: "接続中…",
         .statusReconnecting: "再接続中…",
         .statusError: "接続エラー",
+        .statusTakenOver: "外部切替済",
         .menuPauseCast: "キャストを一時停止",
         .menuResumeCast: "キャストを再開",
         .menuSwitchBackToMac: "Mac 本機再生に戻す",
@@ -1131,7 +1135,7 @@ public enum CozyTingL10n {
         .settingsFirewallTitle: "macOS ファイアウォールとローカルネットワーク",
         .settingsFirewallSub: "MiPlay はスピーカーから本機へ逆接続します。ファイアウォール有効時は CozyTing を許可してください",
         .settingsOpenFirewall: "ファイアウォール",
-        .errSpeakerSeized: "LAN 内の別端末（スマホ版 CozyTing など）が「%@」を占有しており再接続が繰り返されています。別端末のキャストを先に停止してください。",
+        .errSpeakerSeized: "「%@」は音声アシスタントまたは別端末に占有されたため、再接続の奪い合いを防ぐよう一時停止しました。再開すると再接続できます。",
 
         .errAccessibilityMediaKeys: "このプレーヤーをメディアキーで操作するには「アクセシビリティ」権限が必要です。",
         .errOpenAccessibilitySettings: "アクセシビリティ設定",

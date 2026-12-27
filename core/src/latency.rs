@@ -119,6 +119,7 @@ impl UiReceiverState {
 ///
 /// 规则（与客户端展示契约对齐）：
 /// - `phase == "reconnecting"` → `Reconnecting` + `None`（重连等待不展示旧延迟）
+/// - `phase == "taken_over"` → `Error` + `None`（音箱被外部接管退出，不展示旧延迟或加载转圈；由 `external_takeover` 字段与上层暂停态区分）
 /// - 其他非空 `error` → `Error` + `None`
 /// - `latency_e2e_est_ms` 为非负整数 → `Streaming` + `Some(ms)`
 /// - 其余情况（连接中/预热尚未出值/负值异常）→ `Connecting` + `None`（UI 显示加载转圈）
@@ -129,6 +130,9 @@ pub fn resolve_receiver_ui_state(
 ) -> (UiReceiverState, Option<i64>) {
     if phase.eq_ignore_ascii_case("reconnecting") {
         return (UiReceiverState::Reconnecting, None);
+    }
+    if phase.eq_ignore_ascii_case("taken_over") {
+        return (UiReceiverState::Error, None);
     }
     if error.map(|e| !e.trim().is_empty()).unwrap_or(false) {
         return (UiReceiverState::Error, None);
@@ -245,6 +249,10 @@ mod tests {
         );
         assert_eq!(
             resolve_receiver_ui_state("failed", Some(880), Some("handshake failed")),
+            (UiReceiverState::Error, None)
+        );
+        assert_eq!(
+            resolve_receiver_ui_state("taken_over", Some(880), None),
             (UiReceiverState::Error, None)
         );
     }

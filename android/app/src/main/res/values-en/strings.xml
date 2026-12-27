@@ -108,6 +108,7 @@
     <string name="main_this_device_idle_sub">Phone speaker</string>
     <string name="main_device_reconnecting">%1$s · Reconnecting…</string>
     <string name="main_device_error">%1$s · Connection error</string>
+    <string name="main_device_taken_over">%1$s · Taken over</string>
     <string name="main_device_streaming">%1$s · Casting</string>
     <string name="main_device_connecting">%1$s · Connecting…</string>
 

@@ -741,6 +741,9 @@ public struct PopoverControlCardView: View {
                         let stats = coordinator.receiverStatsByIP[device.id]
                         let statusDesc: String? = {
                             guard device.selected, device.kind != .thisDevice, let stats else { return nil }
+                            if stats.isExternallyTakenOver {
+                                return t(.statusTakenOver)
+                            }
                             switch stats.uiState {
                             case .connecting: return t(.statusConnecting)
                             case .reconnecting: return t(.statusReconnecting)

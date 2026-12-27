@@ -474,6 +474,12 @@ public struct ReceiverStats: Codable, Sendable, Equatable {
     public let latencyScheduleAheadMs: Int64?
     public let notifies: [String]
     public let error: String?
+    public let externalTakeover: Bool
+    public let takeoverReason: String?
+
+    public var isExternallyTakenOver: Bool {
+        externalTakeover || phase.caseInsensitiveCompare("taken_over") == .orderedSame
+    }
 
     enum CodingKeys: String, CodingKey {
         case ip
@@ -508,6 +514,46 @@ public struct ReceiverStats: Codable, Sendable, Equatable {
         case latencyScheduleAheadMs = "latency_schedule_ahead_ms"
         case notifies
         case error
+        case externalTakeover = "external_takeover"
+        case takeoverReason = "takeover_reason"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ip = try c.decode(String.self, forKey: .ip)
+        auth = try c.decode(String.self, forKey: .auth)
+        deviceChannel = try c.decodeIfPresent(String.self, forKey: .deviceChannel)
+        phase = try c.decode(String.self, forKey: .phase)
+        uiState = try c.decode(ReceiverUIState.self, forKey: .uiState)
+        displayLatencyMs = try c.decodeIfPresent(Int64.self, forKey: .displayLatencyMs)
+        volumeOriginal = try c.decodeIfPresent(UInt8.self, forKey: .volumeOriginal)
+        volumePremuteAck = try c.decodeIfPresent(UInt8.self, forKey: .volumePremuteAck)
+        volumeNow = try c.decodeIfPresent(UInt8.self, forKey: .volumeNow)
+        mirrorMode = try c.decodeIfPresent(UInt32.self, forKey: .mirrorMode)
+        state = try c.decodeIfPresent(UInt32.self, forKey: .state)
+        setupTransport = try c.decode(String.self, forKey: .setupTransport)
+        timeOffsetUs = try c.decodeIfPresent(Int64.self, forKey: .timeOffsetUs)
+        timerRequests = try c.decode(UInt64.self, forKey: .timerRequests)
+        videoLatencyMsgs = try c.decode(UInt64.self, forKey: .videoLatencyMsgs)
+        rtspRuntimeRequests = try c.decode(UInt64.self, forKey: .rtspRuntimeRequests)
+        heartbeatAcks = try c.decode(UInt64.self, forKey: .heartbeatAcks)
+        ausWritten = try c.decode(UInt64.self, forKey: .ausWritten)
+        bytesWritten = try c.decode(UInt64.self, forKey: .bytesWritten)
+        runtimeTimeOffsetsSent = try c.decode(UInt64.self, forKey: .runtimeTimeOffsetsSent)
+        runtimeTimeOffsetsAcked = try c.decode(UInt64.self, forKey: .runtimeTimeOffsetsAcked)
+        pausesAcked = try c.decode(UInt64.self, forKey: .pausesAcked)
+        resumesAcked = try c.decode(UInt64.self, forKey: .resumesAcked)
+        volumeAfterPlayAck = try c.decodeIfPresent(UInt8.self, forKey: .volumeAfterPlayAck)
+        reconnects = try c.decode(UInt64.self, forKey: .reconnects)
+        joinedLate = try c.decode(Bool.self, forKey: .joinedLate)
+        ausBlackholed = try c.decode(UInt64.self, forKey: .ausBlackholed)
+        channelAck = try c.decodeIfPresent(String.self, forKey: .channelAck)
+        latencyE2eEstMs = try c.decodeIfPresent(Int64.self, forKey: .latencyE2eEstMs)
+        latencyScheduleAheadMs = try c.decodeIfPresent(Int64.self, forKey: .latencyScheduleAheadMs)
+        notifies = try c.decode([String].self, forKey: .notifies)
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+        externalTakeover = (try c.decodeIfPresent(Bool.self, forKey: .externalTakeover)) ?? false
+        takeoverReason = try c.decodeIfPresent(String.self, forKey: .takeoverReason)
     }
 }
 
@@ -518,8 +564,15 @@ public struct EngineStats: Codable, Sendable, Equatable {
     public let timeOffsetUs: Int64
     public let playbackDelayUs: Int64
     public let paused: Bool
+    public let pauseReason: String?
+    public let externalTakeoverPaused: Bool
+    public let externalTakeoverEpoch: UInt64
     public let latency: LatencyStats
     public let receivers: [ReceiverStats]
+
+    public var isPausedByExternalTakeover: Bool {
+        paused && (externalTakeoverPaused || pauseReason?.caseInsensitiveCompare("external_takeover") == .orderedSame)
+    }
 
     enum CodingKeys: String, CodingKey {
         case uptimeMs = "uptime_ms"
@@ -528,8 +581,26 @@ public struct EngineStats: Codable, Sendable, Equatable {
         case timeOffsetUs = "time_offset_us"
         case playbackDelayUs = "playback_delay_us"
         case paused
+        case pauseReason = "pause_reason"
+        case externalTakeoverPaused = "external_takeover_paused"
+        case externalTakeoverEpoch = "external_takeover_epoch"
         case latency
         case receivers
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        uptimeMs = try c.decode(UInt64.self, forKey: .uptimeMs)
+        ausSent = try c.decode(UInt64.self, forKey: .ausSent)
+        timelineCorrections = try c.decode(UInt64.self, forKey: .timelineCorrections)
+        timeOffsetUs = try c.decode(Int64.self, forKey: .timeOffsetUs)
+        playbackDelayUs = try c.decode(Int64.self, forKey: .playbackDelayUs)
+        paused = try c.decode(Bool.self, forKey: .paused)
+        pauseReason = try c.decodeIfPresent(String.self, forKey: .pauseReason)
+        externalTakeoverPaused = (try c.decodeIfPresent(Bool.self, forKey: .externalTakeoverPaused)) ?? false
+        externalTakeoverEpoch = (try c.decodeIfPresent(UInt64.self, forKey: .externalTakeoverEpoch)) ?? 0
+        latency = try c.decode(LatencyStats.self, forKey: .latency)
+        receivers = try c.decode([ReceiverStats].self, forKey: .receivers)
     }
 }
 

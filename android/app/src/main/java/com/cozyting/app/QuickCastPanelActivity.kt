@@ -2369,10 +2369,13 @@ class QuickCastPanelActivity : Activity() {
                 null
             }
             val uiState = receiverObj?.optString("ui_state", "").orEmpty().lowercase()
+            val externalTakeover = receiverObj?.optBoolean("external_takeover", false) == true ||
+                receiverObj?.optString("phase", "").equals("taken_over", ignoreCase = true)
             speakerSubtitles[deviceId]?.let { sub ->
                 if (device != null && device.castable) {
                     sub.text = when {
                         !selected || !isCasting -> device.id
+                        externalTakeover -> getString(R.string.main_device_taken_over, device.id)
                         uiState == "reconnecting" -> getString(R.string.main_device_reconnecting, device.id)
                         uiState == "error" -> getString(R.string.main_device_error, device.id)
                         uiState == "streaming" -> getString(R.string.main_device_streaming, device.id)

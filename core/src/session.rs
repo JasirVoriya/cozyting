@@ -38,6 +38,34 @@ pub fn should_attempt_reconnect(attempts_so_far: u32, max_attempts: u32) -> bool
     attempts_so_far < max_attempts
 }
 
+/// 判断 8899 `NOTIFY` 帧是否表示音箱侧显式接管/主动退出（如小爱同学语音接管 `seize=2`）。
+/// 注意：单次唤醒小爱问话仅发 `key-pause=null` / `key-resume=null`（无 `seize` / `TEARDOWN`），
+/// 绝不可将单纯的 `key-pause` 误判为接管或永久断连。
+pub fn is_takeover_notify(label: &str, value: Option<u8>) -> bool {
+    label.eq_ignore_ascii_case("seize") && value != Some(0)
+}
+
+/// 判断 RTSP 运行期请求方法是否表示音箱侧主动终止投送会话。
+pub fn is_takeover_rtsp_method(method: &str) -> bool {
+    method.eq_ignore_ascii_case("TEARDOWN")
+}
+
+/// 会话暂停原因（区分用户主动暂停与全员音箱被外部接管退出触发的自动暂停）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PauseReason {
+    User,
+    ExternalTakeover,
+}
+
+impl PauseReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::ExternalTakeover => "external_takeover",
+        }
+    }
+}
+
 /// 仅强制静音保护（`Some(0)`）需要独立的 `premute` 8899 短连接预先把音箱压到 0 并校验；
 /// 普通目标音量（`> 0`）直接复用单条 8899 长连接在 `PLAY` 就绪后设音量，与官方单连接行为一致，
 /// 避免每次建连/重连都对音箱执行「建连 → SetVolume → CLOSE → 300ms → 再建连」。
@@ -293,6 +321,10 @@ pub struct ReceiverStats {
     /// 相对墙钟的播放超前（ms）；None = 未知。
     pub latency_schedule_ahead_ms: Option<i64>,
     pub error: Option<String>,
+    /// 是否因音箱侧显式接管/主动退出（`notify seize` / `RTSP TEARDOWN`）而退出；禁止自动重连抢回。
+    pub external_takeover: bool,
+    /// 显式接管/退出的结构化原因（如 `"notify:seize=2"` / `"rtsp:teardown"`）；非接管时为 `None`。
+    pub takeover_reason: Option<String>,
 }
 
 fn json_str(s: &str) -> String {
@@ -322,7 +354,7 @@ impl ReceiverStats {
             self.error.as_deref(),
         );
         format!(
-            "{{\"ip\":{},\"auth\":{:?},\"device_channel\":{},\"phase\":{},\"ui_state\":{},\"display_latency_ms\":{},\"volume_original\":{},\"volume_premute_ack\":{},\"volume_now\":{},\"mirror_mode\":{},\"state\":{},\"setup_transport\":{},\"time_offset_us\":{},\"timer_requests\":{},\"video_latency_msgs\":{},\"rtsp_runtime_requests\":{},\"heartbeat_acks\":{},\"aus_written\":{},\"bytes_written\":{},\"runtime_time_offsets_sent\":{},\"runtime_time_offsets_acked\":{},\"pauses_acked\":{},\"resumes_acked\":{},\"volume_after_play_ack\":{},\"reconnects\":{},\"joined_late\":{},\"aus_blackholed\":{},\"channel_ack\":{},\"latency_e2e_est_ms\":{},\"latency_schedule_ahead_ms\":{},\"notifies\":[{}],\"error\":{}}}",
+            "{{\"ip\":{},\"auth\":{:?},\"device_channel\":{},\"phase\":{},\"ui_state\":{},\"display_latency_ms\":{},\"volume_original\":{},\"volume_premute_ack\":{},\"volume_now\":{},\"mirror_mode\":{},\"state\":{},\"setup_transport\":{},\"time_offset_us\":{},\"timer_requests\":{},\"video_latency_msgs\":{},\"rtsp_runtime_requests\":{},\"heartbeat_acks\":{},\"aus_written\":{},\"bytes_written\":{},\"runtime_time_offsets_sent\":{},\"runtime_time_offsets_acked\":{},\"pauses_acked\":{},\"resumes_acked\":{},\"volume_after_play_ack\":{},\"reconnects\":{},\"joined_late\":{},\"aus_blackholed\":{},\"channel_ack\":{},\"latency_e2e_est_ms\":{},\"latency_schedule_ahead_ms\":{},\"notifies\":[{}],\"error\":{},\"external_takeover\":{},\"takeover_reason\":{}}}",
             json_str(&self.ip), self.auth, self.device_channel.as_ref().map(|c| json_str(c)).unwrap_or("null".into()), json_str(&self.phase), json_str(ui_state.as_str()), opt(&display_latency_ms), opt(&self.volume_original), opt(&self.volume_premute_ack), opt(&self.volume_now),
             opt(&self.mirror_mode), opt(&self.state), json_str(&self.setup_transport), opt(&self.time_offset_us), self.timer_requests,
             self.video_latency_msgs, self.rtsp_runtime_requests, self.heartbeat_acks, self.aus_written, self.bytes_written,
@@ -330,7 +362,9 @@ impl ReceiverStats {
             opt(&self.volume_after_play_ack), self.reconnects, self.joined_late, self.aus_blackholed,
             self.channel_ack.as_deref().map(json_str).unwrap_or_else(|| "null".into()),
             opt(&self.latency_e2e_est_ms), opt(&self.latency_schedule_ahead_ms),
-            n.join(","), self.error.as_deref().map(json_str).unwrap_or_else(|| "null".into())
+            n.join(","), self.error.as_deref().map(json_str).unwrap_or_else(|| "null".into()),
+            self.external_takeover,
+            self.takeover_reason.as_deref().map(json_str).unwrap_or_else(|| "null".into())
         )
     }
 }
@@ -351,6 +385,8 @@ struct ReceiverHandle {
     sockets: Vec<TcpStream>,
     timer_stop: Arc<AtomicBool>,
     alive: Arc<AtomicBool>,
+    /// 音箱侧显式接管/退出标记（收到 `notify seize` 或 RTSP 运行期 `TEARDOWN` 后置位）。
+    external_takeover: Arc<AtomicBool>,
     /// RTSP 反向连接的写端（握手结束后与运行期循环共用）与下一个源端发起请求的 CSeq（握手用到 5）。
     rtsp_writer: Arc<Mutex<TcpStream>>,
     rtsp: Arc<SourceRtsp>,
@@ -392,8 +428,13 @@ impl ReceiverHandle {
         Ok(cseq)
     }
 
+    fn is_taken_over(&self) -> bool {
+        self.external_takeover.load(Ordering::Relaxed)
+    }
+
     fn is_healthy(&self, timeout: Duration) -> bool {
         self.alive.load(Ordering::Relaxed)
+            && !self.external_takeover.load(Ordering::Relaxed)
             && self.stats.lock().unwrap().error.is_none()
             && now_us() - self.last_rx_us.load(Ordering::Relaxed) < timeout.as_micros() as i64
     }
@@ -675,6 +716,12 @@ struct Inner {
     receivers: Mutex<Vec<ReceiverHandle>>,
     stop: AtomicBool,
     paused: AtomicBool,
+    /// 暂停原因（`None` = 未暂停；`Some(User)` = 手动暂停；`Some(ExternalTakeover)` = 全员被接管自动暂停）。
+    pause_reason: Mutex<Option<PauseReason>>,
+    /// 是否处于由全员音箱外部接管触发的暂停态。
+    external_takeover_paused: AtomicBool,
+    /// 外部接管暂停代次（每次进入全员接管暂停态单调递增，供客户端防重入）。
+    external_takeover_epoch: AtomicU64,
     /// 当前组 TIME_OFFSET（初值来自屏障；恢复播放或热更新延迟后更新）。
     /// 有符号微秒偏移，运行期重锚后合法可为 `0` 或负数，用 `Option<i64>` 显式区分是否已初始化。
     offset: Arc<Mutex<Option<i64>>>,
@@ -691,6 +738,14 @@ struct Inner {
     connecting: Mutex<Vec<(Ipv4Addr, Arc<Mutex<ReceiverStats>>, Arc<AtomicBool>)>>,
     /// 断线待重连成员的最后统计（重连计数延续）。
     pending: Mutex<Vec<(Ipv4Addr, ReceiverStats)>>,
+    /// 因音箱侧显式接管（`seize` / `TEARDOWN`）已退出的成员统计（不自动重连）。
+    taken_over: Mutex<Vec<(Ipv4Addr, ReceiverStats)>>,
+    /// 用户主动恢复/重连时请求监督线程立即重连的成员 IP。
+    reconnect_now: Mutex<Vec<Ipv4Addr>>,
+    /// 运行期持久化的组级最新目标音量（供普通断线重连与晚加入复用，不回退到首次建连旧音量）。
+    group_target_volume: Mutex<Option<u8>>,
+    /// 运行期持久化的单音箱最新目标音量（优先级高于组级目标音量）。
+    speaker_target_volumes: Mutex<std::collections::HashMap<Ipv4Addr, u8>>,
     /// 起播前冲刷掉的连接期积压 AU 数。
     feed_flushed_at_start: AtomicU64,
 }
@@ -859,6 +914,102 @@ fn check_premute_volume(expected: u8, actual: u8) -> Result<bool> {
     Ok(actual == expected)
 }
 
+/// 标记单台接收端因音箱侧显式接管/主动退出（`notify seize` / RTSP `TEARDOWN`）而退出。
+/// 立即置 `external_takeover = true`、`alive = false` 与 `phase = "taken_over"`，阻止继续推流与自动重连抢回。
+fn mark_receiver_external_takeover(
+    ip: Ipv4Addr,
+    reason: String,
+    alive: &AtomicBool,
+    external_takeover: &AtomicBool,
+    stats: &Mutex<ReceiverStats>,
+) {
+    let first = !external_takeover.swap(true, Ordering::SeqCst);
+    alive.store(false, Ordering::SeqCst);
+    let mut s = stats.lock().unwrap();
+    s.external_takeover = true;
+    s.takeover_reason.get_or_insert(reason.clone());
+    s.phase = "taken_over".into();
+    s.error = None;
+    s.latency_e2e_est_ms = None;
+    s.latency_schedule_ahead_ms = None;
+    if first {
+        log::info!("[{ip}] speaker explicit takeover detected ({reason}); stopping stream & auto-reconnect");
+    }
+}
+
+/// 处理运行期 8899 `NOTIFY` 帧；仅对显式接管信号（如 `seize=2`）标记接管退出，
+/// 单纯 `key-pause` / `key-resume`（小爱单次唤醒问话）不触发断连或接管。
+fn handle_control_notify(
+    ip: Ipv4Addr,
+    payload: &[u8],
+    alive: &AtomicBool,
+    external_takeover: &AtomicBool,
+    stats: &Mutex<ReceiverStats>,
+) {
+    let decoded = decode_notify(payload);
+    let txt = decoded
+        .as_ref()
+        .map(|(l, v)| format!("{l}={}", opt(v)))
+        .unwrap_or_else(|| format!("raw:{:02x?}", payload));
+    log::info!("[{ip}] notify {txt}");
+    stats.lock().unwrap().notifies.push(format!("{}ms {txt}", now_us() / 1000));
+    if let Some((label, val)) = decoded {
+        if is_takeover_notify(&label, val) {
+            mark_receiver_external_takeover(ip, format!("notify:{txt}"), alive, external_takeover, stats);
+        }
+    }
+}
+
+/// 处理 RTSP 运行期单条消息；返回 `false` 表示应退出 RTSP 读循环。
+fn handle_rtsp_runtime_message(
+    ip: Ipv4Addr,
+    m: &crate::rtsp::RtspMessage,
+    rtsp: &SourceRtsp,
+    rtsp_writer: &Mutex<TcpStream>,
+    blackhole_until: &AtomicI64,
+    alive: &AtomicBool,
+    external_takeover: &AtomicBool,
+    stats: &Mutex<ReceiverStats>,
+) -> bool {
+    if m.is_response() {
+        // 源端发起的运行期 TIME_OFFSET 的应答（CSeq ≥ 6）
+        if m.cseq().unwrap_or(0) >= 6 {
+            let okr = m.start_line.contains(" 200 ");
+            log::info!("[{ip}] RTSP response CSeq {} {}", m.cseq().unwrap_or(0), m.start_line);
+            let mut s = stats.lock().unwrap();
+            if okr { s.runtime_time_offsets_acked += 1 }
+            s.notifies.push(format!("{}ms rtsp-resp cseq={} ok={okr}", now_us() / 1000, m.cseq().unwrap_or(0)));
+        }
+        return true;
+    }
+    let method = m.method().to_string();
+    if method == "VIDEO_LATENCY" {
+        stats.lock().unwrap().video_latency_msgs += 1;
+        return true;
+    }
+    let is_teardown = is_takeover_rtsp_method(&method);
+    {
+        let mut s = stats.lock().unwrap();
+        s.rtsp_runtime_requests += 1;
+        if is_teardown {
+            s.notifies.push(format!("{}ms rtsp-teardown", now_us() / 1000));
+        }
+    }
+    log::info!("[{ip}] RTSP runtime {method}");
+    let cseq = m.cseq().unwrap_or(0);
+    let resp = if method == "OPTIONS" { rtsp.options_response(cseq, true) } else { rtsp.generic_ok(cseq) };
+    if now_us() >= blackhole_until.load(Ordering::Relaxed) {
+        if rtsp_writer.lock().unwrap().write_all(&resp).is_err() && !is_teardown {
+            return false;
+        }
+    }
+    if is_teardown {
+        mark_receiver_external_takeover(ip, "rtsp:teardown".into(), alive, external_takeover, stats);
+        return false;
+    }
+    true
+}
+
 fn connect_receiver(
     ip: Ipv4Addr,
     cfg: &CastConfig,
@@ -965,7 +1116,9 @@ fn connect_receiver(
     rtsp_stream.set_read_timeout(Some(Duration::from_secs(40)))?;
     let st2 = stats.clone();
     let alive = Arc::new(AtomicBool::new(true));
+    let external_takeover = Arc::new(AtomicBool::new(false));
     let alive2 = alive.clone();
+    let et2 = external_takeover.clone();
     let bh2 = blackhole_until.clone();
     let (rtsp2, rw2) = (rtsp.clone(), rtsp_writer.clone());
     std::thread::Builder::new().name(format!("rtsp-{ip}")).spawn(move || {
@@ -983,28 +1136,9 @@ fn connect_receiver(
         let _ = br.get_ref().set_read_timeout(None);
         while alive2.load(Ordering::Relaxed) {
             let m = match read_message(&mut br) { Ok(m) => m, Err(e) => { log::info!("[{ip}] RTSP closed: {e}"); break } };
-            if m.is_response() {
-                // 源端发起的运行期 TIME_OFFSET 的应答（CSeq ≥ 6）
-                if m.cseq().unwrap_or(0) >= 6 {
-                    let okr = m.start_line.contains(" 200 ");
-                    log::info!("[{ip}] RTSP response CSeq {} {}", m.cseq().unwrap_or(0), m.start_line);
-                    let mut s = st2.lock().unwrap();
-                    if okr { s.runtime_time_offsets_acked += 1 }
-                    s.notifies.push(format!("{}ms rtsp-resp cseq={} ok={okr}", now_us() / 1000, m.cseq().unwrap_or(0)));
-                }
-                continue;
+            if !handle_rtsp_runtime_message(ip, &m, &rtsp2, &rw2, &bh2, &alive2, &et2, &st2) {
+                break;
             }
-            let method = m.method().to_string();
-            if method == "VIDEO_LATENCY" {
-                st2.lock().unwrap().video_latency_msgs += 1;
-                continue;
-            }
-            st2.lock().unwrap().rtsp_runtime_requests += 1;
-            log::info!("[{ip}] RTSP runtime {method}");
-            let cseq = m.cseq().unwrap_or(0);
-            let resp = if method == "OPTIONS" { rtsp2.options_response(cseq, true) } else { rtsp2.generic_ok(cseq) };
-            if now_us() < bh2.load(Ordering::Relaxed) { continue }
-            if rw2.lock().unwrap().write_all(&resp).is_err() { break }
         }
     })?;
 
@@ -1031,24 +1165,35 @@ fn connect_receiver(
     let pending_ack: Arc<Mutex<Option<(u16, SyncSender<Frame>)>>> = Arc::new(Mutex::new(None));
     let last_rx_us = Arc::new(AtomicI64::new(now_us()));
     let rx_stall = Arc::new(AtomicBool::new(false));
-    let (pa, st3, rw, al, lr, stall) = (pending_ack.clone(), stats.clone(), runtime.clone(), alive.clone(), last_rx_us.clone(), rx_stall.clone());
+    let (pa, st3, rw, al, et3, lr, stall) = (
+        pending_ack.clone(),
+        stats.clone(),
+        runtime.clone(),
+        alive.clone(),
+        external_takeover.clone(),
+        last_rx_us.clone(),
+        rx_stall.clone(),
+    );
     let bh3 = blackhole_until.clone();
     let ctl_mute = runtime.mute_handle();
     let heartbeat_timeout = cfg.heartbeat_timeout;
     std::thread::Builder::new().name(format!("ctl-{ip}")).spawn(move || {
         let r = ctl.runtime_read_loop_until(rw, al.clone(), heartbeat_timeout, |f, status| {
             if !stall.load(Ordering::Relaxed) && now_us() >= bh3.load(Ordering::Relaxed) { lr.store(now_us(), Ordering::Relaxed); }
+            if f.command == c::NOTIFY {
+                {
+                    let mut s = st3.lock().unwrap();
+                    s.state = status.state.or(s.state);
+                }
+                handle_control_notify(ip, &f.payload, &al, &et3, &st3);
+                return;
+            }
             let mut s = st3.lock().unwrap();
             s.state = status.state.or(s.state);
             match f.command {
                 c::HEARTBEAT_ACK => s.heartbeat_acks += 1,
                 c::PAUSE_ACK => { s.pauses_acked += 1; s.notifies.push(format!("{}ms pause-ack", now_us() / 1000)); }
                 c::RESUME_ACK => { s.resumes_acked += 1; s.notifies.push(format!("{}ms resume-ack", now_us() / 1000)); }
-                c::NOTIFY => {
-                    let txt = decode_notify(&f.payload).map(|(l, v)| format!("{l}={}", opt(&v))).unwrap_or_else(|| format!("raw:{:02x?}", f.payload));
-                    log::info!("[{ip}] notify {txt}");
-                    s.notifies.push(format!("{}ms {txt}", now_us() / 1000));
-                }
                 c::SET_VOLUME_ACK => {
                     if let Some((seq, tx)) = pa.lock().unwrap().take() {
                         if seq == f.sequence || seq == 0xffff { let _ = tx.try_send(f.clone()); }
@@ -1064,7 +1209,7 @@ fn connect_receiver(
                 other => log::info!("[{ip}] control {other:#06x}/{} len {}", f.sequence, f.payload.len()),
             }
         });
-        if al.load(Ordering::Relaxed) {
+        if al.load(Ordering::Relaxed) && !et3.load(Ordering::Relaxed) {
             log::warn!("[{ip}] control loop ended: {r:?}");
             st3.lock().unwrap().error.get_or_insert_with(|| format!("control loop ended: {r:?}"));
         }
@@ -1088,6 +1233,7 @@ fn connect_receiver(
     let mut audio_w = audio.try_clone()?;
     let st4 = stats.clone();
     let al = alive.clone();
+    let et4 = external_takeover.clone();
     let bh4 = blackhole_until.clone();
     std::thread::Builder::new().name(format!("media-{ip}")).spawn(move || {
         let mut pk = Packetizer::new(PacketizerState::default());
@@ -1097,7 +1243,9 @@ fn connect_receiver(
             let mut n = 0;
             for f in &frames {
                 if let Err(e) = audio_w.write_all(f) {
-                    if al.load(Ordering::Relaxed) { st4.lock().unwrap().error.get_or_insert_with(|| format!("audio write: {e}")); }
+                    if al.load(Ordering::Relaxed) && !et4.load(Ordering::Relaxed) {
+                        st4.lock().unwrap().error.get_or_insert_with(|| format!("audio write: {e}"));
+                    }
                     return;
                 }
                 n += f.len();
@@ -1113,7 +1261,7 @@ fn connect_receiver(
 
     let h = ReceiverHandle {
         ip, stats: stats.clone(), runtime, pending_ack, media_tx,
-        sockets: vec![rtsp_sock, aux, audio], timer_stop, alive,
+        sockets: vec![rtsp_sock, aux, audio], timer_stop, alive, external_takeover,
         rtsp_writer, rtsp, rtsp_cseq, last_rx_us, rx_stall, blackhole_until, timer_mute, ctl_mute,
     };
     let target_vol_after_play = cfg
@@ -1165,6 +1313,44 @@ impl Inner {
         }
     }
 
+    /// 持久化运行期通过 `set_volume` 下发的最新目标音量，供普通断线自动重连与晚加入复用。
+    fn record_target_volume(&self, ip: Option<Ipv4Addr>, v: u8) {
+        let clamped = v.min(100);
+        match ip {
+            None => {
+                *self.group_target_volume.lock().unwrap() = Some(clamped);
+                self.speaker_target_volumes.lock().unwrap().clear();
+            }
+            Some(addr) => {
+                self.speaker_target_volumes.lock().unwrap().insert(addr, clamped);
+            }
+        }
+    }
+
+    /// 构造晚加入/自动重连使用的 `CastConfig`：
+    /// - 组内已有成员时按既有契约升级 `ref_function`；
+    /// - 优先采用该音箱（或组级）运行期最新调整的目标音量作为 `volume_after_play`，避免重连回退覆盖为首次建连旧音量。
+    fn resolve_reconnect_config(&self, ip: Ipv4Addr, already_in_group: usize) -> CastConfig {
+        let mut cfg = self.cfg.clone();
+        cfg.identity.ref_function = resolve_ref_function_for_join(&cfg.identity.ref_function, already_in_group);
+        let persisted_vol = self
+            .speaker_target_volumes
+            .lock()
+            .unwrap()
+            .get(&ip)
+            .copied()
+            .or_else(|| *self.group_target_volume.lock().unwrap());
+        if let Some(v) = persisted_vol {
+            cfg.volume_after_play = Some(v);
+            if v > 0 && cfg.premute == Some(0) {
+                cfg.premute = None;
+            } else if cfg.premute.is_some() {
+                cfg.premute = Some(v);
+            }
+        }
+        cfg
+    }
+
     /// 中途加入/重连：复用当前组 TIME_OFFSET，从实时 AU 开始。
     fn add_receiver(&self, ip: Ipv4Addr, prior: Option<ReceiverStats>) -> Result<ReceiverStats> {
         if self.stop.load(Ordering::Relaxed) {
@@ -1186,9 +1372,8 @@ impl Inner {
         }
         self.require_time_offset()?;
         let already = self.receivers.lock().unwrap().iter().filter(|r| r.alive.load(Ordering::Relaxed)).count();
-        let mut cfg = self.cfg.clone();
-        let before = cfg.identity.ref_function.clone();
-        cfg.identity.ref_function = resolve_ref_function_for_join(&before, already);
+        let before = self.cfg.identity.ref_function.clone();
+        let cfg = self.resolve_reconnect_config(ip, already);
         if cfg.identity.ref_function != before {
             log::info!("[{ip}] late-join ref_function {before} → {} (already_in_group={already})", cfg.identity.ref_function);
         }
@@ -1252,6 +1437,8 @@ impl Inner {
         let h = conn_res?;
         self.sync_receiver_offset_if_stale(&h);
         self.pending.lock().unwrap().retain(|(i, _)| *i != ip);
+        self.taken_over.lock().unwrap().retain(|(i, _)| *i != ip);
+        self.reconnect_now.lock().unwrap().retain(|i| *i != ip);
         let mut rs = self.receivers.lock().unwrap();
         rs.retain(|r| r.ip != ip);
         rs.push(h);
@@ -1312,11 +1499,15 @@ impl CastSession {
             vec![]
         };
         let initial_delay_us = clamp_playback_delay_us(cfg.playback_delay_us);
+        let initial_target_vol = cfg.volume_after_play.or_else(|| cfg.premute.filter(|&v| v > 0));
         let inner = Arc::new(Inner {
             cfg,
             receivers: Mutex::new(receivers),
             stop: AtomicBool::new(false),
             paused: AtomicBool::new(false),
+            pause_reason: Mutex::new(None),
+            external_takeover_paused: AtomicBool::new(false),
+            external_takeover_epoch: AtomicU64::new(0),
             offset: Arc::new(Mutex::new(barrier.current())),
             playback_delay_us: AtomicI64::new(initial_delay_us),
             media,
@@ -1327,6 +1518,10 @@ impl CastSession {
             control_lock: Mutex::new(()),
             connecting: Mutex::new(vec![]),
             pending: Mutex::new(initial_pending),
+            taken_over: Mutex::new(vec![]),
+            reconnect_now: Mutex::new(vec![]),
+            group_target_volume: Mutex::new(initial_target_vol),
+            speaker_target_volumes: Mutex::new(std::collections::HashMap::new()),
             feed_flushed_at_start: AtomicU64::new(flushed_at_start),
         });
         let i2 = inner.clone();
@@ -1399,6 +1594,17 @@ impl CastSession {
 
     pub fn add_receiver(&self, ip: Ipv4Addr) -> Result<ReceiverStats> {
         self.inner.removed.lock().unwrap().retain(|x| *x != ip);
+        self.inner.taken_over.lock().unwrap().retain(|(x, _)| *x != ip);
+        self.inner.reconnect_now.lock().unwrap().retain(|x| *x != ip);
+        if self.inner.external_takeover_paused.load(Ordering::SeqCst) {
+            let _g = self.inner.control_lock.lock().unwrap();
+            if self.inner.external_takeover_paused.load(Ordering::SeqCst) {
+                let _ = self.rebase_and_broadcast("add_after_takeover_pause");
+                self.inner.external_takeover_paused.store(false, Ordering::SeqCst);
+                *self.inner.pause_reason.lock().unwrap() = None;
+                self.inner.paused.store(false, Ordering::SeqCst);
+            }
+        }
         match self.inner.add_receiver(ip, None) {
             Ok(s) => Ok(s),
             Err(e) => {
@@ -1440,6 +1646,9 @@ impl CastSession {
             c.retain(|(i, _, _)| *i != ip);
         }
         self.inner.pending.lock().unwrap().retain(|(i, _)| *i != ip);
+        self.inner.taken_over.lock().unwrap().retain(|(i, _)| *i != ip);
+        self.inner.reconnect_now.lock().unwrap().retain(|i| *i != ip);
+        self.inner.speaker_target_volumes.lock().unwrap().remove(&ip);
         let removed_handle = {
             let mut rs = self.inner.receivers.lock().unwrap();
             rs.iter().position(|r| r.ip == ip).map(|i| rs.remove(i))
@@ -1483,21 +1692,26 @@ impl CastSession {
     }
 
     pub fn set_volume(&self, ip: Option<Ipv4Addr>, v: u8) -> Vec<(Ipv4Addr, Result<u8>)> {
+        let clamped = v.min(100);
+        self.inner.record_target_volume(ip, clamped);
         let rs = self.inner.receivers.lock().unwrap();
         rs.iter().filter(|r| ip.map_or(true, |x| x == r.ip) && r.alive.load(Ordering::Relaxed))
-            .map(|r| (r.ip, r.set_volume(v))).collect()
+            .map(|r| (r.ip, r.set_volume(clamped))).collect()
     }
 
     /// 暂停：先停发媒体，再对每台发 8899 Pause(0x0004)。
     pub fn pause(&self) -> Vec<(Ipv4Addr, Result<u16>)> {
         let _g = self.inner.control_lock.lock().unwrap();
         self.inner.paused.store(true, Ordering::SeqCst);
+        self.inner.external_takeover_paused.store(false, Ordering::SeqCst);
+        *self.inner.pause_reason.lock().unwrap() = Some(PauseReason::User);
         let rs = self.inner.receivers.lock().unwrap();
         rs.iter().filter(|r| r.alive.load(Ordering::Relaxed)).map(|r| (r.ip, r.runtime.pause())).collect()
     }
 
     /// 恢复：`newOffset = serverNow - sendPos + playDelay`，先对**全部成员**下发同一个运行期 `TIME_OFFSET`，
     /// 再发 `Resume`（8899 连发两次），最后重新锚定时间线并恢复发送。PTS 保持连续。
+    /// 若此前因音箱被外部接管退出，恢复时自动重新排队重连未被移除的已接管音箱，防止会话卡死。
     pub fn resume(&self) -> Result<i64> {
         let _g = self.inner.control_lock.lock().unwrap();
         if !self.inner.paused.load(Ordering::SeqCst) { return self.inner.require_time_offset() }
@@ -1508,7 +1722,30 @@ impl CastSession {
                 if let Err(e) = r.runtime.resume() { log::warn!("[{}] resume failed: {e}", r.ip) }
             }
         }
+        self.inner.external_takeover_paused.store(false, Ordering::SeqCst);
+        *self.inner.pause_reason.lock().unwrap() = None;
         self.inner.paused.store(false, Ordering::SeqCst);
+        let removed_snapshot = self.inner.removed.lock().unwrap().clone();
+        let to_reconnect: Vec<(Ipv4Addr, ReceiverStats)> = {
+            let mut taken = self.inner.taken_over.lock().unwrap();
+            std::mem::take(&mut *taken)
+                .into_iter()
+                .filter(|(ip, _)| !removed_snapshot.contains(ip))
+                .collect()
+        };
+        if !to_reconnect.is_empty() {
+            let mut rn = self.inner.reconnect_now.lock().unwrap();
+            for (ip, mut st) in to_reconnect {
+                st.external_takeover = false;
+                st.takeover_reason = None;
+                st.error = None;
+                st.phase = "reconnecting".into();
+                pending_insert(&self.inner, ip, st);
+                if !rn.contains(&ip) {
+                    rn.push(ip);
+                }
+            }
+        }
         Ok(new_offset)
     }
 
@@ -1584,6 +1821,16 @@ impl CastSession {
 
     pub fn is_paused(&self) -> bool { self.inner.paused.load(Ordering::SeqCst) }
 
+    pub fn is_paused_by_external_takeover(&self) -> bool {
+        self.inner.paused.load(Ordering::SeqCst)
+            && self.inner.external_takeover_paused.load(Ordering::SeqCst)
+    }
+
+    pub fn is_receiver_taken_over(&self, ip: Ipv4Addr) -> bool {
+        self.inner.taken_over.lock().unwrap().iter().any(|(i, _)| *i == ip)
+            || self.inner.receivers.lock().unwrap().iter().any(|r| r.ip == ip && r.is_taken_over())
+    }
+
     pub fn stats(&self) -> Vec<ReceiverStats> {
         let off = self.inner.current_offset();
         let now = now_us();
@@ -1593,9 +1840,11 @@ impl CastSession {
         let active: Vec<ReceiverStats> = self.inner.receivers.lock().unwrap().iter().map(|r| {
             let mut s = r.stats.lock().unwrap().clone();
             let alive = r.alive.load(Ordering::Relaxed);
+            let taken_over = r.is_taken_over();
             normalize_active_receiver_stats(
                 &mut s,
                 alive,
+                taken_over,
                 off,
                 now,
                 auto_reconnect,
@@ -1614,8 +1863,10 @@ impl CastSession {
             .map(|(_, st, _)| st.lock().unwrap().clone())
             .collect();
         let pending = self.inner.pending.lock().unwrap().clone();
+        let taken_over = self.inner.taken_over.lock().unwrap().clone();
         let with_connecting = merge_active_and_connecting_stats(active, &connecting);
-        merge_active_and_pending_stats(with_connecting, &pending)
+        let with_pending = merge_active_and_pending_stats(with_connecting, &pending);
+        merge_active_and_taken_over_stats(with_pending, &taken_over)
     }
 
     pub fn stats_json(&self) -> String {
@@ -1659,8 +1910,17 @@ impl CastSession {
         let ahead_overall = rs.iter().filter_map(|s| s.latency_schedule_ahead_ms).max();
         let e2e_js = e2e_overall.map(|v| v.to_string()).unwrap_or_else(|| "null".into());
         let ahead_js = ahead_overall.map(|v| v.to_string()).unwrap_or_else(|| "null".into());
+        let pause_reason_js = self
+            .inner
+            .pause_reason
+            .lock()
+            .unwrap()
+            .map(|r| json_str(r.as_str()))
+            .unwrap_or_else(|| "null".into());
+        let ext_takeover_paused = self.is_paused_by_external_takeover();
+        let ext_takeover_epoch = self.inner.external_takeover_epoch.load(Ordering::SeqCst);
         format!(
-            "{{\"uptime_ms\":{},\"aus_sent\":{},\"timeline_corrections\":{},\"time_offset_us\":{},\"playback_delay_us\":{},\"paused\":{},\
+            "{{\"uptime_ms\":{},\"aus_sent\":{},\"timeline_corrections\":{},\"time_offset_us\":{},\"playback_delay_us\":{},\"paused\":{},\"pause_reason\":{},\"external_takeover_paused\":{},\"external_takeover_epoch\":{},\
 \"latency\":{{\"kind\":\"estimate\",\"definition\":{},\"playback_delay_ms\":{},\"startup_runway_ms\":{},\
 \"feed_flushed_aus_at_start\":{},\"feed_flushed_est_ms\":{},\"e2e_est_ms\":{},\"schedule_ahead_ms\":{},\
 \"segments\":[\"capture_stamp\",\"encode_to_au\",\"sender_schedule\",\"playback_delay\",\"startup_runway_age\"],\
@@ -1668,6 +1928,9 @@ impl CastSession {
             self.started_at.elapsed().as_millis(), self.inner.aus_sent.load(Ordering::Relaxed),
             self.inner.timeline_corrections.load(Ordering::Relaxed), off, delay_us,
             self.is_paused(),
+            pause_reason_js,
+            ext_takeover_paused,
+            ext_takeover_epoch,
             json_str(LATENCY_DEFINITION),
             delay_us / 1000,
             latency::startup_runway_ms(latency::startup_runway_aus_for_delay_us(delay_us)),
@@ -1691,67 +1954,210 @@ impl CastSession {
     }
 }
 
-/// 监督线程：每秒检查成员健康；超过 `heartbeat_timeout`（默认 30 s）没收到控制帧或连接出错 → 尽力发送 CLOSE 并强制关闭全部连接，
-/// 按中途加入的方式退避重连，连续失败达到 `MAX_RECONNECT_ATTEMPTS` 后自动熔断，防止反复拍打音箱导致其离线。
-fn supervise(inner: Arc<Inner>) {
-    let mut backoff: std::collections::HashMap<Ipv4Addr, (Instant, u32)> = Default::default();
-    while !inner.stop.load(Ordering::Relaxed) {
-        for _ in 0..10 { if inner.stop.load(Ordering::Relaxed) { return } std::thread::sleep(Duration::from_millis(100)); }
+#[derive(Default)]
+struct SuperviseState {
+    backoff: std::collections::HashMap<Ipv4Addr, (Instant, u32)>,
+    manual_reconnect_ips: std::collections::HashSet<Ipv4Addr>,
+}
+
+impl SuperviseState {
+    /// 执行一轮监督检查：
+    /// 1. 收到显式接管信号（`notify seize` / RTSP `TEARDOWN`）的接收端立即安静断开并转入 `taken_over`，绝不自动重连抢回；
+    /// 2. 普通心跳超时或非接管异常断连保留原有 2s 退避重连与 `MAX_RECONNECT_ATTEMPTS`（3 次）熔断行为；
+    /// 3. 当会话内无任何存活、连接中或待重连成员且存在 `taken_over` 成员时，自动将整个会话转入外部接管暂停态；
+    /// 4. 用户主动 `resume()` 后通过 `reconnect_now` 立即触发原被接管音箱重连。
+    fn step<F>(&mut self, inner: &Inner, now: Instant, mut reconnect_fn: F)
+    where
+        F: FnMut(Ipv4Addr, Option<ReceiverStats>) -> Result<ReceiverStats>,
+    {
         let mut dead: Vec<(Ipv4Addr, ReceiverStats)> = vec![];
+        let mut taken_over_exits: Vec<(Ipv4Addr, ReceiverStats)> = vec![];
         {
             let mut rs = inner.receivers.lock().unwrap();
             let mut i = 0;
             while i < rs.len() {
-                if !rs[i].is_healthy(inner.cfg.heartbeat_timeout) {
+                if rs[i].is_taken_over() {
+                    let r = rs.remove(i);
+                    let mut st = r.stats.lock().unwrap().clone();
+                    st.external_takeover = true;
+                    st.phase = "taken_over".into();
+                    st.error = None;
+                    st.latency_e2e_est_ms = None;
+                    st.latency_schedule_ahead_ms = None;
+                    log::info!(
+                        "[{}] exited by external takeover (reason={:?}); disconnecting without auto-reconnect",
+                        r.ip,
+                        st.takeover_reason
+                    );
+                    r.shutdown(false);
+                    taken_over_exits.push((r.ip, st));
+                } else if !rs[i].is_healthy(inner.cfg.heartbeat_timeout) {
                     let r = rs.remove(i);
                     let st = r.stats.lock().unwrap().clone();
                     log::warn!("[{}] unhealthy (error={:?}); disconnecting", r.ip, st.error);
                     r.shutdown(true);
                     dead.push((r.ip, st));
-                } else { i += 1 }
+                } else {
+                    i += 1;
+                }
             }
         }
+        for (ip, st) in taken_over_exits {
+            self.backoff.remove(&ip);
+            self.manual_reconnect_ips.remove(&ip);
+            inner.pending.lock().unwrap().retain(|(i, _)| *i != ip);
+            inner.reconnect_now.lock().unwrap().retain(|i| *i != ip);
+            taken_over_insert(inner, ip, st);
+        }
         for (ip, st) in dead {
-            backoff.entry(ip).or_insert((Instant::now() + Duration::from_secs(2), 0));
-            pending_insert(&inner, ip, st);
+            self.backoff.entry(ip).or_insert((now + Duration::from_secs(2), 0));
+            pending_insert(inner, ip, st);
+        }
+
+        // 若所有接收端均已退出（无存活、无连接中、无重连中）且存在被外部接管退出的成员，转入外部接管暂停态
+        {
+            let _g = inner.control_lock.lock().unwrap();
+            let has_live = !inner.receivers.lock().unwrap().is_empty();
+            let has_connecting = inner
+                .connecting
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(_, _, cancel)| !cancel.load(Ordering::SeqCst));
+            let has_reconnecting = inner
+                .pending
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(_, st)| !st.phase.eq_ignore_ascii_case("failed"));
+            let has_taken_over = !inner.taken_over.lock().unwrap().is_empty();
+            if !has_live
+                && !has_connecting
+                && !has_reconnecting
+                && has_taken_over
+                && !inner.external_takeover_paused.load(Ordering::SeqCst)
+            {
+                inner.paused.store(true, Ordering::SeqCst);
+                inner.external_takeover_paused.store(true, Ordering::SeqCst);
+                *inner.pause_reason.lock().unwrap() = Some(PauseReason::ExternalTakeover);
+                let epoch = inner.external_takeover_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+                let flushed = inner.media.lock().unwrap().flush_all();
+                log::info!(
+                    "all receivers exited via external takeover; session transitioned to paused (epoch={epoch}, flushed_aus={flushed})"
+                );
+            }
+        }
+
+        {
+            let urgent: Vec<Ipv4Addr> = std::mem::take(&mut *inner.reconnect_now.lock().unwrap());
+            for ip in urgent {
+                if !inner.removed.lock().unwrap().contains(&ip) {
+                    self.backoff.insert(ip, (now, 0));
+                    self.manual_reconnect_ips.insert(ip);
+                }
+            }
         }
         {
             let p = inner.pending.lock().unwrap();
             for (ip, st) in p.iter() {
                 if !st.phase.eq_ignore_ascii_case("failed") {
-                    backoff.entry(*ip).or_insert((Instant::now() + Duration::from_secs(2), 0));
+                    self.backoff.entry(*ip).or_insert((now + Duration::from_secs(2), 0));
                 }
             }
         }
-        if !inner.cfg.auto_reconnect || inner.paused.load(Ordering::SeqCst) { continue }
-        let due: Vec<Ipv4Addr> = backoff.iter().filter(|(_, (t, _))| *t <= Instant::now()).map(|(ip, _)| *ip).collect();
+        if inner.paused.load(Ordering::SeqCst) {
+            return;
+        }
+        let due: Vec<Ipv4Addr> = self
+            .backoff
+            .iter()
+            .filter(|(ip, (t, _))| {
+                *t <= now && (inner.cfg.auto_reconnect || self.manual_reconnect_ips.contains(ip))
+            })
+            .map(|(ip, _)| *ip)
+            .collect();
         for ip in due {
-            if inner.removed.lock().unwrap().contains(&ip) { backoff.remove(&ip); continue }
-            let prior = inner.pending.lock().unwrap().iter().find(|(i, _)| *i == ip).map(|(_, s)| s.clone());
+            if inner.removed.lock().unwrap().contains(&ip)
+                || inner.taken_over.lock().unwrap().iter().any(|(i, _)| *i == ip)
+            {
+                self.backoff.remove(&ip);
+                self.manual_reconnect_ips.remove(&ip);
+                continue;
+            }
+            let prior = inner
+                .pending
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(i, _)| *i == ip)
+                .map(|(_, s)| s.clone());
             log::info!("[{ip}] reconnecting");
-            match inner.add_receiver(ip, prior.clone()) {
-                Ok(s) => { log::info!("[{ip}] reconnected: {}", s.to_json()); backoff.remove(&ip); inner.pending.lock().unwrap().retain(|(i, _)| *i != ip); }
+            match reconnect_fn(ip, prior.clone()) {
+                Ok(s) => {
+                    log::info!("[{ip}] reconnected: {}", s.to_json());
+                    self.backoff.remove(&ip);
+                    self.manual_reconnect_ips.remove(&ip);
+                    inner.pending.lock().unwrap().retain(|(i, _)| *i != ip);
+                }
                 Err(e) => {
-                    let (_, n) = backoff[&ip];
+                    let (_, n) = self.backoff[&ip];
                     let next_attempts = n + 1;
-                    let mut next_pending = prior.unwrap_or_else(|| ReceiverStats { ip: ip.to_string(), ..Default::default() });
+                    let mut next_pending = prior.unwrap_or_else(|| ReceiverStats {
+                        ip: ip.to_string(),
+                        ..Default::default()
+                    });
                     next_pending.reconnects += 1;
                     next_pending.error = Some(e.to_string());
                     if should_attempt_reconnect(next_attempts, MAX_RECONNECT_ATTEMPTS) {
                         next_pending.phase = "reconnecting".into();
-                        pending_insert(&inner, ip, next_pending);
+                        pending_insert(inner, ip, next_pending);
                         let wait = Duration::from_secs((2u64 << n.min(4)).min(30));
-                        log::warn!("[{ip}] reconnect failed ({next_attempts}/{MAX_RECONNECT_ATTEMPTS}): {e}; retry in {wait:?}");
-                        backoff.insert(ip, (Instant::now() + wait, next_attempts));
+                        log::warn!(
+                            "[{ip}] reconnect failed ({next_attempts}/{MAX_RECONNECT_ATTEMPTS}): {e}; retry in {wait:?}"
+                        );
+                        self.backoff.insert(ip, (now + wait, next_attempts));
                     } else {
                         next_pending.phase = "failed".into();
-                        pending_insert(&inner, ip, next_pending);
-                        backoff.remove(&ip);
-                        log::error!("[{ip}] reconnect circuit-breaker tripped after {next_attempts} failures: {e}");
+                        pending_insert(inner, ip, next_pending);
+                        self.backoff.remove(&ip);
+                        self.manual_reconnect_ips.remove(&ip);
+                        log::error!(
+                            "[{ip}] reconnect circuit-breaker tripped after {next_attempts} failures: {e}"
+                        );
                     }
                 }
             }
         }
+    }
+}
+
+/// 监督线程：定期检查成员健康与外部接管信号；
+/// - 收到 `notify seize` / RTSP `TEARDOWN` 时立刻清理并不再自动重连，全员退出时转入外部接管暂停态；
+/// - 超过 `heartbeat_timeout`（默认 30 s）没收到控制帧或普通连接出错 → 尽力发送 CLOSE 并退避重连，
+///   连续失败达到 `MAX_RECONNECT_ATTEMPTS` 后自动熔断，防止反复拍打音箱导致其离线。
+fn supervise(inner: Arc<Inner>) {
+    let mut state = SuperviseState::default();
+    while !inner.stop.load(Ordering::Relaxed) {
+        for _ in 0..10 {
+            if inner.stop.load(Ordering::Relaxed) {
+                return;
+            }
+            let urgent = !inner.reconnect_now.lock().unwrap().is_empty()
+                || inner
+                    .receivers
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r.is_taken_over());
+            if urgent {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if inner.stop.load(Ordering::Relaxed) {
+            return;
+        }
+        state.step(&inner, Instant::now(), |ip, prior| inner.add_receiver(ip, prior));
     }
 }
 
@@ -1761,7 +2167,15 @@ fn pending_insert(inner: &Inner, ip: Ipv4Addr, st: ReceiverStats) {
     p.push((ip, st));
 }
 
+fn taken_over_insert(inner: &Inner, ip: Ipv4Addr, st: ReceiverStats) {
+    let mut t = inner.taken_over.lock().unwrap();
+    t.retain(|(i, _)| *i != ip);
+    t.push((ip, st));
+}
+
 /// 对 `CastSession::stats()` 中的活跃接收端快照做归一化：
+/// - 若已标记外部接管（`external_takeover == true`），保留 `phase = "taken_over"`、`error = None` 且清空延迟估算，
+///   避免在 `supervise` 接管前的瞬态窗口误显示 `"reconnecting"`；
 /// - 若 `!alive` 且无错误详情，补齐 `"not alive"`；
 /// - 当成员已不健康（`!alive` 或 `error.is_some()`），且会话处于自动重连生效态
 ///   （`auto_reconnect && !stopped && !paused`）且成员尚未熔断（`phase != "failed"`）时，
@@ -1771,12 +2185,21 @@ fn pending_insert(inner: &Inner, ip: Ipv4Addr, st: ReceiverStats) {
 fn normalize_active_receiver_stats(
     s: &mut ReceiverStats,
     alive: bool,
+    external_takeover: bool,
     offset_us: Option<i64>,
     now_us: i64,
     auto_reconnect: bool,
     stopped: bool,
     paused: bool,
 ) {
+    if external_takeover || s.external_takeover {
+        s.external_takeover = true;
+        s.phase = "taken_over".into();
+        s.error = None;
+        s.latency_e2e_est_ms = None;
+        s.latency_schedule_ahead_ms = None;
+        return;
+    }
     if !alive && s.error.is_none() {
         s.error = Some("not alive".into());
     }
@@ -1845,6 +2268,26 @@ pub fn merge_active_and_pending_stats(
             p.latency_e2e_est_ms = None;
             p.latency_schedule_ahead_ms = None;
             active.push(p);
+        }
+    }
+    active
+}
+
+/// 将因音箱侧显式接管（`seize` / `TEARDOWN`）而退出的接收端合并进统计视图，供跨端 UI 感知接管退出态。
+pub fn merge_active_and_taken_over_stats(
+    mut active: Vec<ReceiverStats>,
+    taken_over: &[(Ipv4Addr, ReceiverStats)],
+) -> Vec<ReceiverStats> {
+    for (ip, st) in taken_over {
+        let ip_str = ip.to_string();
+        if active.iter().all(|a| a.ip != ip_str) {
+            let mut t = st.clone();
+            t.phase = "taken_over".into();
+            t.external_takeover = true;
+            t.error = None;
+            t.latency_e2e_est_ms = None;
+            t.latency_schedule_ahead_ms = None;
+            active.push(t);
         }
     }
     active
@@ -2776,14 +3219,10 @@ mod tests {
         );
     }
 
-    fn test_session_with_active_receiver(
-        cfg: CastConfig,
+    fn make_test_receiver_handle(
         initial_stats: ReceiverStats,
         alive: bool,
-        stopped: bool,
-        paused: bool,
-        offset_us: Option<i64>,
-    ) -> (CastSession, TcpStream) {
+    ) -> (ReceiverHandle, TcpStream) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let client = TcpStream::connect(addr).unwrap();
@@ -2800,6 +3239,7 @@ mod tests {
             sockets: vec![],
             timer_stop: Arc::new(AtomicBool::new(false)),
             alive: Arc::new(AtomicBool::new(alive)),
+            external_takeover: Arc::new(AtomicBool::new(false)),
             rtsp_writer: Arc::new(Mutex::new(rtsp_sock)),
             rtsp: Arc::new(SourceRtsp::new(Ipv4Addr::LOCALHOST, 0)),
             rtsp_cseq: Arc::new(AtomicU32::new(6)),
@@ -2809,11 +3249,25 @@ mod tests {
             timer_mute: Arc::new(AtomicI64::new(0)),
             ctl_mute: Arc::new(AtomicI64::new(0)),
         };
+        (handle, server)
+    }
+
+    fn test_session_with_receivers(
+        cfg: CastConfig,
+        handles: Vec<ReceiverHandle>,
+        stopped: bool,
+        paused: bool,
+        offset_us: Option<i64>,
+    ) -> CastSession {
+        let initial_target_vol = cfg.volume_after_play.or_else(|| cfg.premute.filter(|&v| v > 0));
         let inner = Arc::new(Inner {
             cfg,
-            receivers: Mutex::new(vec![handle]),
+            receivers: Mutex::new(handles),
             stop: AtomicBool::new(stopped),
             paused: AtomicBool::new(paused),
+            pause_reason: Mutex::new(if paused { Some(PauseReason::User) } else { None }),
+            external_takeover_paused: AtomicBool::new(false),
+            external_takeover_epoch: AtomicU64::new(0),
             offset: Arc::new(Mutex::new(offset_us)),
             playback_delay_us: AtomicI64::new(400_000),
             media: Arc::new(Mutex::new(MediaState::new(Box::new(SilenceSource { remaining: Some(0) })))),
@@ -2824,14 +3278,30 @@ mod tests {
             control_lock: Mutex::new(()),
             connecting: Mutex::new(vec![]),
             pending: Mutex::new(vec![]),
+            taken_over: Mutex::new(vec![]),
+            reconnect_now: Mutex::new(vec![]),
+            group_target_volume: Mutex::new(initial_target_vol),
+            speaker_target_volumes: Mutex::new(std::collections::HashMap::new()),
             feed_flushed_at_start: AtomicU64::new(0),
         });
-        let session = CastSession {
+        CastSession {
             inner,
             media_thread: Mutex::new(None),
             supervisor: Mutex::new(None),
             started_at: Instant::now(),
-        };
+        }
+    }
+
+    fn test_session_with_active_receiver(
+        cfg: CastConfig,
+        initial_stats: ReceiverStats,
+        alive: bool,
+        stopped: bool,
+        paused: bool,
+        offset_us: Option<i64>,
+    ) -> (CastSession, TcpStream) {
+        let (handle, server) = make_test_receiver_handle(initial_stats, alive);
+        let session = test_session_with_receivers(cfg, vec![handle], stopped, paused, offset_us);
         (session, server)
     }
 
@@ -3263,5 +3733,367 @@ mod tests {
         assert_eq!(msg2.method(), "TIME_OFFSET");
         assert_eq!(msg2.headers.get("timeoffset").map(String::as_str), Some("0"));
         s_signed.inner.stop.store(true, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn takeover_signal_classifiers_distinguish_seize_teardown_and_key_pause() {
+        // Explicit takeover signals
+        assert!(is_takeover_notify("seize", Some(2)));
+        assert!(is_takeover_notify("seize", Some(1)));
+        assert!(is_takeover_notify("SEIZE", None));
+        assert!(is_takeover_rtsp_method("TEARDOWN"));
+        assert!(is_takeover_rtsp_method("teardown"));
+
+        // Non-takeover signals: key-pause / key-resume / seize=0 / state / OPTIONS
+        assert!(!is_takeover_notify("seize", Some(0)));
+        assert!(!is_takeover_notify("key-pause", None));
+        assert!(!is_takeover_notify("key-resume", None));
+        assert!(!is_takeover_notify("state", Some(2)));
+        assert!(!is_takeover_notify("volume", Some(20)));
+        assert!(!is_takeover_rtsp_method("OPTIONS"));
+        assert!(!is_takeover_rtsp_method("GET_PARAMETER"));
+        assert!(!is_takeover_rtsp_method("VIDEO_LATENCY"));
+    }
+
+    #[test]
+    fn key_pause_and_key_resume_notifies_do_not_kill_connection_or_trigger_takeover() {
+        let ip: Ipv4Addr = "192.0.2.60".parse().unwrap();
+        let (session, _peer) = test_session_with_active_receiver(
+            CastConfig { auto_reconnect: true, ..Default::default() },
+            ReceiverStats {
+                ip: ip.to_string(),
+                phase: "streaming".into(),
+                ..Default::default()
+            },
+            true,
+            false,
+            false,
+            Some(now_us() + 400_000),
+        );
+
+        // Encode `key-pause=null` and `key-resume=null` notify payloads
+        let mut kp_payload = vec![b"key-pause".len() as u8];
+        kp_payload.extend_from_slice(b"key-pause");
+        let mut kr_payload = vec![b"key-resume".len() as u8];
+        kr_payload.extend_from_slice(b"key-resume");
+
+        {
+            let rs = session.inner.receivers.lock().unwrap();
+            let r = &rs[0];
+            handle_control_notify(ip, &kp_payload, &r.alive, &r.external_takeover, &r.stats);
+            assert!(r.alive.load(Ordering::Relaxed));
+            assert!(!r.is_taken_over());
+            assert!(r.is_healthy(Duration::from_secs(30)));
+
+            handle_control_notify(ip, &kr_payload, &r.alive, &r.external_takeover, &r.stats);
+            assert!(r.alive.load(Ordering::Relaxed));
+            assert!(!r.is_taken_over());
+            assert!(r.is_healthy(Duration::from_secs(30)));
+        }
+
+        let mut sup = SuperviseState::default();
+        let mut reconnect_calls = 0usize;
+        let t0 = Instant::now();
+        sup.step(&session.inner, t0, |_, _| {
+            reconnect_calls += 1;
+            Err(Error::Protocol("unexpected reconnect".into()))
+        });
+        assert_eq!(reconnect_calls, 0);
+        assert_eq!(session.inner.receivers.lock().unwrap().len(), 1);
+        assert!(!session.is_paused());
+        assert!(!session.is_paused_by_external_takeover());
+        session.inner.stop.store(true, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn notify_seize_2_and_rtsp_teardown_stop_auto_reconnect_and_pause_when_all_exit() {
+        let ip_a: Ipv4Addr = "192.0.2.61".parse().unwrap();
+        let ip_b: Ipv4Addr = "192.0.2.62".parse().unwrap();
+        let (h_a, _peer_a) = make_test_receiver_handle(
+            ReceiverStats { ip: ip_a.to_string(), phase: "streaming".into(), ..Default::default() },
+            true,
+        );
+        let (h_b, peer_b) = make_test_receiver_handle(
+            ReceiverStats { ip: ip_b.to_string(), phase: "streaming".into(), ..Default::default() },
+            true,
+        );
+        let session = test_session_with_receivers(
+            CastConfig { auto_reconnect: true, ..Default::default() },
+            vec![h_a, h_b],
+            false,
+            false,
+            Some(now_us() + 400_000),
+        );
+
+        // 1) Speaker A receives `notify seize=2`
+        let mut seize_payload = vec![b"seize".len() as u8];
+        seize_payload.extend_from_slice(b"seize");
+        seize_payload.push(0x03);
+        seize_payload.push(2);
+        {
+            let rs = session.inner.receivers.lock().unwrap();
+            let ra = &rs[0];
+            handle_control_notify(ip_a, &seize_payload, &ra.alive, &ra.external_takeover, &ra.stats);
+            assert!(!ra.alive.load(Ordering::Relaxed));
+            assert!(ra.is_taken_over());
+        }
+
+        // Before supervise runs, transient stats must already report taken_over (never reconnecting)
+        let pre_snap = session.stats();
+        let pre_a = pre_snap.iter().find(|s| s.ip == ip_a.to_string()).unwrap();
+        assert_eq!(pre_a.phase, "taken_over");
+        assert!(pre_a.external_takeover);
+
+        // Supervise step: A exits without reconnect; B is still alive so session stays unpaused
+        let mut sup = SuperviseState::default();
+        let mut reconnect_ips = Vec::new();
+        let t0 = Instant::now();
+        sup.step(&session.inner, t0, |ip, _| {
+            reconnect_ips.push(ip);
+            Err(Error::Protocol("must not auto-reconnect seized receiver".into()))
+        });
+        sup.step(&session.inner, t0 + Duration::from_secs(10), |ip, _| {
+            reconnect_ips.push(ip);
+            Err(Error::Protocol("must not auto-reconnect seized receiver".into()))
+        });
+        assert!(reconnect_ips.is_empty(), "seized speaker A must never auto-reconnect");
+        assert_eq!(session.inner.receivers.lock().unwrap().len(), 1);
+        assert!(!session.is_paused());
+        assert!(!session.is_paused_by_external_takeover());
+
+        // 2) Speaker B receives RTSP runtime `TEARDOWN`
+        let teardown_raw = b"TEARDOWN rtsp://localhost/wfd1.0 RTSP/1.0\r\nCSeq: 9\r\n\r\n";
+        let teardown_msg = read_message(&mut &teardown_raw[..]).unwrap();
+        {
+            let rs = session.inner.receivers.lock().unwrap();
+            let rb = &rs[0];
+            let keep_going = handle_rtsp_runtime_message(
+                ip_b,
+                &teardown_msg,
+                &rb.rtsp,
+                &rb.rtsp_writer,
+                &rb.blackhole_until,
+                &rb.alive,
+                &rb.external_takeover,
+                &rb.stats,
+            );
+            assert!(!keep_going, "TEARDOWN must exit RTSP runtime loop");
+            assert!(!rb.alive.load(Ordering::Relaxed));
+            assert!(rb.is_taken_over());
+        }
+        // Verify 200 OK was written back for TEARDOWN
+        peer_b.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut br_b = BufReader::new(peer_b);
+        let resp_b = read_message(&mut br_b).unwrap();
+        assert!(resp_b.start_line.contains("200 OK"), "got {}", resp_b.start_line);
+        assert_eq!(resp_b.cseq(), Some(9));
+
+        // Supervise step: B exits without reconnect; now all receivers exited -> session enters external-takeover paused!
+        sup.step(&session.inner, t0 + Duration::from_secs(12), |ip, _| {
+            reconnect_ips.push(ip);
+            Err(Error::Protocol("must not auto-reconnect torn-down receiver".into()))
+        });
+        sup.step(&session.inner, t0 + Duration::from_secs(25), |ip, _| {
+            reconnect_ips.push(ip);
+            Err(Error::Protocol("must not auto-reconnect torn-down receiver".into()))
+        });
+        assert!(reconnect_ips.is_empty(), "no auto-reconnect after both speakers taken over");
+        assert!(session.is_paused());
+        assert!(session.is_paused_by_external_takeover());
+
+        // Verify backward-compatible stats_json exposes takeover state and preserves legacy fields
+        let json = session.stats_json();
+        assert!(json.contains("\"paused\":true"), "{json}");
+        assert!(json.contains("\"pause_reason\":\"external_takeover\""), "{json}");
+        assert!(json.contains("\"external_takeover_paused\":true"), "{json}");
+        assert!(json.contains("\"external_takeover_epoch\":1"), "{json}");
+        assert!(json.contains("\"phase\":\"taken_over\""), "{json}");
+        assert!(json.contains("\"external_takeover\":true"), "{json}");
+        assert!(json.contains("\"takeover_reason\":\"notify:seize=2\""), "{json}");
+        assert!(json.contains("\"takeover_reason\":\"rtsp:teardown\""), "{json}");
+        assert!(json.contains("\"ui_state\":\"error\""), "{json}");
+        assert!(json.contains("\"time_offset_us\":"), "{json}");
+        assert!(json.contains("\"latency\":{"), "{json}");
+
+        // 3) User triggers resume() -> unpauses, clears takeover pause latch, and queues both speakers for immediate reconnect
+        let resumed_offset = session.resume().unwrap();
+        assert_eq!(session.inner.current_offset(), Some(resumed_offset));
+        assert!(!session.is_paused());
+        assert!(!session.is_paused_by_external_takeover());
+        let json_resuming = session.stats_json();
+        assert!(json_resuming.contains("\"paused\":false"), "{json_resuming}");
+        assert!(json_resuming.contains("\"pause_reason\":null"), "{json_resuming}");
+        assert!(json_resuming.contains("\"external_takeover_paused\":false"), "{json_resuming}");
+
+        let mut resumed_ips = Vec::new();
+        sup.step(&session.inner, t0 + Duration::from_secs(26), |ip, _| {
+            resumed_ips.push(ip);
+            Ok(ReceiverStats { ip: ip.to_string(), phase: "streaming".into(), ..Default::default() })
+        });
+        assert!(resumed_ips.contains(&ip_a), "resume must reconnect {ip_a}, got {resumed_ips:?}");
+        assert!(resumed_ips.contains(&ip_b), "resume must reconnect {ip_b}, got {resumed_ips:?}");
+        session.inner.stop.store(true, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn ordinary_heartbeat_timeout_and_tcp_error_keep_backoff_reconnect_and_circuit_breaker() {
+        let ip_hb: Ipv4Addr = "192.0.2.71".parse().unwrap();
+        let ip_tcp: Ipv4Addr = "192.0.2.72".parse().unwrap();
+        let (h_hb, _p1) = make_test_receiver_handle(
+            ReceiverStats { ip: ip_hb.to_string(), phase: "streaming".into(), ..Default::default() },
+            true,
+        );
+        let (h_tcp, _p2) = make_test_receiver_handle(
+            ReceiverStats {
+                ip: ip_tcp.to_string(),
+                phase: "streaming".into(),
+                error: Some("control loop ended: eof".into()),
+                ..Default::default()
+            },
+            true,
+        );
+        // Simulate heartbeat timeout (> 30s) on ip_hb
+        h_hb.last_rx_us.store(now_us() - 35_000_000, Ordering::Relaxed);
+
+        let session = test_session_with_receivers(
+            CastConfig {
+                auto_reconnect: true,
+                heartbeat_timeout: Duration::from_secs(30),
+                ..Default::default()
+            },
+            vec![h_hb, h_tcp],
+            false,
+            false,
+            Some(now_us() + 400_000),
+        );
+
+        let mut sup = SuperviseState::default();
+        let mut attempts: std::collections::HashMap<Ipv4Addr, u32> = Default::default();
+        let t0 = Instant::now();
+
+        // Step 0: both detected unhealthy, moved to pending with 2s initial backoff (NOT paused!)
+        sup.step(&session.inner, t0, |ip, _| {
+            *attempts.entry(ip).or_default() += 1;
+            Err(Error::Protocol("connect failed".into()))
+        });
+        assert!(attempts.is_empty(), "must wait 2s backoff before first reconnect");
+        assert!(!session.is_paused(), "ordinary disconnect must not trigger external-takeover pause");
+        assert!(!session.is_paused_by_external_takeover());
+
+        // Attempt 1 at +2s (next wait 2s -> +4s)
+        sup.step(&session.inner, t0 + Duration::from_secs(2), |ip, _| {
+            *attempts.entry(ip).or_default() += 1;
+            Err(Error::Protocol("connect failed 1".into()))
+        });
+        assert_eq!(attempts.get(&ip_hb), Some(&1));
+        assert_eq!(attempts.get(&ip_tcp), Some(&1));
+
+        // Attempt 2 at +4s (next wait 4s -> +8s)
+        sup.step(&session.inner, t0 + Duration::from_secs(4), |ip, _| {
+            *attempts.entry(ip).or_default() += 1;
+            Err(Error::Protocol("connect failed 2".into()))
+        });
+        assert_eq!(attempts.get(&ip_hb), Some(&2));
+        assert_eq!(attempts.get(&ip_tcp), Some(&2));
+
+        // Attempt 3 at +8s -> trips MAX_RECONNECT_ATTEMPTS (3) circuit breaker to phase="failed"
+        sup.step(&session.inner, t0 + Duration::from_secs(8), |ip, _| {
+            *attempts.entry(ip).or_default() += 1;
+            Err(Error::Protocol("connect failed 3".into()))
+        });
+        assert_eq!(attempts.get(&ip_hb), Some(&MAX_RECONNECT_ATTEMPTS));
+        assert_eq!(attempts.get(&ip_tcp), Some(&MAX_RECONNECT_ATTEMPTS));
+
+        // No further attempts after circuit breaker tripped
+        sup.step(&session.inner, t0 + Duration::from_secs(60), |ip, _| {
+            *attempts.entry(ip).or_default() += 1;
+            Err(Error::Protocol("must not retry after breaker".into()))
+        });
+        assert_eq!(attempts.get(&ip_hb), Some(&MAX_RECONNECT_ATTEMPTS));
+        assert_eq!(attempts.get(&ip_tcp), Some(&MAX_RECONNECT_ATTEMPTS));
+
+        let snap = session.stats();
+        for ip in [ip_hb, ip_tcp] {
+            let st = snap.iter().find(|s| s.ip == ip.to_string()).unwrap();
+            assert_eq!(st.phase, "failed");
+            assert!(!st.external_takeover);
+        }
+        assert!(!session.is_paused_by_external_takeover());
+        session.inner.stop.store(true, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn runtime_set_volume_is_persisted_for_reconnect_and_late_join_instead_of_initial_cfg() {
+        let ip1: Ipv4Addr = "192.0.2.81".parse().unwrap();
+        let ip2: Ipv4Addr = "192.0.2.82".parse().unwrap();
+        let ip3: Ipv4Addr = "192.0.2.83".parse().unwrap();
+
+        let (h1, _p1) = make_test_receiver_handle(
+            ReceiverStats { ip: ip1.to_string(), phase: "streaming".into(), ..Default::default() },
+            false, // non-alive so set_volume skips network ACK while still persisting session target volume
+        );
+        let (h2, _p2) = make_test_receiver_handle(
+            ReceiverStats { ip: ip2.to_string(), phase: "streaming".into(), ..Default::default() },
+            false,
+        );
+        let session = test_session_with_receivers(
+            CastConfig {
+                premute: Some(12),
+                volume_after_play: Some(12),
+                auto_reconnect: true,
+                ..Default::default()
+            },
+            vec![h1, h2],
+            false,
+            false,
+            Some(now_us() + 400_000),
+        );
+
+        // Initial reconnect config uses initial volume 12
+        assert_eq!(session.inner.resolve_reconnect_config(ip1, 1).volume_after_play, Some(12));
+
+        // 1) Runtime per-speaker set_volume(ip1, 20): ip1 reconnects with 20 while ip2 stays 12
+        let _ = session.set_volume(Some(ip1), 20);
+        let cfg_ip1 = session.inner.resolve_reconnect_config(ip1, 1);
+        let cfg_ip2 = session.inner.resolve_reconnect_config(ip2, 1);
+        assert_eq!(cfg_ip1.volume_after_play, Some(20));
+        assert_eq!(cfg_ip1.premute, Some(20));
+        assert!(!needs_separate_premute_session(cfg_ip1.premute));
+        assert_eq!(cfg_ip2.volume_after_play, Some(12));
+
+        // 2) Runtime group set_volume(None, 28): all speakers & late joiners use 28
+        let _ = session.set_volume(None, 28);
+        assert_eq!(session.inner.resolve_reconnect_config(ip1, 1).volume_after_play, Some(28));
+        assert_eq!(session.inner.resolve_reconnect_config(ip2, 1).volume_after_play, Some(28));
+        assert_eq!(session.inner.resolve_reconnect_config(ip3, 2).volume_after_play, Some(28));
+
+        // 3) Further per-speaker override after group change
+        let _ = session.set_volume(Some(ip2), 34);
+        assert_eq!(session.inner.resolve_reconnect_config(ip2, 1).volume_after_play, Some(34));
+        assert_eq!(session.inner.resolve_reconnect_config(ip1, 1).volume_after_play, Some(28));
+
+        // 4) Initial premute=Some(0) upgraded to runtime volume > 0 must clear separate premute-to-0
+        let (h0, _p0) = make_test_receiver_handle(
+            ReceiverStats { ip: ip1.to_string(), phase: "streaming".into(), ..Default::default() },
+            false,
+        );
+        let s_zero = test_session_with_receivers(
+            CastConfig {
+                premute: Some(0),
+                volume_after_play: Some(0),
+                ..Default::default()
+            },
+            vec![h0],
+            false,
+            false,
+            Some(now_us() + 400_000),
+        );
+        let _ = s_zero.set_volume(Some(ip1), 22);
+        let cfg_after_unmute = s_zero.inner.resolve_reconnect_config(ip1, 0);
+        assert_eq!(cfg_after_unmute.volume_after_play, Some(22));
+        assert!(!needs_separate_premute_session(cfg_after_unmute.premute));
+
+        session.inner.stop.store(true, Ordering::Relaxed);
+        s_zero.inner.stop.store(true, Ordering::Relaxed);
     }
 }
