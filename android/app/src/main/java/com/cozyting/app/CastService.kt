@@ -315,6 +315,48 @@ class CastService : Service() {
         fun clearRecentEventsForTest() = synchronized(eventsLock) { recentEvents.clear() }
     }
 
+    internal data class CoreTakeoverPauseSignal(
+        val isExternalTakeoverPaused: Boolean,
+        val epoch: Long,
+    )
+
+    internal class ExternalTakeoverPauseGuard {
+        private var latched: Boolean = false
+        private var lastHandledEpoch: Long = 0L
+
+        @Synchronized
+        fun reset() {
+            latched = false
+            lastHandledEpoch = 0L
+        }
+
+        @Synchronized
+        fun onManualResumeOrReconnect() {
+            latched = false
+        }
+
+        /**
+         * 评估单次 L1 `stats_json` 采样：
+         * - 仅在首次观测到新的外部接管全员暂停事件时返回 `true` 并锁存；
+         * - 同一暂停事件期间后续轮询一律返回 `false`（严格防重入，绝不重复下发暂停或误触恢复）；
+         * - 当核心离开外部接管暂停态时解除锁存，允许后续全新接管事件再次生效。
+         */
+        @Synchronized
+        fun onStatsSignal(signal: CoreTakeoverPauseSignal): Boolean {
+            if (!signal.isExternalTakeoverPaused) {
+                latched = false
+                return false
+            }
+            if (latched) return false
+            if (signal.epoch > 0L && signal.epoch <= lastHandledEpoch) return false
+            latched = true
+            if (signal.epoch > 0L) {
+                lastHandledEpoch = signal.epoch
+            }
+            return true
+        }
+    }
+
     internal enum class SilenceHint {
         NONE,
         STARTUP_SILENT,
@@ -533,6 +575,11 @@ class CastService : Service() {
     }
     internal var clockMsProvider: () -> Long = { SystemClock.elapsedRealtime() }
     internal var autoRebuildExecutorForTest: ((Runnable) -> Unit)? = null
+    internal val externalTakeoverPauseGuard = ExternalTakeoverPauseGuard()
+    internal var pauseActiveAudioSourceOverrideForTest: ((String) -> Boolean)? = null
+    internal fun setSessionTrackerForTest(tracker: NowPlayingTracker?) {
+        sessionTracker = tracker
+    }
     @Volatile private var activeSilenceHint: String = ""
     /**
      * 禁止在属性初始化器里 `AndroidStreamMusicVolume(this)`：Service 构造时 base context
@@ -623,6 +670,7 @@ class CastService : Service() {
             }
             ACTION_RESUME -> {
                 bg("resume") {
+                    externalTakeoverPauseGuard.onManualResumeOrReconnect()
                     lifecycleTelemetry.resetCaptureTiming()
                     event("恢复: " + NativeBridge.resume(h))
                     paused = false
@@ -636,6 +684,10 @@ class CastService : Service() {
                 val reqVol = intent.getIntExtra(EXTRA_VOLUME, -1)
                 val confirmed = intent.getBooleanExtra(EXTRA_VOLUME_CONFIRMED, false)
                 if (ip.isNotEmpty() && running.get() && h != 0L) {
+                    externalTakeoverPauseGuard.onManualResumeOrReconnect()
+                    if (paused && parseCoreTakeoverPauseSignal(lastStats).isExternalTakeoverPaused) {
+                        paused = false
+                    }
                     addActiveReceiverIps(listOf(ip))
                     activeInitialIps = activeReceiverIps().toList()
                     val res = NativeBridge.queueAddReceiver(h, ip)
@@ -766,6 +818,10 @@ class CastService : Service() {
 
         if (running.getAndSet(true)) {
             if (initialIps.isNotEmpty() && h != 0L) {
+                externalTakeoverPauseGuard.onManualResumeOrReconnect()
+                if (paused && parseCoreTakeoverPauseSignal(lastStats).isExternalTakeoverPaused) {
+                    paused = false
+                }
                 addActiveReceiverIps(initialIps)
                 activeInitialIps = activeReceiverIps().toList()
                 initialIps.forEach { ip -> NativeBridge.queueAddReceiver(h, ip) }
@@ -925,9 +981,7 @@ class CastService : Service() {
             if (source == "app") {
                 applyLocalMuteForActiveBackend()
                 event(localMuteStatusZh)
-                if (activeScopeMode == CaptureScopeMode.SINGLE_APP) {
-                    main.post { startAutoSourceMonitor() }
-                }
+                main.post { startAutoSourceMonitor() }
             } else {
                 publishMute(localMute.skip("silent source"))
             }
@@ -991,6 +1045,7 @@ class CastService : Service() {
         pcmBlocks.set(0)
         pcmPeak = 0
         noAudioHintPosted = false
+        externalTakeoverPauseGuard.reset()
         silenceTracker.reset()
         silenceRecoveryPolicy.reset()
         lifecycleTelemetry.reset()
@@ -1374,6 +1429,58 @@ class CastService : Service() {
         }
     }
 
+    internal fun parseCoreTakeoverPauseSignal(rawStats: String): CoreTakeoverPauseSignal {
+        if (rawStats.isBlank()) return CoreTakeoverPauseSignal(isExternalTakeoverPaused = false, epoch = 0L)
+        return runCatching {
+            val root = JSONObject(rawStats)
+            val corePaused = root.optBoolean("paused", false)
+            val reason = root.optString("pause_reason", "").trim()
+            val extFlag = root.optBoolean("external_takeover_paused", false) ||
+                reason.equals("external_takeover", ignoreCase = true)
+            val epoch = root.optLong("external_takeover_epoch", 0L).coerceAtLeast(0L)
+            CoreTakeoverPauseSignal(isExternalTakeoverPaused = corePaused && extFlag, epoch = epoch)
+        }.getOrDefault(CoreTakeoverPauseSignal(isExternalTakeoverPaused = false, epoch = 0L))
+    }
+
+    /**
+     * 消费 L1 核心 `stats_json` 中的外部接管全员暂停状态：
+     * - 首次观测到新一次外部接管暂停时，立即将本地投送状态同步为 `paused = true` 并向当前活跃音源下发一次显式暂停控制；
+     * - 后续轮询命中重入守卫直接忽略，绝不重复发送暂停或误触发播放/恢复。
+     */
+    internal fun syncExternalTakeoverPauseFromStats(rawStats: String): Boolean {
+        val signal = parseCoreTakeoverPauseSignal(rawStats)
+        if (!externalTakeoverPauseGuard.onStatsSignal(signal)) {
+            return false
+        }
+        paused = true
+        lifecycleTelemetry.resetCaptureTiming()
+        silenceRecoveryPolicy.onPlaybackPausedOrInactive()?.let { cleared ->
+            silenceRecoveryState = cleared
+        }
+        event("音箱已被语音或外部设备接管，已自动暂停投送（epoch=${signal.epoch}）")
+        main.post {
+            if (!running.get()) return@post
+            if (source == "app") {
+                val preferredPkg = if (activeScopeMode == CaptureScopeMode.SINGLE_APP) targetPackage else ""
+                val sent = dispatchPauseToActiveAudioSource(preferredPkg)
+                AppLog.i(
+                    TAG,
+                    "EXTERNAL_TAKEOVER_PAUSE_SYNC epoch=${signal.epoch} preferredPkg=${preferredPkg.ifBlank { "-" }} mediaSessionPaused=$sent",
+                )
+            }
+            updateNotification(force = true)
+            QuickSettingsTileCompat.requestListeningState(this)
+            targetChangeListener?.invoke()
+        }
+        return true
+    }
+
+    private fun dispatchPauseToActiveAudioSource(preferredPackage: String): Boolean {
+        pauseActiveAudioSourceOverrideForTest?.let { return it(preferredPackage) }
+        val tracker = sessionTracker ?: return false
+        return runCatching { tracker.pauseActiveSession(preferredPackage) }.getOrDefault(false)
+    }
+
     private fun statsLoop() {
         main.post(object : Runnable {
             override fun run() {
@@ -1385,6 +1492,7 @@ class CastService : Service() {
                     val rawStats = NativeBridge.stats(h)
                     if (!running.get() || handle != h) return@bg
                     lastStats = rawStats
+                    syncExternalTakeoverPauseFromStats(rawStats)
                     AppLog.i(TAG, "STATS pushed=$pushed dropped=$dropped " + lastStats)
                     runCatching {
                         val lat = JSONObject(lastStats).optJSONObject("latency")
@@ -1540,18 +1648,20 @@ class CastService : Service() {
     private fun startAutoSourceMonitor() {
         val pendingInitialBlocked = initialBlockedPackage
         stopAutoSourceMonitor()
-        if (!running.get() || source != "app" || activeScopeMode != CaptureScopeMode.SINGLE_APP) return
+        if (!running.get() || source != "app") return
         initialBlockedPackage = pendingInitialBlocked
         initialSessionsSnapshotted = false
         blockedUntilNewPlaySeq = emptyMap()
         activeAudioUidSelector.reset()
-        pendingInitialBlocked?.let { blockedPkg ->
-            val blockedUid = uidForPackage(blockedPkg)
-            if (blockedUid > 0 && blockedUid != captureUid) {
-                activeAudioUidSelector.suppressUidUntilStopped(blockedUid)
+        if (activeScopeMode == CaptureScopeMode.SINGLE_APP) {
+            pendingInitialBlocked?.let { blockedPkg ->
+                val blockedUid = uidForPackage(blockedPkg)
+                if (blockedUid > 0 && blockedUid != captureUid) {
+                    activeAudioUidSelector.suppressUidUntilStopped(blockedUid)
+                }
             }
+            autoSourceMonitorActive = true
         }
-        autoSourceMonitorActive = true
         sessionTracker = NowPlayingTracker(
             context = this,
             onUpdate = {},

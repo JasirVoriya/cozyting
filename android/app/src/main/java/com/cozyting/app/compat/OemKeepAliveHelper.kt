@@ -587,10 +587,19 @@ object OemKeepAliveHelper {
      * 所有已选音箱恢复 `streaming` 后返回 `null`，避免持续打扰用户。
      */
     fun detectBackgroundDisconnectInStats(stats: JSONObject?): DisconnectSignal? {
-        val receivers = stats?.optJSONArray("receivers") ?: return null
+        if (stats == null) return null
+        if (stats.optBoolean("external_takeover_paused", false) ||
+            stats.optString("pause_reason", "").equals("external_takeover", ignoreCase = true)
+        ) {
+            return null
+        }
+        val receivers = stats.optJSONArray("receivers") ?: return null
         var reconnectingDetail: String? = null
         for (i in 0 until receivers.length()) {
             val rec = receivers.optJSONObject(i) ?: continue
+            val externalTakeover = rec.optBoolean("external_takeover", false) ||
+                rec.optString("phase", "").equals("taken_over", ignoreCase = true)
+            if (externalTakeover) continue
             val uiState = rec.optString("ui_state", "").trim().lowercase(Locale.ROOT)
             val err = rec.optString("error", "").takeUnless { it == "null" }.orEmpty().trim()
             val reconnects = rec.optInt("reconnects", 0)

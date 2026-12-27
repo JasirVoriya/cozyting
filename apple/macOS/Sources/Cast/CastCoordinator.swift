@@ -95,6 +95,8 @@ public final class CastCoordinator {
 
     private var l1Engine: CozyTingEngine?
     private var sessionGeneration: UInt64 = 0
+    private var externalTakeoverPauseLatched: Bool = false
+    private var lastHandledTakeoverEpoch: UInt64 = 0
     private var transitionTailTask: Task<Void, Never>?
     private var statsPollingTask: Task<Void, Never>?
     private var connectTask: Task<Void, Never>?
@@ -768,9 +770,11 @@ public final class CastCoordinator {
         let capturedGen = sessionGeneration
         do {
             if isPaused {
+                externalTakeoverPauseLatched = false
                 _ = try await engine.resume()
                 guard sessionGeneration == capturedGen, l1Engine === engine, isCasting else { return }
                 isPaused = false
+                clearTransientCastErrorIfNeeded()
                 logManager.castOpsLogger.record("CAST resume")
             } else {
                 _ = try await engine.pause()
@@ -1014,6 +1018,8 @@ public final class CastCoordinator {
         if hadActiveCast {
             isCasting = false
             isPaused = false
+            externalTakeoverPauseLatched = false
+            lastHandledTakeoverEpoch = 0
             isStandbyWaitingForAudio = false
             selectedSpeakerIds = []
             receiverStatsByIP = [:]
@@ -1058,6 +1064,8 @@ public final class CastCoordinator {
         // Step 4: Clear reactive cast state.
         isCasting = false
         isPaused = false
+        externalTakeoverPauseLatched = false
+        lastHandledTakeoverEpoch = 0
         isStandbyWaitingForAudio = false
         selectedSpeakerIds = []
         receiverStatsByIP = [:]
@@ -1143,6 +1151,8 @@ public final class CastCoordinator {
         self.l1Engine = engine
         self.isCasting = true
         self.isPaused = false
+        self.externalTakeoverPauseLatched = false
+        self.lastHandledTakeoverEpoch = 0
         self.selectedSpeakerIds = speakerIds
         self.lastSelectedSpeakerIds = speakerIds
         self.errorNotice = nil
@@ -1277,6 +1287,10 @@ public final class CastCoordinator {
             return
         }
         let capturedGen = sessionGeneration
+        externalTakeoverPauseLatched = false
+        if isPaused && (engineStats?.isPausedByExternalTakeover == true) {
+            isPaused = false
+        }
         lastSelectedSpeakerIds = selectedSpeakerIds
         preferences.saveLastSelectedSpeakerIds(selectedSpeakerIds)
         logManager.castOpsLogger.record("CAST add_speaker ip=\(id)")
@@ -1334,7 +1348,11 @@ public final class CastCoordinator {
                     case .active(let stats):
                         self.engineStats = stats
                         self.isPaused = stats.paused
-                        self.applyReceiverStats(stats.receivers)
+                        self.syncExternalTakeoverPauseIfNeeded(stats)
+                        self.applyReceiverStats(
+                            stats.receivers,
+                            externalTakeoverPaused: stats.isPausedByExternalTakeover
+                        )
                     case .preSessionQueued(let receivers):
                         self.applyReceiverStats(receivers)
                     case .error(let rawMsg):
@@ -1422,16 +1440,40 @@ public final class CastCoordinator {
         return error.localizedDescription
     }
 
-    private func applyReceiverStats(_ receivers: [ReceiverStats]) {
+    private func syncExternalTakeoverPauseIfNeeded(_ stats: EngineStats) {
+        guard stats.isPausedByExternalTakeover else {
+            externalTakeoverPauseLatched = false
+            return
+        }
+        guard !externalTakeoverPauseLatched else { return }
+        if stats.externalTakeoverEpoch > 0 && stats.externalTakeoverEpoch <= lastHandledTakeoverEpoch {
+            return
+        }
+        externalTakeoverPauseLatched = true
+        if stats.externalTakeoverEpoch > 0 {
+            lastHandledTakeoverEpoch = stats.externalTakeoverEpoch
+        }
+        isPaused = true
+        logManager.castOpsLogger.record(
+            "CAST paused_by_external_takeover epoch=\(stats.externalTakeoverEpoch)"
+        )
+        refreshNowPlayingIfVisibleOrCasting()
+    }
+
+    private func applyReceiverStats(
+        _ receivers: [ReceiverStats],
+        externalTakeoverPaused: Bool = false
+    ) {
         var next: [String: ReceiverStats] = [:]
         for r in receivers {
             next[r.ip] = r
         }
         receiverStatsByIP = next
 
-        // Detect external MiPlay sender seizing the same speaker (`notify seize=2` + repeated reconnects).
+        // Detect speaker voice takeover or external MiPlay sender seizing the speaker.
         if let seized = receivers.first(where: { r in
-            r.reconnects >= 1 && r.notifies.contains(where: { $0.contains("seize=2") })
+            r.isExternallyTakenOver
+                || (r.reconnects >= 1 && r.notifies.contains(where: { $0.contains("seize=2") }))
         }) {
             let speakerName: String = {
                 if let dev = devices.first(where: { $0.id == seized.ip }) {
@@ -1447,8 +1489,9 @@ public final class CastCoordinator {
         }
 
         // If speakers are actively streaming with no errors/seizes, clear any stale connection banner.
-        if !receivers.isEmpty,
-           receivers.allSatisfy({ $0.uiState == .streaming && $0.error == nil }) {
+        if !externalTakeoverPaused,
+           !receivers.isEmpty,
+           receivers.allSatisfy({ $0.uiState == .streaming && $0.error == nil && !$0.isExternallyTakenOver }) {
             clearTransientCastErrorIfNeeded()
         }
     }

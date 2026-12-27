@@ -307,8 +307,96 @@ struct CozyTingCoreBridgeTests {
         }
         #expect(stats.uptimeMs == 1234)
         #expect(stats.latency.playbackDelayMs == 400)
+        #expect(stats.isPausedByExternalTakeover == false)
+        #expect(stats.externalTakeoverPaused == false)
+        #expect(stats.externalTakeoverEpoch == 0)
+        #expect(stats.pauseReason == nil)
         #expect(stats.receivers.first?.uiState == .streaming)
         #expect(stats.receivers.first?.displayLatencyMs == 420)
+        #expect(stats.receivers.first?.externalTakeover == false)
+        #expect(stats.receivers.first?.isExternallyTakenOver == false)
+        #expect(stats.receivers.first?.takeoverReason == nil)
+    }
+
+    @Test("EngineStatsEnvelope decodes external takeover pause fields cleanly")
+    func externalTakeoverPauseStatsDecoding() throws {
+        let json = """
+        {
+          "uptime_ms": 9876,
+          "aus_sent": 420,
+          "timeline_corrections": 0,
+          "time_offset_us": 1700000000,
+          "playback_delay_us": 400000,
+          "paused": true,
+          "pause_reason": "external_takeover",
+          "external_takeover_paused": true,
+          "external_takeover_epoch": 2,
+          "latency": {
+            "kind": "estimate",
+            "definition": "sender_pipeline_estimate",
+            "playback_delay_ms": 400,
+            "startup_runway_ms": 170,
+            "feed_flushed_aus_at_start": 0,
+            "feed_flushed_est_ms": 0,
+            "e2e_est_ms": null,
+            "schedule_ahead_ms": null,
+            "segments": ["capture_stamp", "encode_to_au"],
+            "unknown_segments": ["speaker_playout_buffer"]
+          },
+          "receivers": [
+            {
+              "ip": "192.0.2.34",
+              "auth": "legacy",
+              "device_channel": null,
+              "phase": "taken_over",
+              "ui_state": "error",
+              "display_latency_ms": null,
+              "volume_original": 30,
+              "volume_premute_ack": null,
+              "volume_now": 35,
+              "mirror_mode": 2,
+              "state": 0,
+              "setup_transport": "UDP",
+              "time_offset_us": 1700000000,
+              "timer_requests": 10,
+              "video_latency_msgs": 0,
+              "rtsp_runtime_requests": 2,
+              "heartbeat_acks": 3,
+              "aus_written": 420,
+              "bytes_written": 100000,
+              "runtime_time_offsets_sent": 0,
+              "runtime_time_offsets_acked": 0,
+              "pauses_acked": 0,
+              "resumes_acked": 0,
+              "volume_after_play_ack": 35,
+              "reconnects": 0,
+              "joined_late": false,
+              "aus_blackholed": 0,
+              "channel_ack": null,
+              "latency_e2e_est_ms": null,
+              "latency_schedule_ahead_ms": null,
+              "notifies": ["1000ms seize=2", "1005ms rtsp-teardown"],
+              "error": null,
+              "external_takeover": true,
+              "takeover_reason": "notify:seize=2"
+            }
+          ]
+        }
+        """
+        let envelope = try JSONDecoder().decode(EngineStatsEnvelope.self, from: Data(json.utf8))
+        guard case .active(let stats) = envelope else {
+            Issue.record("Expected .active envelope")
+            return
+        }
+        #expect(stats.paused == true)
+        #expect(stats.pauseReason == "external_takeover")
+        #expect(stats.externalTakeoverPaused == true)
+        #expect(stats.externalTakeoverEpoch == 2)
+        #expect(stats.isPausedByExternalTakeover == true)
+        #expect(stats.receivers.first?.phase == "taken_over")
+        #expect(stats.receivers.first?.externalTakeover == true)
+        #expect(stats.receivers.first?.isExternallyTakenOver == true)
+        #expect(stats.receivers.first?.takeoverReason == "notify:seize=2")
     }
 
     @Test("Non-silent engine connect to refused localhost throws promptly instead of hanging")

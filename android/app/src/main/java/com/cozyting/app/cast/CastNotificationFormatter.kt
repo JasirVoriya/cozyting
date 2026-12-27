@@ -278,6 +278,11 @@ object CastNotificationFormatter {
     }
 
     private fun resolveStatus(receiver: JSONObject, paused: Boolean): ReceiverStatus {
+        val phase = receiver.optString("phase", "").trim().lowercase()
+        val externalTakeover = receiver.optBoolean("external_takeover", false) || phase == "taken_over"
+        if (externalTakeover) {
+            return if (paused) ReceiverStatus.PAUSED else ReceiverStatus.ERROR
+        }
         val uiState = receiver.optString("ui_state", "").trim().lowercase()
         if (uiState.isNotEmpty()) {
             return when (uiState) {
@@ -294,7 +299,6 @@ object CastNotificationFormatter {
         }
 
         val hasError = !receiver.isNull("error") && receiver.optString("error").isNotBlank()
-        val phase = receiver.optString("phase", "").trim().lowercase()
         val state = receiver.optInt("state", -1)
         return when {
             phase == "reconnecting" -> ReceiverStatus.RECONNECTING
