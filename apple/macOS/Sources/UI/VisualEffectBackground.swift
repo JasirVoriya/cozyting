@@ -196,7 +196,13 @@ public struct ControlCenterVolumeBar: View {
     }
 
     private var effectiveMuted: Bool {
-        isMuted || Int(displayed.rounded()) <= 0
+        if onToggleMute != nil {
+            if let dragValue {
+                return Int(min(max(dragValue, 0), 100).rounded()) <= 0
+            }
+            return isMuted
+        }
+        return isMuted || Int(displayed.rounded()) <= 0
     }
 
     private var speakerSymbol: String {

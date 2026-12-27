@@ -1236,6 +1236,7 @@ public final class CastCoordinator {
             )
         }
         rebuildDeviceList(from: resetDevices)
+        refreshMasterMuteIndicator()
         updateNowPlayingPollingState()
         logManager.castOpsLogger.record("CAST stopped")
     }
@@ -1246,6 +1247,7 @@ public final class CastCoordinator {
         for effect in effects {
             switch effect {
             case .stopCastToThisDevice:
+                autoConnectController.onManualLocalPlaybackStop()
                 await stopCastInternal()
             case .startCast(let speakerIds):
                 await startCastSessionInternal(speakerIds: speakerIds)
@@ -1305,6 +1307,12 @@ public final class CastCoordinator {
         self.lastSelectedSpeakerIds = speakerIds
         self.errorNotice = nil
         preferences.saveLastSelectedSpeakerIds(speakerIds)
+        masterMuteState.onCastSpeakersActivated(
+            speakerIds: speakerIds,
+            currentMaster: masterVolume,
+            speakerVolumes: speakerVolumes
+        )
+        refreshMasterMuteIndicator()
         updateNowPlayingPollingState()
 
         if !isSilent, let source = activeSource {
@@ -1454,6 +1462,12 @@ public final class CastCoordinator {
                 volume: Int32(appliedVol),
                 confirmed: confirmed
             )
+            masterMuteState.onCastSpeakersActivated(
+                speakerIds: [id],
+                currentMaster: masterVolume,
+                speakerVolumes: speakerVolumes
+            )
+            refreshMasterMuteIndicator()
         } catch {
             guard sessionGeneration == capturedGen, l1Engine === engine else { return }
             errorNotice = makeErrorNotice(for: error, speakerIds: [id])
@@ -1471,6 +1485,7 @@ public final class CastCoordinator {
             lastSelectedSpeakerIds = selectedSpeakerIds
             preferences.saveLastSelectedSpeakerIds(selectedSpeakerIds)
         }
+        refreshMasterMuteIndicator()
     }
 
     private func startStatsPolling(engine: CozyTingEngine, generation: UInt64) {

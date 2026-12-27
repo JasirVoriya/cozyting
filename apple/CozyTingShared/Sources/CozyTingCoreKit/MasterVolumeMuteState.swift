@@ -208,6 +208,26 @@ public struct MasterVolumeMuteState: Sendable, Equatable {
         }
     }
 
+    /// Clears stale standby mute state when casting starts (or adds speakers) with any audible speaker volume > 0%.
+    @discardableResult
+    public mutating func onCastSpeakersActivated(
+        speakerIds: [String],
+        currentMaster: Int,
+        speakerVolumes: [String: Int]
+    ) -> Bool {
+        guard isMuted || snapshot != nil else { return false }
+        let fallbackMaster = min(max(currentMaster, 0), 100)
+        let anyAudible = speakerIds.contains { id in
+            min(max(speakerVolumes[id] ?? fallbackMaster, 0), 100) > 0
+        }
+        if anyAudible {
+            isMuted = false
+            snapshot = nil
+            return true
+        }
+        return false
+    }
+
     public mutating func reset() {
         isMuted = false
         snapshot = nil

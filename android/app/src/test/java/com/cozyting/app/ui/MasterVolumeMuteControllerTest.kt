@@ -129,6 +129,54 @@ class MasterVolumeMuteControllerTest {
     }
 
     @Test
+    fun standbyMuteClearsWhenStartingCastToAudibleSpeakerAndPreservesZeroSpeakerMute() {
+        val controller = MasterVolumeMuteController()
+        val policy = VolumeSafetyGuard.Policy(enabled = true, safeLimit = 60)
+
+        // Mute in standby (no speakers selected) -> master becomes 0, snapshot holds 45
+        controller.toggle(
+            currentMasterVolume = 45,
+            selectedSpeakerIds = emptySet(),
+            currentSpeakerVolumes = mapOf("192.0.2.10" to 52, "192.0.2.11" to 0),
+            policy = policy,
+        )
+        assertTrue(controller.state.muted)
+
+        // Activating a speaker whose saved volume is 0 keeps muted state intact
+        assertFalse(
+            controller.onCastSpeakersActivated(
+                speakerIds = setOf("192.0.2.11"),
+                currentMasterVolume = 0,
+                currentSpeakerVolumes = mapOf("192.0.2.11" to 0),
+            ),
+        )
+        assertTrue(controller.state.muted)
+
+        // Activating a speaker whose saved volume is > 0 clears stale standby mute & snapshot
+        assertTrue(
+            controller.onCastSpeakersActivated(
+                speakerIds = setOf("192.0.2.10"),
+                currentMasterVolume = 0,
+                currentSpeakerVolumes = mapOf("192.0.2.10" to 52),
+            ),
+        )
+        assertFalse(controller.state.muted)
+        assertNull(controller.state.snapshot)
+
+        // Next tap must mute the audible speaker to 0% instead of restoring the old standby snapshot
+        val nextAction = controller.toggle(
+            currentMasterVolume = 0,
+            selectedSpeakerIds = setOf("192.0.2.10"),
+            currentSpeakerVolumes = mapOf("192.0.2.10" to 52),
+            policy = policy,
+        )
+        assertTrue(nextAction is MasterVolumeMuteController.ToggleAction.ApplyMute)
+        val applyMute = nextAction as MasterVolumeMuteController.ToggleAction.ApplyMute
+        assertEquals(mapOf("192.0.2.10" to 0), applyMute.targetSpeakerVolumes)
+        assertEquals(52, applyMute.snapshot.masterVolume)
+    }
+
+    @Test
     fun pureStateMachineUnmuteCrossingSafeLimitRequiresConfirmation() {
         val controller = MasterVolumeMuteController()
         val policy = VolumeSafetyGuard.Policy(enabled = true, safeLimit = 60)

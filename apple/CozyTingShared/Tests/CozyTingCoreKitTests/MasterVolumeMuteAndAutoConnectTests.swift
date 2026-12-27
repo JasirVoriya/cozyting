@@ -115,6 +115,54 @@ struct MasterVolumeMuteAndAutoConnectTests {
         #expect(state.snapshot == nil)
     }
 
+    @Test("Standby mute clears when casting starts with an audible speaker and stays muted if all speakers are 0%")
+    func standbyMuteSyncOnCastStart() {
+        var state = MasterVolumeMuteState()
+
+        // Mute while in standby (no active speakers)
+        _ = state.toggle(
+            currentMaster: 45,
+            selectedSpeakerIds: [],
+            speakerVolumes: ["192.0.2.10": 52, "192.0.2.11": 0],
+            guardEnabled: true,
+            safeLimit: 60
+        )
+        #expect(state.isMuted == true)
+
+        // Starting cast to a speaker saved at 0% keeps muted state intact
+        let clearedZero = state.onCastSpeakersActivated(
+            speakerIds: ["192.0.2.11"],
+            currentMaster: 0,
+            speakerVolumes: ["192.0.2.11": 0]
+        )
+        #expect(clearedZero == false)
+        #expect(state.isMuted == true)
+
+        // Starting cast to a speaker saved at 52% clears stale standby mute & snapshot
+        let clearedAudible = state.onCastSpeakersActivated(
+            speakerIds: ["192.0.2.10"],
+            currentMaster: 0,
+            speakerVolumes: ["192.0.2.10": 52]
+        )
+        #expect(clearedAudible == true)
+        #expect(state.isMuted == false)
+        #expect(state.snapshot == nil)
+
+        // Next tap mutes the audible speaker instead of restoring the old standby snapshot
+        let nextAction = state.toggle(
+            currentMaster: 0,
+            selectedSpeakerIds: ["192.0.2.10"],
+            speakerVolumes: ["192.0.2.10": 52],
+            guardEnabled: true,
+            safeLimit: 60
+        )
+        #expect(nextAction == .applyMute(
+            targetMasterVolume: 0,
+            speakerTargets: ["192.0.2.10": 0],
+            snapshot: MasterVolumeMuteSnapshot(masterVolume: 52, speakerVolumes: ["192.0.2.10": 52])
+        ))
+    }
+
     @Test("Auto-connect guard enforces default-OFF, manual local stop suppression, single attempt, and cold-start first discovery")
     func autoConnectGuardBoundaries() {
         var controller = AutoConnectSessionController()

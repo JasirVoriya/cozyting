@@ -2003,6 +2003,7 @@ class QuickCastPanelActivity : Activity() {
                 is Effect.StopCastToThisDevice -> {
                     AutoConnectSessionGuard.onManualLocalPlaybackStop()
                     stopCast()
+                    updateMasterMuteButtonVisual(masterVolume)
                 }
                 is Effect.StartCast -> {
                     AutoConnectSessionGuard.onUserStartedCast()
@@ -2013,6 +2014,15 @@ class QuickCastPanelActivity : Activity() {
                     if (CastService.running.get() || castRequested) {
                         val targetVol = speakerVolume[e.id] ?: masterVolume
                         val needsConfirm = VolumeSafetyGuard.isInHighVolumeZone(settingsStore.volumeGuardPolicy(), targetVol)
+                        if (SharedMasterVolumeMuteState.onCastSpeakersActivated(
+                                speakerIds = setOf(e.id),
+                                currentMasterVolume = masterVolume,
+                                currentSpeakerVolumes = speakerVolume,
+                            )
+                        ) {
+                            lastSyncedVolumeRevision = SharedMasterVolumeMuteState.currentRevision()
+                        }
+                        updateMasterMuteButtonVisual(masterVolume)
                         CastService.primeConnectingReceivers(setOf(e.id))
                         startService(
                             Intent(this, CastService::class.java).setAction(CastService.ACTION_ADD)
@@ -2118,6 +2128,15 @@ class QuickCastPanelActivity : Activity() {
         speakerIds.forEach { id ->
             if (id !in speakerVolume) speakerVolume[id] = masterVolume
         }
+        if (SharedMasterVolumeMuteState.onCastSpeakersActivated(
+                speakerIds = speakerIds,
+                currentMasterVolume = masterVolume,
+                currentSpeakerVolumes = speakerVolume,
+            )
+        ) {
+            lastSyncedVolumeRevision = SharedMasterVolumeMuteState.currentRevision()
+        }
+        updateMasterMuteButtonVisual(masterVolume)
         val initialPremute = if (speakerIds.size == 1) {
             speakerVolume[speakerIds.first()] ?: masterVolume
         } else {

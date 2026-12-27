@@ -2684,6 +2684,7 @@ class MainActivity : Activity() {
                     stopRequested = true
                     pendingStart = null
                     stopCast(CastService.STOP_SOURCE_MAIN_UI)
+                    updateMasterMuteButtonVisual(masterVolume)
                     updateLatencyAndSubtitleIndicators(null)
                     updateHeaderStatusPill()
                     clearStatusBanner()
@@ -2695,6 +2696,15 @@ class MainActivity : Activity() {
                 is Effect.AddSpeaker -> {
                     stopRequested = false
                     if (CastService.running.get() || castRequested) {
+                        if (SharedMasterVolumeMuteState.onCastSpeakersActivated(
+                                speakerIds = setOf(e.id),
+                                currentMasterVolume = masterVolume,
+                                currentSpeakerVolumes = speakerVolume,
+                            )
+                        ) {
+                            lastSyncedVolumeRevision = SharedMasterVolumeMuteState.currentRevision()
+                        }
+                        updateMasterMuteButtonVisual(masterVolume)
                         CastService.primeConnectingReceivers(setOf(e.id))
                         updateLatencyAndSubtitleIndicators(runCatching { JSONObject(CastService.lastStats) }.getOrNull())
                         service(CastService.ACTION_ADD) {
@@ -2800,6 +2810,15 @@ class MainActivity : Activity() {
                 speakerVolume[id] = masterVolume
             }
         }
+        if (SharedMasterVolumeMuteState.onCastSpeakersActivated(
+                speakerIds = speakerIds,
+                currentMasterVolume = masterVolume,
+                currentSpeakerVolumes = speakerVolume,
+            )
+        ) {
+            lastSyncedVolumeRevision = SharedMasterVolumeMuteState.currentRevision()
+        }
+        updateMasterMuteButtonVisual(masterVolume)
         val initialPremute = if (speakerIds.size == 1) {
             speakerVolume[speakerIds.first()] ?: masterVolume
         } else {

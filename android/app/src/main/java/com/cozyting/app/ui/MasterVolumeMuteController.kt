@@ -160,6 +160,28 @@ class MasterVolumeMuteController(
         }
     }
 
+    /**
+     * 投送启动或扩组加入音箱时同步静音态：
+     * 若本次目标音箱中任意一台的有效音量 > 0%，则自动退出残留的待机静音态并清空旧快照，
+     * 避免音箱实际出声但静音图标仍停留在静音态、下次点击误恢复旧快照。
+     */
+    fun onCastSpeakersActivated(
+        speakerIds: Set<String>,
+        currentMasterVolume: Int,
+        currentSpeakerVolumes: Map<String, Int>,
+    ): Boolean {
+        if (!state.muted && state.snapshot == null) return false
+        val fallbackMaster = currentMasterVolume.coerceIn(0, 100)
+        val anyAudible = speakerIds.any { id ->
+            (currentSpeakerVolumes[id] ?: fallbackMaster).coerceIn(0, 100) > 0
+        }
+        if (anyAudible) {
+            state = State(muted = false, snapshot = null)
+            return true
+        }
+        return false
+    }
+
     fun reset() {
         state = State()
     }
@@ -261,6 +283,22 @@ object SharedMasterVolumeMuteState {
             lastSpeakerVolumes[deviceId] = clamped
             revision += 1L
         }
+    }
+
+    fun onCastSpeakersActivated(
+        speakerIds: Set<String>,
+        currentMasterVolume: Int,
+        currentSpeakerVolumes: Map<String, Int>,
+    ): Boolean = synchronized(lock) {
+        val cleared = controller.onCastSpeakersActivated(
+            speakerIds = speakerIds,
+            currentMasterVolume = currentMasterVolume,
+            currentSpeakerVolumes = currentSpeakerVolumes,
+        )
+        if (cleared) {
+            revision += 1L
+        }
+        cleared
     }
 
     fun resetForTest() {
