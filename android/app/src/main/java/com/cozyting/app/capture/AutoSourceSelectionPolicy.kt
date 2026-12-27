@@ -1,9 +1,10 @@
 package com.cozyting.app.capture
 
 /**
- * 自动识别当前正在播放音源的纯逻辑策略：
+ * 自动识别当前正在播放音源的纯逻辑策略（由 `MediaSession` 路径与无感单 App 投送中的
+ * [com.cozyting.app.cast.ActiveAudioUidSelector] 发声 UID 路径共用）：
  * 1. 严格限制在用户「常用音源名单」内，且该 App 的独立 `autoDetectEnabled` 开关必须为 true；
- * 2. 待机与投送中均可自动跟随：投送中仅在新音源主动进入播放态时触发热切换，绝不因暂停会话误切；
+ * 2. 待机与投送中均可自动跟随：投送中仅在新音源主动进入播放态（或无感模式连续发声通过防抖）时触发热切换，绝不因暂停会话误切；
  * 3. 避免用户手动切换音源后立刻被后台仍在播放的旧 App 抢回；
  * 4. 命中后仍须经 [CaptureTargetResolver] 完成单 UID + 签名 fail-closed 校验，绝不退化全系统捕获。
  */
