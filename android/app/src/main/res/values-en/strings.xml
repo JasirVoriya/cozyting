@@ -125,6 +125,8 @@
     <string name="main_alert_global_only_api30">Saved source %1$s; Android 11–12 Seamless supports Global Media only — use Compatibility in Settings for Single App</string>
 
     <!-- Volume Safety Guard Dialog -->
+    <string name="volume_mute_cd">Mute volume</string>
+    <string name="volume_unmute_cd">Unmute and restore volume</string>
     <string name="volume_guard_title">Volume Above Safe Limit (%1$d%%)</string>
     <string name="volume_guard_msg_master">Raise master volume from %1$d%% to %2$d%%?</string>
     <string name="volume_guard_msg_speaker">Raise \"%1$s\" volume from %2$d%% to %3$d%%?</string>
@@ -241,6 +243,8 @@
 
     <string name="settings_auto_detect_title">Auto-Detect Playing Source</string>
     <string name="settings_auto_detect_sub">Follows playing apps enabled in Favorite Sources: Seamless single-app casting supports playback-based hot-switch (including video apps without MediaSession); Compatibility mode and standby use MediaSession only (requires Notification Access)</string>
+    <string name="settings_auto_connect_last_title">Auto-Connect Last Speaker on Open</string>
+    <string name="settings_auto_connect_last_sub">Off by default. Restores your last speaker group only when idle, targets are available, a valid audio source is selected, and no extra system prompt is required (e.g. Seamless mode ready); never reconnects after switching back to This device</string>
     <string name="settings_notif_access_title">Notification Access (Now Playing &amp; Auto-Detect)</string>
     <string name="settings_notif_access_sub">Reads playback metadata &amp; media controls locally; never uploads notifications</string>
     <string name="settings_status_enabled">Enabled</string>

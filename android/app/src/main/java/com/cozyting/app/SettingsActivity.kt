@@ -379,6 +379,19 @@ class SettingsActivity : Activity() {
         castCard.addView(spacer(8))
 
         castCard.addView(
+            UiComponents.switchRow(
+                context = this,
+                palette = palette,
+                title = getString(R.string.settings_auto_connect_last_title),
+                subtitle = getString(R.string.settings_auto_connect_last_sub),
+                initialChecked = settingsStore.autoConnectLastSpeakers,
+            ) { checked ->
+                settingsStore.autoConnectLastSpeakers = checked
+            },
+        )
+        castCard.addView(spacer(8))
+
+        castCard.addView(
             permissionRow(
                 title = getString(R.string.settings_notif_access_title),
                 subtitle = getString(R.string.settings_notif_access_sub),

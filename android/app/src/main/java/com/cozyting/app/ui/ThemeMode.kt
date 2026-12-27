@@ -61,6 +61,11 @@ class PrefsCastSettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_DETECT_SOURCE, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_DETECT_SOURCE, value).apply()
 
+    /** 打开 App 或悬浮控制卡时自动连接上次音箱（严格默认关闭；老用户升级同样保持关闭）。 */
+    var autoConnectLastSpeakers: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_CONNECT_LAST_SPEAKERS, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_CONNECT_LAST_SPEAKERS, value).apply()
+
     /** 是否开启高音量保护（默认开启：从安全区跨过上限时弹窗二次确认）。 */
     var volumeGuardEnabled: Boolean
         get() = prefs.getBoolean(KEY_VOLUME_GUARD_ENABLED, true)
@@ -257,6 +262,7 @@ class PrefsCastSettingsStore(context: Context) {
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_KEEP_LOCAL = "keep_local_output"
         private const val KEY_AUTO_DETECT_SOURCE = "auto_detect_audio_source"
+        private const val KEY_AUTO_CONNECT_LAST_SPEAKERS = "auto_connect_last_speakers"
         private const val KEY_VOLUME_GUARD_ENABLED = "volume_guard_enabled"
         private const val KEY_VOLUME_GUARD_SAFE_LIMIT = "volume_guard_safe_limit"
         private const val KEY_SHOW_ALL = "show_all_discovered"

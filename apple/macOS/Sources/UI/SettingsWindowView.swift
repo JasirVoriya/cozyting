@@ -290,6 +290,18 @@ public struct SettingsWindowView: View {
                         }
                     }
 
+                    Toggle(isOn: Binding(
+                        get: { coordinator.autoConnectLastSpeakers },
+                        set: { coordinator.setAutoConnectLastSpeakers($0) }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t(.settingsAutoConnectLastTitle))
+                            Text(t(.settingsAutoConnectLastSub))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
                     VStack(alignment: .leading, spacing: 6) {
                         Toggle(isOn: Binding(
                             get: { coordinator.hardwareVolumeKeysEnabled },

@@ -12,6 +12,24 @@ public struct PendingVolumeConfirmation: Sendable, Equatable, Identifiable {
     public let currentVolume: Int
     public let targetVolume: Int
     public let safeLimit: Int
+    public let restoreMasterVolume: Int?
+    public let restoreSpeakerVolumes: [String: Int]?
+
+    public init(
+        speakerID: String?,
+        currentVolume: Int,
+        targetVolume: Int,
+        safeLimit: Int,
+        restoreMasterVolume: Int? = nil,
+        restoreSpeakerVolumes: [String: Int]? = nil
+    ) {
+        self.speakerID = speakerID
+        self.currentVolume = currentVolume
+        self.targetVolume = targetVolume
+        self.safeLimit = safeLimit
+        self.restoreMasterVolume = restoreMasterVolume
+        self.restoreSpeakerVolumes = restoreSpeakerVolumes
+    }
 }
 
 /// Actionable, localized user-facing error banner displayed in the menu bar popover.
@@ -65,7 +83,9 @@ public final class CastCoordinator {
     public private(set) var activeSource: AudioSourceSelection?
     public private(set) var favoriteSources: [FavoriteAudioSource] = []
     public private(set) var autoDetectAudioSource: Bool = true
+    public private(set) var autoConnectLastSpeakers: Bool = false
     public private(set) var hardwareVolumeKeysEnabled: Bool = false
+    public private(set) var isMasterMuted: Bool = false
     public private(set) var lastSourceSwitchWasAuto: Bool = false
     public private(set) var activeWifiFrequencyMHz: Int32 = 0
 
@@ -104,6 +124,8 @@ public final class CastCoordinator {
     private var updateService: UpdateService?
     private var autoDetector: AudioSourceAutoDetector?
     private var hardwareVolumeKeyInterceptor: HardwareVolumeKeyInterceptor?
+    private var masterMuteState = MasterVolumeMuteState()
+    private var autoConnectController = AutoConnectSessionController()
     private var thisDeviceNameProvider: () -> String
 
     public init(
@@ -134,7 +156,13 @@ public final class CastCoordinator {
         self.appLanguage = preferences.appLanguage
         self.lastSelectedSpeakerIds = preferences.loadLastSelectedSpeakerIds()
         self.autoDetectAudioSource = preferences.autoDetectAudioSource
+        self.autoConnectLastSpeakers = preferences.autoConnectLastSpeakers
         self.hardwareVolumeKeysEnabled = preferences.hardwareVolumeKeysEnabled
+        self.isMasterMuted = masterMuteState.isEffectivelyMuted(
+            currentMaster: self.masterVolume,
+            selectedSpeakerIds: [],
+            speakerVolumes: self.speakerVolumes
+        )
         self.castSuccessCount = preferences.castSuccessCount
         self.qqGroupNudgeDismissed = preferences.qqGroupNudgeDismissed
 
@@ -379,6 +407,9 @@ public final class CastCoordinator {
             logManager.castOpsLogger.record(
                 "DISCOVER done manual=\(manual) fresh=\(result.freshCount) castable=\(result.castableCount) hidden=\(result.hiddenCount)"
             )
+            if !isCasting {
+                await maybeAutoConnectLastSpeakers(afterFirstDiscovery: true)
+            }
         } catch {
             let raw = String(describing: error)
             logManager.runtimeLogger.warn(tag: "Discovery", "Discovery failed: \(raw)")
@@ -458,6 +489,7 @@ public final class CastCoordinator {
     }
 
     private func selectThisDeviceInternal() async {
+        autoConnectController.onManualLocalPlaybackStop()
         do {
             let transition = try CozyTingCoreBridge.routeApply(
                 devices: devices,
@@ -479,6 +511,9 @@ public final class CastCoordinator {
     private func toggleSpeakerInternal(id: String) async {
         guard let target = devices.first(where: { $0.id == id }) else { return }
         let action: RouteAction = target.selected ? .uncheck : .check
+        if action == .check {
+            autoConnectController.onUserStartedCast()
+        }
         do {
             let transition = try CozyTingCoreBridge.routeApply(
                 devices: devices,
@@ -494,14 +529,17 @@ public final class CastCoordinator {
 
     public func restoreLastSelectedSpeakers() async {
         await enqueueTransition { [weak self] in
-            await self?.restoreLastSelectedSpeakersInternal()
+            await self?.restoreLastSelectedSpeakersInternal(fromAutoConnect: false)
         }
     }
 
-    private func restoreLastSelectedSpeakersInternal() async {
+    private func restoreLastSelectedSpeakersInternal(fromAutoConnect: Bool) async {
         let availableIDs = Set(devices.filter { $0.kind != .thisDevice && $0.castable }.map(\.id))
         let targets = lastSelectedSpeakerIds.filter { availableIDs.contains($0) }
         guard !targets.isEmpty else { return }
+        if !fromAutoConnect {
+            autoConnectController.onUserStartedCast()
+        }
 
         var working = devices
         for id in targets {
@@ -516,6 +554,36 @@ public final class CastCoordinator {
         rebuildDeviceList(from: working)
         selectedSpeakerIds = targets
         await startCastSessionInternal(speakerIds: targets)
+    }
+
+    private func maybeAutoConnectLastSpeakers(afterFirstDiscovery: Bool) async {
+        let availableIDs = Set(devices.filter { $0.kind != .thisDevice && $0.castable }.map(\.id))
+        let restorable = lastSelectedSpeakerIds.filter { availableIDs.contains($0) }
+        let hasValidSource: Bool = {
+            if sourceMode == .silent { return true }
+            return activeSource != nil && isActiveSourceRunning
+        }()
+        let input = AutoConnectEvaluationInput(
+            settingEnabled: autoConnectLastSpeakers,
+            isCasting: isCasting,
+            restorableSpeakerIds: restorable,
+            hasAnyCachedCastableDevices: !availableIDs.isEmpty,
+            hasLastSelectedSpeakerIds: !lastSelectedSpeakerIds.isEmpty,
+            hasValidAudioSource: hasValidSource
+        )
+        let decision = afterFirstDiscovery
+            ? autoConnectController.evaluateAfterFirstDiscovery(input)
+            : autoConnectController.evaluateOnSessionEntry(input)
+        guard case let .autoConnect(targets) = decision, !targets.isEmpty else {
+            return
+        }
+        logManager.castOpsLogger.record(
+            "AUTO_CONNECT trigger=popover afterDiscovery=\(afterFirstDiscovery) speakers=\(targets.joined(separator: ","))"
+        )
+        await enqueueTransition { [weak self] in
+            guard let self, !self.isCasting else { return }
+            await self.restoreLastSelectedSpeakersInternal(fromAutoConnect: true)
+        }
     }
 
     // MARK: - Audio Source Selection, Favorites & Auto-Detect Hot Switch
@@ -607,6 +675,11 @@ public final class CastCoordinator {
         }
     }
 
+    public func setAutoConnectLastSpeakers(_ enabled: Bool) {
+        autoConnectLastSpeakers = enabled
+        preferences.autoConnectLastSpeakers = enabled
+    }
+
     public func addFavoriteSource(bundleIdentifier: String) {
         favoriteSources = preferences.addFavoriteAudioSource(bundleIdentifier: bundleIdentifier, autoDetectEnabled: true)
     }
@@ -647,6 +720,12 @@ public final class CastCoordinator {
         guard isPopoverVisible != visible else { return }
         isPopoverVisible = visible
         updateNowPlayingPollingState()
+        if visible {
+            autoConnectController.beginFreshStandbySession()
+            Task { @MainActor [weak self] in
+                await self?.maybeAutoConnectLastSpeakers(afterFirstDiscovery: false)
+            }
+        }
     }
 
     private var isUISurfaceVisible: Bool {
@@ -826,6 +905,8 @@ public final class CastCoordinator {
         case let .allow(clampedMaster, speakerTargets):
             masterVolume = clampedMaster
             preferences.saveMasterVolume(clampedMaster)
+            masterMuteState.onVolumeAdjusted(to: clampedMaster)
+            refreshMasterMuteIndicator()
 
             guard isCasting, let engine = l1Engine else { return }
             for ip in selectedSpeakerIds {
@@ -834,7 +915,71 @@ public final class CastCoordinator {
                 preferences.saveSpeakerVolume(deviceID: ip, volume: nextSpeaker)
                 _ = try? await engine.setVolume(ip: ip, volume: Int32(nextSpeaker), confirmed: confirmed)
             }
+            refreshMasterMuteIndicator()
         }
+    }
+
+    public func toggleMasterMute() async {
+        let action = masterMuteState.toggle(
+            currentMaster: masterVolume,
+            selectedSpeakerIds: selectedSpeakerIds,
+            speakerVolumes: speakerVolumes,
+            guardEnabled: volumeGuardEnabled,
+            safeLimit: volumeGuardSafeLimit
+        )
+        switch action {
+        case let .applyMute(targetMaster, speakerTargets, _):
+            await applyMasterMuteTargets(
+                targetMaster: targetMaster,
+                speakerTargets: speakerTargets,
+                confirmed: false
+            )
+        case let .applyUnmute(targetMaster, speakerTargets, confirmed):
+            await applyMasterMuteTargets(
+                targetMaster: targetMaster,
+                speakerTargets: speakerTargets,
+                confirmed: confirmed
+            )
+        case let .requireConfirmUnmute(currentMaster, displayTarget, targetMaster, speakerTargets, safeLimit):
+            pendingVolumeConfirmation = PendingVolumeConfirmation(
+                speakerID: nil,
+                currentVolume: currentMaster,
+                targetVolume: displayTarget,
+                safeLimit: safeLimit,
+                restoreMasterVolume: targetMaster,
+                restoreSpeakerVolumes: speakerTargets
+            )
+        }
+    }
+
+    private func applyMasterMuteTargets(
+        targetMaster: Int,
+        speakerTargets: [String: Int],
+        confirmed: Bool
+    ) async {
+        let clampedMaster = min(max(targetMaster, 0), 100)
+        masterVolume = clampedMaster
+        preferences.saveMasterVolume(clampedMaster)
+        for (ip, vol) in speakerTargets {
+            let clamped = min(max(vol, 0), 100)
+            speakerVolumes[ip] = clamped
+            preferences.saveSpeakerVolume(deviceID: ip, volume: clamped)
+        }
+        refreshMasterMuteIndicator()
+
+        guard isCasting, let engine = l1Engine else { return }
+        for ip in selectedSpeakerIds {
+            let targetVol = speakerTargets[ip] ?? clampedMaster
+            _ = try? await engine.setVolume(ip: ip, volume: Int32(targetVol), confirmed: confirmed)
+        }
+    }
+
+    private func refreshMasterMuteIndicator() {
+        isMasterMuted = masterMuteState.isEffectivelyMuted(
+            currentMaster: masterVolume,
+            selectedSpeakerIds: selectedSpeakerIds,
+            speakerVolumes: speakerVolumes
+        )
     }
 
     public func stepMasterVolume(by delta: Int) async {
@@ -863,6 +1008,8 @@ public final class CastCoordinator {
 
         speakerVolumes[speakerID] = clamped
         preferences.saveSpeakerVolume(deviceID: speakerID, volume: clamped)
+        masterMuteState.onVolumeAdjusted(to: clamped)
+        refreshMasterMuteIndicator()
 
         guard isCasting, let engine = l1Engine else { return }
         _ = try? await engine.setVolume(ip: speakerID, volume: Int32(clamped), confirmed: confirmed)
@@ -871,6 +1018,21 @@ public final class CastCoordinator {
     public func confirmPendingHighVolume() async {
         guard let pending = pendingVolumeConfirmation else { return }
         pendingVolumeConfirmation = nil
+        if let restoreMaster = pending.restoreMasterVolume,
+           let restoreSpeakers = pending.restoreSpeakerVolumes {
+            let action = masterMuteState.confirmUnmute(
+                targetMasterVolume: restoreMaster,
+                speakerTargets: restoreSpeakers
+            )
+            if case let .applyUnmute(targetMaster, speakerTargets, confirmed) = action {
+                await applyMasterMuteTargets(
+                    targetMaster: targetMaster,
+                    speakerTargets: speakerTargets,
+                    confirmed: confirmed
+                )
+            }
+            return
+        }
         if let speakerID = pending.speakerID {
             await requestSpeakerVolume(
                 speakerID: speakerID,

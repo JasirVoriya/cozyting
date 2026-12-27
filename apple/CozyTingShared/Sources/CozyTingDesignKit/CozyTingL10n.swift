@@ -114,6 +114,8 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case settingsVolumeLimitTitle
     case settingsAutoDetectTitle
     case settingsAutoDetectSub
+    case settingsAutoConnectLastTitle
+    case settingsAutoConnectLastSub
     case settingsHwVolKeysTitle
     case settingsHwVolKeysSub
     case settingsAccessibilityGranted
@@ -280,6 +282,8 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case errRejectProtocolUnsupported
     case errRejectNotCastable
     case a11yVolumeSliderLabel
+    case a11yVolumeMuteLabel
+    case a11yVolumeUnmuteLabel
     case a11yThemeButtonLabel
     case a11ySettingsButtonLabel
     case updateDownloadErrHttp
@@ -436,6 +440,8 @@ public enum CozyTingL10n {
         .settingsVolumeLimitTitle: "安全音量上限",
         .settingsAutoDetectTitle: "发声自动识别热切音源",
         .settingsAutoDetectSub: "仅从常用音源白名单内开启自动识别的 App 跟随，过滤系统提示音",
+        .settingsAutoConnectLastTitle: "打开时自动连接上次音箱",
+        .settingsAutoConnectLastSub: "默认关闭。打开面板且待机、上次音箱可用、音源应用正在运行时自动恢复；主动切回本机播放后不会反复重连",
         .settingsHwVolKeysTitle: "接管硬件音量键（F11 / F12）",
         .settingsHwVolKeysSub: "可选高级项：需在「系统设置 → 辅助功能」授权，仅投送中生效（默认关闭）",
         .settingsAccessibilityGranted: "已授权辅助功能",
@@ -597,6 +603,8 @@ public enum CozyTingL10n {
         .errRejectProtocolUnsupported: "暂不支持 %@ 协议（仅支持 MiPlay）",
         .errRejectNotCastable: "该设备暂不支持投送",
         .a11yVolumeSliderLabel: "投送音量",
+        .a11yVolumeMuteLabel: "一键静音",
+        .a11yVolumeUnmuteLabel: "取消静音并恢复音量",
         .a11yThemeButtonLabel: "切换外观",
         .a11ySettingsButtonLabel: "设置",
         .updateDownloadErrHttp: "下载失败（HTTP %d）",
@@ -707,6 +715,8 @@ public enum CozyTingL10n {
         .settingsVolumeLimitTitle: "Safe Volume Limit",
         .settingsAutoDetectTitle: "Auto-Detect Playing Source",
         .settingsAutoDetectSub: "Follows whitelisted Favorite apps outputting audio; filters short chimes",
+        .settingsAutoConnectLastTitle: "Auto-Connect Last Speaker on Open",
+        .settingsAutoConnectLastSub: "Off by default. Restores your last speaker group when opening the panel while idle, targets are available, and the source app is running; never reconnects after switching back to This Mac",
         .settingsHwVolKeysTitle: "Hardware Volume Keys (F11 / F12)",
         .settingsHwVolKeysSub: "Optional: requires Accessibility permission, active only while casting (off by default)",
         .settingsAccessibilityGranted: "Accessibility Granted",
@@ -868,6 +878,8 @@ public enum CozyTingL10n {
         .errRejectProtocolUnsupported: "Unsupported protocol: %@ (MiPlay only)",
         .errRejectNotCastable: "This device is not castable",
         .a11yVolumeSliderLabel: "Cast Volume",
+        .a11yVolumeMuteLabel: "Mute volume",
+        .a11yVolumeUnmuteLabel: "Unmute and restore volume",
         .a11yThemeButtonLabel: "Switch Appearance",
         .a11ySettingsButtonLabel: "Settings",
         .updateDownloadErrHttp: "Download failed (HTTP %d)",
@@ -978,6 +990,8 @@ public enum CozyTingL10n {
         .settingsVolumeLimitTitle: "安全音量の上限",
         .settingsAutoDetectTitle: "再生中の音源を自動検出",
         .settingsAutoDetectSub: "よく使う音源のホワイトリストのみ追従し、通知音を除外します",
+        .settingsAutoConnectLastTitle: "起動時に前回のスピーカーへ自動接続",
+        .settingsAutoConnectLastSub: "初期値オフ。待機中にパネルを開き、前回スピーカーが利用可能で音源アプリが起動中のときのみ自動復元します。本機再生へ戻した直後は再接続しません",
         .settingsHwVolKeysTitle: "ハードウェア音量キー（F11 / F12）",
         .settingsHwVolKeysSub: "任意：アクセシビリティ権限が必要、キャスト中のみ有効（初期値オフ）",
         .settingsAccessibilityGranted: "アクセシビリティ許可済",
@@ -1139,6 +1153,8 @@ public enum CozyTingL10n {
         .errRejectProtocolUnsupported: "未対応のプロトコルです：%@（MiPlay のみ対応）",
         .errRejectNotCastable: "このデバイスはキャストに対応していません",
         .a11yVolumeSliderLabel: "キャスト音量",
+        .a11yVolumeMuteLabel: "ミュート",
+        .a11yVolumeUnmuteLabel: "ミュート解除して音量を復元",
         .a11yThemeButtonLabel: "外観を切り替え",
         .a11ySettingsButtonLabel: "設定",
         .updateDownloadErrHttp: "ダウンロードに失敗しました（HTTP %d）",

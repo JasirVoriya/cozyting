@@ -129,6 +129,7 @@ public final class PreferencesStore: @unchecked Sendable {
         public static let appLanguage = "app_language"
         public static let keepLocalOutput = "keep_local_output"
         public static let autoDetectAudioSource = "auto_detect_audio_source"
+        public static let autoConnectLastSpeakers = "auto_connect_last_speakers"
         public static let volumeGuardEnabled = "volume_guard_enabled"
         public static let volumeGuardSafeLimit = "volume_guard_safe_limit"
         public static let showAllDiscovered = "show_all_discovered"
@@ -233,6 +234,18 @@ public final class PreferencesStore: @unchecked Sendable {
         }
         set {
             lock.withLock { defaults.set(newValue, forKey: Keys.autoDetectAudioSource) }
+        }
+    }
+
+    /// Opt-in auto-reconnect to the last speaker group when opening the panel (strictly `false` by default).
+    public var autoConnectLastSpeakers: Bool {
+        get {
+            lock.withLock {
+                defaults.object(forKey: Keys.autoConnectLastSpeakers) as? Bool ?? false
+            }
+        }
+        set {
+            lock.withLock { defaults.set(newValue, forKey: Keys.autoConnectLastSpeakers) }
         }
     }
 

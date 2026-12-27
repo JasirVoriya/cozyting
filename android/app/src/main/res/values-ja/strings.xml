@@ -125,6 +125,8 @@
     <string name="main_alert_global_only_api30">「%1$s」を記録しました。Android 11–12 のサイレントは全体メディアのみ対応です（単一アプリ分離は設定で互換モードへ変更）</string>
 
     <!-- Volume Safety Guard Dialog -->
+    <string name="volume_mute_cd">ミュート</string>
+    <string name="volume_unmute_cd">ミュート解除して音量を復元</string>
     <string name="volume_guard_title">安全音量の上限（%1$d%%）を超過</string>
     <string name="volume_guard_msg_master">マスター音量を %1$d%% から %2$d%% に上げますか？</string>
     <string name="volume_guard_msg_speaker">「%1$s」の音量を %2$d%% から %3$d%% に上げますか？</string>
@@ -241,6 +243,8 @@
 
     <string name="settings_auto_detect_title">再生中の音源を自動検出</string>
     <string name="settings_auto_detect_sub">「よく使う音源」で自動検出オンの再生アプリへ追従：シームレス単体キャスト中は発音ベースの自動熱切替に対応（MediaSession 非対応の動画アプリ含む）。互換モードと待機時は MediaSession のみ対応（通知アクセス必要）</string>
+    <string name="settings_auto_connect_last_title">起動時に前回のスピーカーへ自動接続</string>
+    <string name="settings_auto_connect_last_sub">初期値オフ。待機中・前回スピーカーが利用可能・有効な音源を選択済み・追加のシステム確認不要（シームレス準備完了時など）の場合のみ自動復元します。本機再生へ戻した直後は再接続しません</string>
     <string name="settings_notif_access_title">通知へのアクセス（再生中情報と自動検出）</string>
     <string name="settings_notif_access_sub">曲情報・再生操作・音源自動検出のみに使用し、通知内容は外部送信しません</string>
     <string name="settings_status_enabled">許可済</string>
