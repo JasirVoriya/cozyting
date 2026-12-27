@@ -158,13 +158,9 @@ public final class CastCoordinator {
         self.autoDetectAudioSource = preferences.autoDetectAudioSource
         self.autoConnectLastSpeakers = preferences.autoConnectLastSpeakers
         self.hardwareVolumeKeysEnabled = preferences.hardwareVolumeKeysEnabled
-        self.isMasterMuted = masterMuteState.isEffectivelyMuted(
-            currentMaster: self.masterVolume,
-            selectedSpeakerIds: [],
-            speakerVolumes: self.speakerVolumes
-        )
         self.castSuccessCount = preferences.castSuccessCount
         self.qqGroupNudgeDismissed = preferences.qqGroupNudgeDismissed
+        self.refreshMasterMuteIndicator()
 
         self.sourceCatalog.refreshCatalog()
         self.favoriteSources = preferences.loadFavoriteAudioSources()
