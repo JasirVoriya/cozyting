@@ -5,6 +5,7 @@ import com.cozyting.app.capture.CaptureEngineMode
 import com.cozyting.app.capture.CaptureScopeMode
 import com.cozyting.app.capture.CaptureTargetResolver
 import com.cozyting.app.capture.FavoriteAudioSource
+import com.cozyting.app.capture.UserHandleCompat
 
 /**
  * 纯逻辑：无感模式（无线调试 / Shizuku / Root）单 App 投送期间的活跃音频 UID 自动切源裁决器。
@@ -165,6 +166,7 @@ class ActiveAudioUidSelector(
         for (uid in input.activeMediaUids) {
             if (uid > 0 &&
                 uid != input.selfUid &&
+                (input.selfUid <= 0 || UserHandleCompat.isSameAppUser(input.selfUid, uid)) &&
                 !CaptureTargetResolver.isSystemOrPrivilegedUid(uid, null)
             ) {
                 activeSet.add(uid)

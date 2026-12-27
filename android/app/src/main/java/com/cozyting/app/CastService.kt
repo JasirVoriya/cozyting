@@ -35,6 +35,7 @@ import com.cozyting.app.capture.CaptureScopeMode
 import com.cozyting.app.capture.CaptureTargetResolver
 import com.cozyting.app.capture.CaptureTargetResult
 import com.cozyting.app.capture.MediaProjectionBackend
+import com.cozyting.app.capture.PackageIdentityLookup
 import com.cozyting.app.capture.PcmProbe
 import com.cozyting.app.capture.PrefsTargetAppStore
 import com.cozyting.app.capture.ProjectionSessionPolicy
@@ -461,7 +462,7 @@ class CastService : Service() {
     @Volatile private var activeMuteHandling: AudioCaptureBackend.LocalMuteHandling =
         AudioCaptureBackend.LocalMuteHandling.MANAGED_BY_GLOBAL_STREAM_MUTE
     @Volatile private var activeKeepLocalOutput: Boolean = false
-    private enum class HotSwitchTrigger {
+    internal enum class HotSwitchTrigger {
         MANUAL,
         MEDIA_SESSION,
         ACTIVE_AUDIO_UID,
@@ -469,7 +470,8 @@ class CastService : Service() {
 
     private val switchExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "capture-switch") }
     private var sessionTracker: NowPlayingTracker? = null
-    private val activeAudioUidSelector = ActiveAudioUidSelector()
+    internal val activeAudioUidSelector = ActiveAudioUidSelector()
+    @Volatile internal var packageIdentityLookupForTest: PackageIdentityLookup? = null
     @Volatile private var autoSourceMonitorActive = false
     private var blockedUntilNewPlaySeq: Map<String, Long> = emptyMap()
     private var initialBlockedPackage: String? = null
@@ -1743,7 +1745,7 @@ class CastService : Service() {
      * 在保持当前采集后端与音箱投送会话不断线的前提下，按严格单 UID 热切换捕获目标。
      * 任何解析或重建失败一律 fail-closed（尝试恢复原 UID，无法恢复则停止会话），绝不退化全系统捕获。
      */
-    private fun hotSwitchCaptureTarget(
+    internal fun hotSwitchCaptureTarget(
         newPackage: String,
         newLabel: String,
         trigger: HotSwitchTrigger,
@@ -1758,7 +1760,7 @@ class CastService : Service() {
             val locCtx = com.cozyting.app.ui.AppLocaleManager.localizedContext(this)
             val modeLabel = if (autoDetected) "自动" else "手动"
             val approvedShared = targetStore.loadSharedUidConsent(newPackage)
-            val resolver = CaptureTargetResolver(AndroidPackageIdentityLookup(this))
+            val resolver = CaptureTargetResolver(packageIdentityLookupForTest ?: AndroidPackageIdentityLookup(this))
             val resolved = when (val r = resolver.resolveForCapture(newPackage, approvedSharedUidPackages = approvedShared)) {
                 is CaptureTargetResult.Ok -> r
                 is CaptureTargetResult.Fail -> {
@@ -1772,6 +1774,17 @@ class CastService : Service() {
                     }
                     return
                 }
+            }
+            if (trigger == HotSwitchTrigger.ACTIVE_AUDIO_UID && candidateUid > 0 && resolved.uid != candidateUid) {
+                event(
+                    "${modeLabel}切换音源被拒绝[UID_MISMATCH]: 活跃发声 uid=$candidateUid 与目标应用解析 uid=${resolved.uid} 不一致（已 Fail-Closed 拒绝）",
+                )
+                AppLog.w(
+                    TAG,
+                    "hotSwitchCaptureTarget Fail-Closed rejected UID mismatch: pkg=$newPackage candidateUid=$candidateUid resolvedUid=${resolved.uid}",
+                )
+                main.post { activeAudioUidSelector.suppressUidUntilStopped(candidateUid) }
+                return
             }
             val prevPkg = targetPackage
             val prevUid = captureUid

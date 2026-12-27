@@ -408,4 +408,108 @@ class ActiveAudioUidSelectorTest {
         )
         assertTrue(selector.suppressedUidsSnapshot().isEmpty())
     }
+
+    @Test
+    fun crossUserAndClonedAppUidsAreFilteredOutAndNeverSwitch() {
+        val selector = ActiveAudioUidSelector()
+        val workProfileVideoUid = 1010102 // user 10 (Work Profile)
+        val clonedAppVideoUid = 99910102 // user 999 (ColorOS / MIUI dual-app clone)
+        val queriedUids = mutableListOf<Int>()
+        val crossUserResolver: (Int) -> List<String> = { uid ->
+            queriedUids += uid
+            when (uid) {
+                workProfileVideoUid, clonedAppVideoUid -> listOf(pkgVideo)
+                else -> resolvePackages(uid)
+            }
+        }
+
+        // Baseline snapshot with cross-user UIDs present: cross-user UIDs must be ignored completely
+        assertEquals(
+            ActiveAudioUidSelector.Decision.Skip("initial_baseline_snapshotted"),
+            selector.onHeartbeat(
+                input(listOf(uidMusic, clonedAppVideoUid), nowMs = 0L),
+                crossUserResolver,
+            ),
+        )
+        assertTrue(selector.suppressedUidsSnapshot().isEmpty())
+
+        // Cross-user work-profile & cloned-app UIDs remain active well past debounce -> must NEVER trigger switch
+        for (t in listOf(500L, 1_000L, 1_500L, 2_000L, 2_500L)) {
+            assertEquals(
+                ActiveAudioUidSelector.Decision.Skip("no_eligible_candidate"),
+                selector.onHeartbeat(
+                    input(listOf(uidMusic, workProfileVideoUid, clonedAppVideoUid), nowMs = t),
+                    crossUserResolver,
+                ),
+            )
+        }
+        assertTrue(
+            "Cross-user UIDs must be filtered before package resolution, queried=$queriedUids",
+            workProfileVideoUid !in queriedUids && clonedAppVideoUid !in queriedUids,
+        )
+
+        // Same-user whitelisted UID still switches normally alongside cross-user UIDs
+        assertEquals(
+            ActiveAudioUidSelector.Decision.Skip("debouncing"),
+            selector.onHeartbeat(
+                input(listOf(uidMusic, uidVideo, clonedAppVideoUid), nowMs = 3_000L),
+                crossUserResolver,
+            ),
+        )
+        assertEquals(
+            ActiveAudioUidSelector.Decision.Skip("debouncing"),
+            selector.onHeartbeat(
+                input(listOf(uidMusic, uidVideo, clonedAppVideoUid), nowMs = 3_500L),
+                crossUserResolver,
+            ),
+        )
+        assertEquals(
+            ActiveAudioUidSelector.Decision.SwitchTo(uidVideo, pkgVideo),
+            selector.onHeartbeat(
+                input(listOf(uidMusic, uidVideo, clonedAppVideoUid), nowMs = 4_000L),
+                crossUserResolver,
+            ),
+        )
+
+        // Secondary user self (user 10): user 0 UID is filtered out, user 10 UID is allowed
+        val secondarySelector = ActiveAudioUidSelector()
+        val secondarySelfUid = 1010999
+        val secondaryMusicUid = 1010101
+        val secondaryResolver: (Int) -> List<String> = { uid ->
+            when (uid) {
+                secondaryMusicUid -> listOf(pkgMusic)
+                workProfileVideoUid -> listOf(pkgVideo)
+                uidVideo -> listOf(pkgVideo)
+                else -> emptyList()
+            }
+        }
+        fun secondaryInput(activeUids: List<Int>, nowMs: Long) = ActiveAudioUidSelector.Input(
+            isCasting = true,
+            engineMode = CaptureEngineMode.WIRELESS_DEBUG,
+            scopeMode = CaptureScopeMode.SINGLE_APP,
+            sourceMode = "app",
+            globalAutoDetectEnabled = true,
+            currentSelectedPackage = pkgMusic,
+            currentSelectedUid = secondaryMusicUid,
+            selfPackage = pkgSelf,
+            selfUid = secondarySelfUid,
+            favoriteSources = favorites,
+            activeMediaUids = activeUids,
+            nowMs = nowMs,
+        )
+
+        secondarySelector.onHeartbeat(secondaryInput(listOf(secondaryMusicUid), nowMs = 0L), secondaryResolver)
+        for (t in listOf(500L, 1_000L, 1_500L, 2_000L)) {
+            assertEquals(
+                ActiveAudioUidSelector.Decision.Skip("no_eligible_candidate"),
+                secondarySelector.onHeartbeat(secondaryInput(listOf(secondaryMusicUid, uidVideo), nowMs = t), secondaryResolver),
+            )
+        }
+        secondarySelector.onHeartbeat(secondaryInput(listOf(secondaryMusicUid, workProfileVideoUid), nowMs = 2_500L), secondaryResolver)
+        secondarySelector.onHeartbeat(secondaryInput(listOf(secondaryMusicUid, workProfileVideoUid), nowMs = 3_000L), secondaryResolver)
+        assertEquals(
+            ActiveAudioUidSelector.Decision.SwitchTo(workProfileVideoUid, pkgVideo),
+            secondarySelector.onHeartbeat(secondaryInput(listOf(secondaryMusicUid, workProfileVideoUid), nowMs = 3_500L), secondaryResolver),
+        )
+    }
 }

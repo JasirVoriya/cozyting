@@ -185,6 +185,10 @@ class ShellCaptureBackend(
         }
     }
 
+    internal fun currentUidForTest(): Int = currentUid
+
+    internal fun currentKeepLocalForTest(): Boolean = currentKeepLocal
+
     override fun hotSwitchUid(newUid: Int, keepLocalOutput: Boolean): AudioCaptureBackend.StartResult {
         if (!active.get()) {
             return AudioCaptureBackend.StartResult.Failed("无感采集未处于运行状态")
@@ -222,17 +226,31 @@ class ShellCaptureBackend(
                 resp.status.ifBlank { "已零弹窗热切换单 App 捕获（uid=$newUid）" },
             )
         }
-        // Fail-Closed：尝试恢复原 UID
-        if (prevUid >= 0 && isSessionRunning()) {
+        val errMsg = when (outcome) {
+            is CommandOutcome.Rejected -> outcome.response.error.ifBlank { null }
+            is CommandOutcome.Timeout -> "热切换命令超时"
+            is CommandOutcome.Disconnected -> outcome.detail.ifBlank { null }
+            is CommandOutcome.Ok -> null
+        } ?: "无感采集热切换音源失败"
+        // Fail-Closed：控制通道同步拒绝时尝试恢复原 UID；仅当恢复明确成功才标记「已恢复原音源」以保活当前投送
+        if (outcome is CommandOutcome.Rejected && prevUid >= 0 && isSessionRunning()) {
             val restoreCmd = ShellCaptureProtocol.encodeCommand(
                 cmd = ShellCaptureProtocol.CMD_UPDATE_UID,
                 uid = prevUid,
                 muteLocal = !prevKeep,
             )
-            sendCommandBlocking(restoreCmd)
+            val restoreOutcome = sendCommandBlocking(restoreCmd)
+            if (restoreOutcome is CommandOutcome.Ok) {
+                logHelperCaptureDiag(action = "hot_switch_restore", diag = restoreOutcome.response.diag)
+                currentUid = prevUid
+                currentKeepLocal = prevKeep
+                return AudioCaptureBackend.StartResult.Failed(
+                    "$errMsg，已恢复原音源（uid=$prevUid）",
+                )
+            }
         }
-        val errMsg = (outcome as? CommandOutcome.Rejected)?.response?.error?.ifBlank { null }
-        return AudioCaptureBackend.StartResult.Failed(errMsg ?: "无感采集热切换音源失败")
+        val safeErrMsg = errMsg.replace("已恢复原音源", "未能恢复原音源")
+        return AudioCaptureBackend.StartResult.Failed(safeErrMsg)
     }
 
     override fun stop() {
