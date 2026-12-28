@@ -6,7 +6,16 @@
 
 ## 监听
 
-仓库 webhook（订阅 `issues`、`issue_comment`、`pull_request`）→ 与工具无关的自建路由入口（[`scripts/webhook-router/`](../../scripts/webhook-router/README.md)）→ 启动分诊 runner，并以 `cozyting-triage` 身份操作。不要定时轮询，也不要误用系统自带的、没有「新开 issue」事件的 GitHub 监听。
+仓库 webhook（订阅 `issues`、`issue_comment`、`pull_request`）→ 与工具无关的自建路由入口（[`scripts/webhook-router/`](../../scripts/webhook-router/README.md)）→ 启动分诊 runner，并以 `cozyting-triage` 身份操作。主链路保持事件驱动，不用定时轮询替代 webhook，也不要误用系统自带的、没有「新开 issue」事件的 GitHub 监听。
+
+### 漏单补扫兜底（`triage-sweep`）
+
+为防止 webhook 触发的自动化运行因配额上限（`dispatch_failed`）或瞬时故障静默丢单，可配套定时 `--precheck` 调用只读脚本 [`scripts/webhook-router/triage-sweep.py`](../../scripts/webhook-router/triage-sweep.py)（无漏单时直接跳过，不唤醒 Agent；默认 7 天回看、6 小时仓库外冷却）。
+
+当 `cozyting-triage` 由 `triage-sweep` 携带漏单编号唤醒时，按以下规则执行：
+- **按普通新 Issue 流程处理**：逐单以 `issue_triage` 执行完整的不可信输入防护、探测单/路线图过滤、查重、打标、公开说明、受控 Handoff 派单与分层收口，不因来源是补扫而放宽任何护栏。
+- **查重与防重规则照常生效**：派单前仍须核对仓库是否已有对应 Open PR、该 Issue 时间线是否已有进行中的交接/开工备注，并经 `orca-role-helper.py dispatch-handoff` 校验与冷却。
+- **写操作前二次核验，绝不重复评论**：若某 Issue 在唤醒后已变为 Closed，或时间线已出现 `cozyting-triage[bot]` 评论（例如实时 webhook 已补处理或并发完成），直接跳过、**严禁补发重复评论**。
 
 具体宿主机、公网入口、Webhook ID 与秘钥管理细节记录在 `.local/`，不写入公开仓库。
 
