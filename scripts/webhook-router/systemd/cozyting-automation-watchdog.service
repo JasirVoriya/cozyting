@@ -8,4 +8,4 @@ Type=oneshot
 EnvironmentFile=%h/.config/cozyting/webhook.env
 ExecStart=/usr/bin/python3 ${REPO_DIR}/scripts/webhook-router/automation-watchdog.py
 NoNewPrivileges=true
-PrivateTmp=true
+# Omit PrivateTmp so Linux AppImage Orca CLI shim can resolve /tmp/.mount_orca-*

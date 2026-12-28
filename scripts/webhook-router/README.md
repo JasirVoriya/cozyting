@@ -20,7 +20,7 @@
 
 当实时 Webhook 对应的 Orca 自动化因配额上限（`dispatch_failed`）或瞬时故障丢单时，可用 `triage-sweep.py` 做低成本补漏：
 
-- **纯只读查询**：经 `gh-app-token.sh triage --gh api ...`（`shell=False`）查询近 `--days` 天（默认 `7`）内新建的 Open Issue，排除 PR、本仓自有自动化 Bot 自建单（`cozyting-triage[bot]` / `cozyting-developer[bot]` / `cozyting-reviewer[bot]` / `cozyting-ops[bot]` / `github-actions[bot]` / `dependabot[bot]`；**保留** `cozyting-feedback[bot]` 代开的用户一键反馈单），以及已有 `cozyting-triage[bot]` 评论的单。
+- **纯只读查询**：经 `gh-app-token.sh triage --gh api ...`（`shell=False`）查询近 `--days` 天（默认 `7`）内新建的 Open Issue，排除 PR、本仓自有自动化 Bot 自建单（`cozyting-triage[bot]` / `cozyting-developer[bot]` / `cozyting-reviewer[bot]` / `cozyting-ops[bot]` / `github-actions[bot]` / `dependabot[bot]`；**保留** `cozyting-feedback[bot]` 代开的用户一键反馈单）、仓库所有者/维护者自建单（默认忽略 `GITHUB_REPO` 的 owner 登录名，不区分大小写，可通过环境变量 `TRIAGE_SWEEP_IGNORE_AUTHORS` 或 CLI 参数 `--ignore-author` 追加），以及已有 `cozyting-triage[bot]` 评论的单。
 - **固定 JSON 输出与退出码**：stdout 始终输出 `{"missed":[{"number":...,"title":...,"created_at":...,"author":...}]}`。默认模式退出 `0`；传入 `--exit-if-empty` 时，有漏单退出 `0`、无漏单退出 `10`（API/鉴权失败退出 `1`），方便 Orca `--precheck` 在无漏单时以 `skipped_precheck` 直接跳过而不唤醒 Agent。
 - **6 小时冷却库（仓库外）**：默认保存在 `~/.config/cozyting/webhook-router/state/triage_sweep.db`（权限 `0600`），同一 Issue 6 小时内不重复上报。配合 Orca `--precheck` 使用时，建议 `--precheck` 传 `--exit-if-empty --no-record-cooldown`（只读判断不提前消耗冷却），被唤醒后的 `cozyting-triage` 再执行不带 `--no-record-cooldown` 的 `triage-sweep.py` 拉取列表并写入冷却。
 - **离线单测**：`python3 -m unittest discover -s scripts/webhook-router -p "test_*.py" -v`（不访问网络）。
@@ -36,8 +36,9 @@
      REPO_DIR=/path/to/cozyting
      ORCA_WATCHDOG_AUTOMATION_ID=<目标 Orca Automation ID>
      ORCA_WATCHDOG_BOT=cozyting-bot
-     ORCA_CLI_COMMAND=<本机 orca-ide / orca 可执行文件路径>
+     ORCA_CLI_COMMAND=<稳定的已注册 orca shim 路径，如 orca 或 ~/.local/bin/orca>
      ```
+     > 提示：Linux AppImage 版 Orca 每次重启都会更换 `/tmp/.mount_orca-*` 挂载路径，请优先配置稳定注册的 `orca` shim 路径而不要写死临时 `/tmp/.mount_orca-*` 路径；配套 `cozyting-automation-watchdog.service` 已移除 `PrivateTmp=true` 以确保 shim 可访问宿主机 `/tmp` 下的挂载点。
   2. 首次启用前，先将历史已知失败记录写入 seen 文件（不发重复告警）：
      ```bash
      python3 scripts/webhook-router/automation-watchdog.py --seed

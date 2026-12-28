@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -254,6 +255,23 @@ class CooldownStoreTests(unittest.TestCase):
 class CliAndGhWrapperTests(unittest.TestCase):
     NOW = datetime(2026, 12, 28, 1, 0, 0, tzinfo=timezone.utc)
 
+    def setUp(self) -> None:
+        super().setUp()
+        self._env_tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._env_tmpdir.cleanup)
+        isolated_env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("COZYTING_", "TRIAGE_SWEEP_"))
+            and k not in ("GITHUB_REPO", "REPO_DIR", "GH_BIN", "GH_APP_TOKEN_SCRIPT")
+        }
+        isolated_env["COZYTING_WEBHOOK_ENV"] = str(
+            Path(self._env_tmpdir.name) / "nonexistent-webhook.env"
+        )
+        env_patcher = mock.patch.dict(os.environ, isolated_env, clear=True)
+        env_patcher.start()
+        self.addCleanup(env_patcher.stop)
+
     def test_cli_exit_codes_json_schema_and_readonly_triage_gh_calls(self) -> None:
         calls: list[tuple[str, list[str]]] = []
 
@@ -428,6 +446,200 @@ class CliAndGhWrapperTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as ctx:
                 triage_sweep.build_parser().parse_args(["--days", "0"])
         self.assertEqual(ctx.exception.code, 2)
+
+    def test_fetch_helpers_convert_oserror_and_subprocess_error_to_sweep_api_error(self) -> None:
+        cfg = triage_sweep.build_sweep_config()
+        logger = triage_sweep.make_logger()
+        cases = [
+            FileNotFoundError("/secret/local/path/gh-app-token.sh"),
+            subprocess.TimeoutExpired(cmd=["gh-app-token.sh", "triage"], timeout=60),
+        ]
+
+        for exc in cases:
+            with self.subTest(func="fetch_open_issues_via_gh", exc=type(exc).__name__):
+                with (
+                    mock.patch.object(
+                        triage_sweep.common, "run_gh_as_role", side_effect=exc
+                    ),
+                    self.assertLogs("cozyting.triage_sweep", level="ERROR") as logs,
+                ):
+                    with self.assertRaises(triage_sweep.SweepApiError) as ctx:
+                        triage_sweep.fetch_open_issues_via_gh(
+                            cfg, "2026-12-21T01:00:00Z", logger
+                        )
+                self.assertIn(type(exc).__name__, str(ctx.exception))
+                self.assertNotIn("/secret/local/path", str(ctx.exception))
+                joined_logs = "\n".join(logs.output)
+                self.assertNotIn("/secret/local/path", joined_logs)
+                self.assertNotIn("Traceback", joined_logs)
+
+            with self.subTest(func="fetch_issue_comments_via_gh", exc=type(exc).__name__):
+                with (
+                    mock.patch.object(
+                        triage_sweep.common, "run_gh_as_role", side_effect=exc
+                    ),
+                    self.assertLogs("cozyting.triage_sweep", level="ERROR") as logs,
+                ):
+                    with self.assertRaises(triage_sweep.SweepApiError) as ctx:
+                        triage_sweep.fetch_issue_comments_via_gh(cfg, 777, logger)
+                self.assertIn(type(exc).__name__, str(ctx.exception))
+                self.assertNotIn("/secret/local/path", str(ctx.exception))
+                joined_logs = "\n".join(logs.output)
+                self.assertNotIn("/secret/local/path", joined_logs)
+                self.assertNotIn("Traceback", joined_logs)
+
+    def test_cli_catches_sweep_api_sqlite_and_os_errors_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "sweep.db"
+
+            # 1) SweepApiError from subprocess timeout
+            buf = io.StringIO()
+            with (
+                mock.patch.object(
+                    triage_sweep.common,
+                    "run_gh_as_role",
+                    side_effect=subprocess.TimeoutExpired(cmd=["gh"], timeout=60),
+                ),
+                mock.patch("sys.stdout", buf),
+                self.assertLogs("cozyting.triage_sweep", level="ERROR") as logs,
+            ):
+                rc = triage_sweep.run_cli(["--state-db", str(db_path)], now=self.NOW)
+            self.assertEqual(rc, triage_sweep.EXIT_ERROR)
+            self.assertEqual(buf.getvalue(), "")
+            joined = "\n".join(logs.output)
+            self.assertIn("TimeoutExpired", joined)
+            self.assertNotIn("Traceback", joined)
+
+            # 2) sqlite3.Error from cooldown store
+            buf_sql = io.StringIO()
+            with (
+                mock.patch.object(
+                    triage_sweep,
+                    "fetch_open_issues_via_gh",
+                    return_value=[_make_issue(801, author="external-user")],
+                ),
+                mock.patch.object(
+                    triage_sweep.SweepCooldownStore,
+                    "record_reported",
+                    side_effect=sqlite3.OperationalError("database is locked"),
+                ),
+                mock.patch("sys.stdout", buf_sql),
+                self.assertLogs("cozyting.triage_sweep", level="ERROR") as logs_sql,
+            ):
+                rc_sql = triage_sweep.run_cli(["--state-db", str(db_path)], now=self.NOW)
+            self.assertEqual(rc_sql, triage_sweep.EXIT_ERROR)
+            self.assertEqual(buf_sql.getvalue(), "")
+            joined_sql = "\n".join(logs_sql.output)
+            self.assertIn("OperationalError", joined_sql)
+            self.assertNotIn("database is locked", joined_sql)
+            self.assertNotIn("Traceback", joined_sql)
+
+            # 3) OSError from filesystem/env access
+            buf_os = io.StringIO()
+            with (
+                mock.patch.object(
+                    triage_sweep,
+                    "fetch_open_issues_via_gh",
+                    return_value=[_make_issue(802, author="external-user")],
+                ),
+                mock.patch.object(
+                    triage_sweep.SweepCooldownStore,
+                    "record_reported",
+                    side_effect=PermissionError("permission denied: /private/path"),
+                ),
+                mock.patch("sys.stdout", buf_os),
+                self.assertLogs("cozyting.triage_sweep", level="ERROR") as logs_os,
+            ):
+                rc_os = triage_sweep.run_cli(["--state-db", str(db_path)], now=self.NOW)
+            self.assertEqual(rc_os, triage_sweep.EXIT_ERROR)
+            self.assertEqual(buf_os.getvalue(), "")
+            joined_os = "\n".join(logs_os.output)
+            self.assertIn("PermissionError", joined_os)
+            self.assertNotIn("/private/path", joined_os)
+            self.assertNotIn("Traceback", joined_os)
+
+    def test_cli_ignores_repo_owner_by_default_and_supports_custom_ignore_authors(
+        self,
+    ) -> None:
+        self.assertEqual(
+            triage_sweep.build_sweep_config().ignored_authors,
+            frozenset({"jasirvoriya"}),
+        )
+
+        issues = [
+            _make_issue(901, title="Owner roadmap", author="ExampleOwner"),
+            _make_issue(902, title="Owner lower", author="exampleowner"),
+            _make_issue(903, title="Env maintainer", author="CoMaintainer"),
+            _make_issue(904, title="Cli maintainer", author="ReleaseLead"),
+            _make_issue(905, title="Feedback report", author="cozyting-feedback[bot]"),
+            _make_issue(906, title="Community bug", author="external-user"),
+        ]
+
+        def fake_gh(_cfg, _role: str, gh_args: list[str], timeout: int = 60):
+            return subprocess.CompletedProcess(
+                args=gh_args,
+                returncode=0,
+                stdout=json.dumps([issues]),
+                stderr="",
+            )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_default = Path(tmpdir) / "default.db"
+            buf_default = io.StringIO()
+            with (
+                mock.patch.dict(
+                    os.environ,
+                    {"GITHUB_REPO": "ExampleOwner/cozyting"},
+                    clear=False,
+                ),
+                mock.patch.object(
+                    triage_sweep.common, "run_gh_as_role", side_effect=fake_gh
+                ),
+                mock.patch("sys.stdout", buf_default),
+            ):
+                rc_default = triage_sweep.run_cli(
+                    ["--state-db", str(db_default)],
+                    now=self.NOW,
+                )
+            self.assertEqual(rc_default, triage_sweep.EXIT_OK)
+            default_nums = [
+                item["number"] for item in json.loads(buf_default.getvalue())["missed"]
+            ]
+            # Repo owner (any casing) excluded by default; others kept
+            self.assertEqual(default_nums, [903, 904, 905, 906])
+
+            # Env TRIAGE_SWEEP_IGNORE_AUTHORS + CLI --ignore-author exclude custom authors
+            # while still scanning cozyting-feedback[bot] and external users
+            db_custom = Path(tmpdir) / "custom.db"
+            buf_custom = io.StringIO()
+            with (
+                mock.patch.dict(
+                    os.environ,
+                    {
+                        "GITHUB_REPO": "ExampleOwner/cozyting",
+                        "TRIAGE_SWEEP_IGNORE_AUTHORS": "comaintainer, extra-mod",
+                    },
+                    clear=False,
+                ),
+                mock.patch.object(
+                    triage_sweep.common, "run_gh_as_role", side_effect=fake_gh
+                ),
+                mock.patch("sys.stdout", buf_custom),
+            ):
+                rc_custom = triage_sweep.run_cli(
+                    [
+                        "--state-db",
+                        str(db_custom),
+                        "--ignore-author",
+                        "ReleaseLead",
+                    ],
+                    now=self.NOW,
+                )
+            self.assertEqual(rc_custom, triage_sweep.EXIT_OK)
+            custom_nums = [
+                item["number"] for item in json.loads(buf_custom.getvalue())["missed"]
+            ]
+            self.assertEqual(custom_nums, [905, 906])
 
 
 if __name__ == "__main__":

@@ -4,9 +4,10 @@
 Pure Python 3 standard library script that queries open issues created in the
 last N days via `scripts/webhook-router/gh-app-token.sh triage` (read-only API
 calls, shell=False), filters out pull requests, issues authored by CozyTing's
-own automation bots, issues that already have a `cozyting-triage[bot]` comment,
-and issues reported within the cooldown window (default 6 hours, persisted in
-SQLite outside the repository under `~/.config/cozyting/`).
+own automation bots or repository owner/ignored authors, issues that already
+have a `cozyting-triage[bot]` comment, and issues reported within the cooldown
+window (default 6 hours, persisted in SQLite outside the repository under
+`~/.config/cozyting/`).
 
 Output (stdout):
   {"missed": [{"number": 123, "title": "...", "created_at": "...", "author": "..."}]}
@@ -27,9 +28,10 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+import subprocess
 import sys
 from types import SimpleNamespace
-from typing import Any, Callable
+from typing import Any, Callable, Collection, Iterable
 import urllib.parse
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -86,6 +88,40 @@ def make_logger() -> logging.Logger:
     return logger
 
 
+def extract_repo_owner(github_repo: str) -> str:
+    owner, sep, _repo = str(github_repo or "").strip().partition("/")
+    if not sep:
+        return ""
+    return owner.strip().lower()
+
+
+def parse_author_list(raw: str | Iterable[str] | None) -> frozenset[str]:
+    if raw is None:
+        return frozenset()
+    entries = [raw] if isinstance(raw, str) else list(raw)
+    result: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, str):
+            continue
+        for part in entry.split(","):
+            login = part.strip().lower()
+            if login:
+                result.add(login)
+    return frozenset(result)
+
+
+def resolve_ignored_authors(
+    github_repo: str,
+    extra_authors: str | Iterable[str] | None = None,
+) -> frozenset[str]:
+    ignored: set[str] = set()
+    owner = extract_repo_owner(github_repo)
+    if owner:
+        ignored.add(owner)
+    ignored.update(parse_author_list(extra_authors))
+    return frozenset(ignored)
+
+
 def build_sweep_config(state_db_override: str = "") -> Any:
     env_path = Path(
         os.environ.get(
@@ -115,9 +151,16 @@ def build_sweep_config(state_db_override: str = "") -> Any:
     except ValueError:
         default_cooldown = DEFAULT_COOLDOWN_SECONDS
 
+    github_repo = os.environ.get("GITHUB_REPO", "JasirVoriya/cozyting")
+    ignored_authors = resolve_ignored_authors(
+        github_repo,
+        os.environ.get("TRIAGE_SWEEP_IGNORE_AUTHORS", ""),
+    )
+
     return SimpleNamespace(
         repo_dir=Path(os.environ.get("REPO_DIR", str(common.DEFAULT_REPO_DIR))),
-        github_repo=os.environ.get("GITHUB_REPO", "JasirVoriya/cozyting"),
+        github_repo=github_repo,
+        ignored_authors=ignored_authors,
         sweep_db=db_path,
         default_cooldown_seconds=default_cooldown,
         gh_app_token_script=Path(
@@ -187,7 +230,11 @@ def has_triage_comment(comments: list[dict[str, Any]]) -> bool:
     return False
 
 
-def is_candidate_issue(issue: dict[str, Any], cutoff: datetime) -> bool:
+def is_candidate_issue(
+    issue: dict[str, Any],
+    cutoff: datetime,
+    ignored_authors: Collection[str] | None = None,
+) -> bool:
     if not isinstance(issue, dict):
         return False
     if issue.get("pull_request"):
@@ -202,6 +249,8 @@ def is_candidate_issue(issue: dict[str, Any], cutoff: datetime) -> bool:
         return False
     author_norm = normalize_login(issue.get("user"))
     if author_norm in OWNED_BOT_LOGINS:
+        return False
+    if ignored_authors and author_norm in parse_author_list(ignored_authors):
         return False
     return True
 
@@ -293,11 +342,18 @@ def fetch_open_issues_via_gh(
         }
     )
     endpoint = f"repos/{cfg.github_repo}/issues?{query}"
-    res = common.run_gh_as_role(
-        cfg,
-        "triage",
-        ["api", endpoint, "--paginate", "--slurp"],
-    )
+    try:
+        res = common.run_gh_as_role(
+            cfg,
+            "triage",
+            ["api", endpoint, "--paginate", "--slurp"],
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.error(
+            "Failed to execute triage gh wrapper while listing open issues (%s)",
+            type(exc).__name__,
+        )
+        raise SweepApiError(f"list_issues_exec_{type(exc).__name__}") from exc
     if res.returncode != 0:
         logger.error("Failed to list open issues via triage app (rc=%s)", res.returncode)
         raise SweepApiError(f"list_issues_failed_rc_{res.returncode}")
@@ -312,11 +368,21 @@ def fetch_issue_comments_via_gh(
     cfg: Any, issue_number: int, logger: logging.Logger
 ) -> list[dict[str, Any]]:
     endpoint = f"repos/{cfg.github_repo}/issues/{issue_number}/comments?per_page=100"
-    res = common.run_gh_as_role(
-        cfg,
-        "triage",
-        ["api", endpoint, "--paginate", "--slurp"],
-    )
+    try:
+        res = common.run_gh_as_role(
+            cfg,
+            "triage",
+            ["api", endpoint, "--paginate", "--slurp"],
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.error(
+            "Failed to execute triage gh wrapper for issue #%s comments (%s)",
+            issue_number,
+            type(exc).__name__,
+        )
+        raise SweepApiError(
+            f"fetch_comments_exec_{issue_number}_{type(exc).__name__}"
+        ) from exc
     if res.returncode != 0:
         logger.error(
             "Failed to fetch comments for issue #%s via triage app (rc=%s)",
@@ -339,16 +405,18 @@ def find_missed_issues(
     days: int = DEFAULT_DAYS,
     cooldown_seconds: int = DEFAULT_COOLDOWN_SECONDS,
     record_cooldown: bool = True,
+    ignored_authors: Collection[str] | None = None,
     now: datetime | None = None,
 ) -> list[dict[str, Any]]:
     current_time = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     cutoff = current_time - timedelta(days=days)
     now_ts = int(current_time.timestamp())
+    normalized_ignored = parse_author_list(ignored_authors)
 
     candidates: list[dict[str, Any]] = []
     seen_numbers: set[int] = set()
     for issue in issues:
-        if not is_candidate_issue(issue, cutoff):
+        if not is_candidate_issue(issue, cutoff, ignored_authors=normalized_ignored):
             continue
         number = int(issue["number"])
         if number in seen_numbers:
@@ -460,6 +528,16 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--ignore-author",
+        action="append",
+        default=[],
+        help=(
+            "Additional GitHub login(s) to ignore (repeatable or comma-separated; "
+            "case-insensitive). Repository owner from GITHUB_REPO is ignored by "
+            "default; also supports TRIAGE_SWEEP_IGNORE_AUTHORS."
+        ),
+    )
+    parser.add_argument(
         "--exit-if-empty",
         action="store_true",
         help=(
@@ -477,20 +555,21 @@ def run_cli(
 ) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    cfg = build_sweep_config(state_db_override=args.state_db)
     logger = make_logger()
 
-    cooldown_seconds = (
-        cfg.default_cooldown_seconds
-        if args.cooldown_seconds is None
-        else args.cooldown_seconds
-    )
-    current_time = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    since_iso = (current_time - timedelta(days=args.days)).strftime(
-        "%Y-%m-%dT%H:%M:%SZ"
-    )
-
     try:
+        cfg = build_sweep_config(state_db_override=args.state_db)
+        cooldown_seconds = (
+            cfg.default_cooldown_seconds
+            if args.cooldown_seconds is None
+            else args.cooldown_seconds
+        )
+        current_time = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        since_iso = (current_time - timedelta(days=args.days)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
+        ignored_authors = cfg.ignored_authors | parse_author_list(args.ignore_author)
+
         issues = fetch_open_issues_via_gh(cfg, since_iso, logger)
         store = SweepCooldownStore(cfg.sweep_db)
         missed = find_missed_issues(
@@ -502,9 +581,14 @@ def run_cli(
             days=args.days,
             cooldown_seconds=cooldown_seconds,
             record_cooldown=not args.no_record_cooldown,
+            ignored_authors=ignored_authors,
             now=current_time,
         )
-    except SweepApiError:
+    except (SweepApiError, sqlite3.Error, OSError) as exc:
+        if isinstance(exc, SweepApiError):
+            logger.error("Triage sweep failed: %s", exc)
+        else:
+            logger.error("Triage sweep failed (%s)", type(exc).__name__)
         return EXIT_ERROR
 
     print(json.dumps({"missed": missed}, ensure_ascii=False))

@@ -57,6 +57,22 @@ class WatchdogUnitTests(unittest.TestCase):
     NOW = datetime(2026, 12, 28, 1, 0, 0, tzinfo=timezone.utc)
     TEST_AUTOMATION_ID = "00000000-0000-4000-8000-000000000001"
 
+    def setUp(self) -> None:
+        super().setUp()
+        self._env_tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._env_tmpdir.cleanup)
+        isolated_env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("ORCA_", "COZYTING_"))
+        }
+        isolated_env["COZYTING_WEBHOOK_ENV"] = str(
+            Path(self._env_tmpdir.name) / "nonexistent-webhook.env"
+        )
+        env_patcher = mock.patch.dict(os.environ, isolated_env, clear=True)
+        env_patcher.start()
+        self.addCleanup(env_patcher.stop)
+
     def test_alerts_unseen_failures_and_records_seen_file_0600(self) -> None:
         runs_payload = {
             "ok": True,
@@ -260,11 +276,6 @@ class WatchdogUnitTests(unittest.TestCase):
             self.assertEqual(saved["seen_ids"], ["run-10", "run-11"])
 
     def test_defaults_to_orca_cli_when_env_unset_and_errors_without_id(self) -> None:
-        env_clean = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in ("ORCA_CLI_COMMAND", "ORCA_WATCHDOG_AUTOMATION_ID")
-        }
         seen_cmds: list[list[str]] = []
 
         def fake_run(cmd, **_kwargs):
@@ -280,8 +291,6 @@ class WatchdogUnitTests(unittest.TestCase):
             seen_path = Path(tmpdir) / "seen.json"
             buf = io.StringIO()
             with (
-                mock.patch.dict(os.environ, env_clean, clear=True),
-                mock.patch.object(watchdog.common, "load_env_file"),
                 mock.patch.object(watchdog.subprocess, "run", side_effect=fake_run),
                 mock.patch("sys.stdout", buf),
             ):
@@ -297,13 +306,28 @@ class WatchdogUnitTests(unittest.TestCase):
             self.assertEqual(seen_cmds[0][0], "orca")
 
             # Missing automation ID fails cleanly
-            with (
-                mock.patch.dict(os.environ, env_clean, clear=True),
-                mock.patch.object(watchdog.common, "load_env_file"),
-                self.assertLogs("cozyting.automation_watchdog", level="ERROR"),
-            ):
+            with self.assertLogs("cozyting.automation_watchdog", level="ERROR"):
                 rc_err = watchdog.run_cli(["--seen-file", str(seen_path)])
             self.assertEqual(rc_err, watchdog.EXIT_ERROR)
+
+    def test_systemd_service_omits_private_tmp_and_retains_no_new_privileges(
+        self,
+    ) -> None:
+        service_path = (
+            SCRIPT_DIR / "systemd" / "cozyting-automation-watchdog.service"
+        )
+        content = service_path.read_text(encoding="utf-8")
+        active_lines = [
+            line.strip()
+            for line in content.splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        self.assertIn("NoNewPrivileges=true", active_lines)
+        self.assertNotIn("PrivateTmp=true", content)
+        self.assertFalse(
+            any(line.startswith("PrivateTmp=") for line in active_lines),
+            f"Unexpected PrivateTmp directive in {service_path}",
+        )
 
 
 if __name__ == "__main__":
