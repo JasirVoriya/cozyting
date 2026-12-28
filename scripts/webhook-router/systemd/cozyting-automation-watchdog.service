@@ -1,0 +1,11 @@
+[Unit]
+Description=CozyTing Orca Automation Failure Watchdog (non-LLM)
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Reads REPO_DIR, ORCA_WATCHDOG_AUTOMATION_ID, ORCA_WATCHDOG_BOT, ORCA_CLI_COMMAND
+EnvironmentFile=%h/.config/cozyting/webhook.env
+ExecStart=/usr/bin/python3 ${REPO_DIR}/scripts/webhook-router/automation-watchdog.py
+NoNewPrivileges=true
+PrivateTmp=true

@@ -1,0 +1,12 @@
+[Unit]
+Description=Run CozyTing Orca Automation Failure Watchdog every 15 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=15min
+RandomizedDelaySec=30s
+Persistent=true
+Unit=cozyting-automation-watchdog.service
+
+[Install]
+WantedBy=timers.target
