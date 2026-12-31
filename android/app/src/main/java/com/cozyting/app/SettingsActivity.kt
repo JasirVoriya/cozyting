@@ -51,6 +51,7 @@ import com.cozyting.app.diag.LogViewerActivity
 import com.cozyting.app.ui.AppLanguage
 import com.cozyting.app.ui.AppLocaleManager
 import com.cozyting.app.ui.FeedbackDialogController
+import com.cozyting.app.ui.PostDisconnectPlaybackAction
 import com.cozyting.app.ui.PrefsCastSettingsStore
 import com.cozyting.app.ui.QqGroupDialogController
 import com.cozyting.app.ui.ThemeMode
@@ -389,7 +390,41 @@ class SettingsActivity : Activity() {
                 settingsStore.autoConnectLastSpeakers = checked
             },
         )
-        castCard.addView(spacer(8))
+        castCard.addView(spacer(10))
+
+        castCard.addView(
+            TextView(this).apply {
+                text = getString(R.string.settings_post_disconnect_title)
+                textSize = 13.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(palette.textPrimary)
+                setPadding(dp(2), 0, 0, dp(3))
+            },
+        )
+        castCard.addView(
+            TextView(this).apply {
+                text = getString(R.string.settings_post_disconnect_sub)
+                textSize = 11.5f
+                setTextColor(palette.textSecondary)
+                setPadding(dp(2), 0, dp(2), dp(8))
+            },
+        )
+        val disconnectActions = listOf(
+            PostDisconnectPlaybackAction.PAUSE_PLAYBACK,
+            PostDisconnectPlaybackAction.RESUME_LOCAL,
+        )
+        val disconnectActionIdx = disconnectActions.indexOf(settingsStore.postDisconnectPlaybackAction).coerceAtLeast(0)
+        castCard.addView(
+            UiComponents.segmentedControl(
+                context = this,
+                palette = palette,
+                labels = disconnectActions.map { it.label(this) },
+                initialIndex = disconnectActionIdx,
+            ) { idx ->
+                settingsStore.postDisconnectPlaybackAction = disconnectActions[idx]
+            },
+        )
+        castCard.addView(spacer(10))
 
         castCard.addView(
             permissionRow(

@@ -246,6 +246,10 @@
     <string name="settings_auto_detect_sub">Follows playing apps enabled in Favorite Sources: Seamless single-app casting supports playback-based hot-switch (including video apps without MediaSession); Compatibility mode and standby use MediaSession only (requires Notification Access)</string>
     <string name="settings_auto_connect_last_title">Auto-Connect Last Speaker on Open</string>
     <string name="settings_auto_connect_last_sub">Off by default. Restores your last speaker group only when idle, targets are available, a valid audio source is selected, and no extra system prompt is required (e.g. Seamless mode ready); never reconnects after switching back to This device</string>
+    <string name="settings_post_disconnect_title">After Disconnecting</string>
+    <string name="settings_post_disconnect_sub">After manual stop or all-speaker error auto-stop, pause active playback or resume on phone/Bluetooth</string>
+    <string name="settings_post_disconnect_pause">Pause Playback</string>
+    <string name="settings_post_disconnect_resume_local">Resume Locally</string>
     <string name="settings_notif_access_title">Notification Access (Now Playing &amp; Auto-Detect)</string>
     <string name="settings_notif_access_sub">Reads playback metadata &amp; media controls locally; never uploads notifications</string>
     <string name="settings_status_enabled">Enabled</string>
@@ -598,6 +602,15 @@
 
     <!-- Cast Service & Foreground Notification -->
     <string name="cast_channel_name">CozyTing · Casting Status</string>
+    <string name="cast_alert_channel_name">CozyTing · Disconnect Alerts</string>
+    <string name="cast_alert_channel_desc">Heads-up alert when casting stops after all speakers disconnect (can be muted independently)</string>
+    <string name="cast_alert_disconnect_title">Speaker disconnected · Casting stopped</string>
+    <string name="cast_alert_disconnect_single_paused">%1$s disconnected. Released mute and paused playback · Tap to reconnect</string>
+    <string name="cast_alert_disconnect_multi_paused">%1$d speakers disconnected. Released mute and paused playback · Tap to reconnect</string>
+    <string name="cast_alert_disconnect_generic_paused">Speaker connection lost. Released mute and paused playback · Tap to reconnect</string>
+    <string name="cast_alert_disconnect_single_local">%1$s disconnected. Switched back to device playback · Tap to reconnect</string>
+    <string name="cast_alert_disconnect_multi_local">%1$d speakers disconnected. Switched back to device playback · Tap to reconnect</string>
+    <string name="cast_alert_disconnect_generic_local">Speaker connection lost. Switched back to device playback · Tap to reconnect</string>
     <string name="cast_action_pause">Pause</string>
     <string name="cast_action_resume">Resume</string>
     <string name="cast_action_stop">Stop</string>
@@ -720,6 +733,9 @@
     <string name="qs_tile_sub_idle">Tap to pick speakers</string>
     <string name="qs_tile_sub_casting_fmt">%1$d spk · %2$d%%</string>
     <string name="qs_tile_sub_paused_fmt">%1$d spk · Paused</string>
+    <string name="qs_tile_sub_reconnecting_fmt">%1$d spk · Reconnecting</string>
+    <string name="qs_tile_sub_partial_error_fmt">%1$d spk · %2$d error</string>
+    <string name="qs_tile_sub_all_error">Connection error</string>
     <string name="cast_action_devices_volume">Speakers &amp; Vol</string>
     <string name="quick_panel_open_app">Open full app ↗</string>
     <string name="quick_panel_done">Done</string>

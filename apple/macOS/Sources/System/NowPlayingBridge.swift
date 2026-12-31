@@ -180,6 +180,35 @@ public final class NowPlayingBridge {
         return postSystemMediaKeyIfTrusted(NX_KEYTYPE_PLAY)
     }
 
+    /// Explicitly pauses active playback without ever toggling a paused player back to playing.
+    /// - Scriptable players (Apple Music / Spotify): runs `if player state is playing then pause` only if running.
+    /// - Non-scriptable players: sends `NX_KEYTYPE_PLAY` ONLY when Core Audio confirms the source is actively
+    ///   outputting audio AND Accessibility permission is already granted (never prompts, never toggles silence).
+    @discardableResult
+    public func pauseIfPlaying(source: AudioSourceSelection?) -> Bool {
+        guard let bid = source?.bundleIdentifier, !bid.isEmpty else { return false }
+        #if !COZYTING_APP_STORE
+        if NowPlayingParser.isScriptablePlayer(bundleIdentifier: bid),
+           isAppRunning(bundleIdentifier: bid) {
+            let appName = scriptApplicationName(for: bid)
+            runAppleScriptAsync(
+                """
+                tell application "\(appName)"
+                    if player state is playing then
+                        pause
+                    end if
+                end tell
+                """
+            )
+            return true
+        }
+        #endif
+        let outputting = isActiveSourceOutputtingAudio || processMonitor.isBundleOutputtingAudio(bid)
+        guard outputting, AXIsProcessTrusted() else { return false }
+        postSystemMediaKey(NX_KEYTYPE_PLAY)
+        return true
+    }
+
     @discardableResult
     public func nextTrack(source: AudioSourceSelection?) -> MediaKeyDispatchResult {
         #if !COZYTING_APP_STORE

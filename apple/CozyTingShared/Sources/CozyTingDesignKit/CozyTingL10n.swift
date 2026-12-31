@@ -30,6 +30,8 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case statusIdle
     case statusCastingCount
     case statusPausedCount
+    case statusReconnectingCount
+    case statusPartialErrorCount
     case statusConnecting
     case statusReconnecting
     case statusError
@@ -117,6 +119,10 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case settingsAutoDetectSub
     case settingsAutoConnectLastTitle
     case settingsAutoConnectLastSub
+    case settingsPostDisconnectTitle
+    case settingsPostDisconnectSub
+    case settingsPostDisconnectPause
+    case settingsPostDisconnectResumeLocal
     case settingsHwVolKeysTitle
     case settingsHwVolKeysSub
     case settingsAccessibilityGranted
@@ -275,6 +281,8 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case settingsFirewallSub
     case settingsOpenFirewall
     case errSpeakerSeized
+    case errAllReceiversDisconnectedPaused
+    case errAllReceiversDisconnectedLocal
 
     // Accessibility, Layer 2 Media Keys, Route Rejections & Update Download Errors
     case errAccessibilityMediaKeys
@@ -362,6 +370,8 @@ public enum CozyTingL10n {
         .statusIdle: "本机出声",
         .statusCastingCount: "投送中 · %d 台",
         .statusPausedCount: "已暂停 · %d 台",
+        .statusReconnectingCount: "重连中 · %d 台",
+        .statusPartialErrorCount: "投送中 · %d/%d 台异常",
         .statusConnecting: "连接中…",
         .statusReconnecting: "重连中…",
         .statusError: "连接异常",
@@ -444,6 +454,10 @@ public enum CozyTingL10n {
         .settingsAutoDetectSub: "仅从常用音源白名单内开启自动识别的 App 跟随，过滤系统提示音",
         .settingsAutoConnectLastTitle: "打开时自动连接上次音箱",
         .settingsAutoConnectLastSub: "默认关闭。打开面板且待机、上次音箱可用、音源应用正在运行时自动恢复；主动切回本机播放后不会反复重连",
+        .settingsPostDisconnectTitle: "断连后音源行为",
+        .settingsPostDisconnectSub: "手动停投或音箱全部连接异常自动收口后，暂停当前音乐或直接切回 Mac 扬声器/耳机出声",
+        .settingsPostDisconnectPause: "暂停播放",
+        .settingsPostDisconnectResumeLocal: "切回本机播放",
         .settingsHwVolKeysTitle: "接管硬件音量键（F11 / F12）",
         .settingsHwVolKeysSub: "可选高级项：需在「系统设置 → 辅助功能」授权，仅投送中生效（默认关闭）",
         .settingsAccessibilityGranted: "已授权辅助功能",
@@ -598,6 +612,8 @@ public enum CozyTingL10n {
         .settingsFirewallSub: "MiPlay 需要音箱反向连回本机；若开启了防火墙请允许 CozyTing 传入连接",
         .settingsOpenFirewall: "打开防火墙",
         .errSpeakerSeized: "「%@」已被小爱语音或其他设备接管，已暂停投送以防抢回；点击恢复可重新连接。",
+        .errAllReceiversDisconnectedPaused: "音箱连接异常，已停止投送、释放本机静音并暂停播放；点击音箱可重新连接。",
+        .errAllReceiversDisconnectedLocal: "音箱连接异常，已停止投送并切回 Mac 播放；点击音箱可重新连接。",
 
         .errAccessibilityMediaKeys: "控制该播放器媒体键需要授予「辅助功能」权限。",
         .errOpenAccessibilitySettings: "打开辅助功能设置",
@@ -638,6 +654,8 @@ public enum CozyTingL10n {
         .statusIdle: "This Mac",
         .statusCastingCount: "Casting · %d",
         .statusPausedCount: "Paused · %d",
+        .statusReconnectingCount: "Reconnecting · %d",
+        .statusPartialErrorCount: "Casting · %d/%d error",
         .statusConnecting: "Connecting…",
         .statusReconnecting: "Reconnecting…",
         .statusError: "Connection error",
@@ -720,6 +738,10 @@ public enum CozyTingL10n {
         .settingsAutoDetectSub: "Follows whitelisted Favorite apps outputting audio; filters short chimes",
         .settingsAutoConnectLastTitle: "Auto-Connect Last Speaker on Open",
         .settingsAutoConnectLastSub: "Off by default. Restores your last speaker group when opening the panel while idle, targets are available, and the source app is running; never reconnects after switching back to This Mac",
+        .settingsPostDisconnectTitle: "After Disconnecting",
+        .settingsPostDisconnectSub: "After manual stop or all-speaker error auto-stop, pause active playback or resume on this Mac",
+        .settingsPostDisconnectPause: "Pause Playback",
+        .settingsPostDisconnectResumeLocal: "Resume on Mac",
         .settingsHwVolKeysTitle: "Hardware Volume Keys (F11 / F12)",
         .settingsHwVolKeysSub: "Optional: requires Accessibility permission, active only while casting (off by default)",
         .settingsAccessibilityGranted: "Accessibility Granted",
@@ -874,6 +896,8 @@ public enum CozyTingL10n {
         .settingsFirewallSub: "MiPlay speakers connect back to your Mac; allow CozyTing if Firewall is enabled",
         .settingsOpenFirewall: "Firewall Settings",
         .errSpeakerSeized: "\"%@\" was taken over by a voice assistant or another device. Casting paused to prevent hijack; click Resume to reconnect.",
+        .errAllReceiversDisconnectedPaused: "Speakers disconnected. Casting stopped, local mute released, and playback paused; click a speaker to reconnect.",
+        .errAllReceiversDisconnectedLocal: "Speakers disconnected. Casting stopped and switched back to this Mac; click a speaker to reconnect.",
 
         .errAccessibilityMediaKeys: "Accessibility permission is required to send media keys to this player.",
         .errOpenAccessibilitySettings: "Accessibility Settings",
@@ -914,6 +938,8 @@ public enum CozyTingL10n {
         .statusIdle: "本機再生",
         .statusCastingCount: "キャスト中 · %d 台",
         .statusPausedCount: "一時停止 · %d 台",
+        .statusReconnectingCount: "再接続中 · %d 台",
+        .statusPartialErrorCount: "キャスト中 · %d/%d 台エラー",
         .statusConnecting: "接続中…",
         .statusReconnecting: "再接続中…",
         .statusError: "接続エラー",
@@ -996,6 +1022,10 @@ public enum CozyTingL10n {
         .settingsAutoDetectSub: "よく使う音源のホワイトリストのみ追従し、通知音を除外します",
         .settingsAutoConnectLastTitle: "起動時に前回のスピーカーへ自動接続",
         .settingsAutoConnectLastSub: "初期値オフ。待機中にパネルを開き、前回スピーカーが利用可能で音源アプリが起動中のときのみ自動復元します。本機再生へ戻した直後は再接続しません",
+        .settingsPostDisconnectTitle: "切断後の再生動作",
+        .settingsPostDisconnectSub: "手動停止や全スピーカーの接続エラー自動停止後に、再生を一時停止するか本機再生へ戻します",
+        .settingsPostDisconnectPause: "再生を一時停止",
+        .settingsPostDisconnectResumeLocal: "本機で再生継続",
         .settingsHwVolKeysTitle: "ハードウェア音量キー（F11 / F12）",
         .settingsHwVolKeysSub: "任意：アクセシビリティ権限が必要、キャスト中のみ有効（初期値オフ）",
         .settingsAccessibilityGranted: "アクセシビリティ許可済",
@@ -1150,6 +1180,8 @@ public enum CozyTingL10n {
         .settingsFirewallSub: "MiPlay はスピーカーから本機へ逆接続します。ファイアウォール有効時は CozyTing を許可してください",
         .settingsOpenFirewall: "ファイアウォール",
         .errSpeakerSeized: "「%@」は音声アシスタントまたは別端末に占有されたため、再接続の奪い合いを防ぐよう一時停止しました。再開すると再接続できます。",
+        .errAllReceiversDisconnectedPaused: "スピーカーとの接続が切れたためキャストを停止し、消音を解除して再生を一時停止しました。スピーカーをクリックして再接続できます。",
+        .errAllReceiversDisconnectedLocal: "スピーカーとの接続が切れたためキャストを停止し、Mac 本機再生に戻しました。スピーカーをクリックして再接続できます。",
 
         .errAccessibilityMediaKeys: "このプレーヤーをメディアキーで操作するには「アクセシビリティ」権限が必要です。",
         .errOpenAccessibilitySettings: "アクセシビリティ設定",

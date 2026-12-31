@@ -43,6 +43,24 @@ enum class ThemeMode(val id: String, val labelZh: String, val labelRes: Int) {
 }
 
 /**
+ * 断连或手动停止投送后的音源播放行为（跨端 1:1 对齐 Apple `PostDisconnectPlaybackAction`）。
+ * - [PAUSE_PLAYBACK]（默认）：停止投送并向当前活跃且正在播放的音源下发一次显式 PAUSE，防止夜间/公共场合外放社死；
+ * - [RESUME_LOCAL]：仅停止投送并释放本机静音/环回，让手机扬声器或已连接的蓝牙耳机直接继续出声。
+ */
+enum class PostDisconnectPlaybackAction(val id: String, val labelRes: Int) {
+    PAUSE_PLAYBACK("pause_playback", R.string.settings_post_disconnect_pause),
+    RESUME_LOCAL("resume_local", R.string.settings_post_disconnect_resume_local),
+    ;
+
+    fun label(context: Context): String = context.getString(labelRes)
+
+    companion object {
+        fun fromId(raw: String?): PostDisconnectPlaybackAction =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: PAUSE_PLAYBACK
+    }
+}
+
+/**
  * 应用级 UI 与投送偏好存储（供 MainActivity / SettingsActivity / AppPickerActivity 共享，
  * 并在不干扰 handleAutomation Intent 覆写的前提下保留用户选择）。
  */
@@ -65,6 +83,13 @@ class PrefsCastSettingsStore(context: Context) {
     var autoConnectLastSpeakers: Boolean
         get() = prefs.getBoolean(KEY_AUTO_CONNECT_LAST_SPEAKERS, false)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_CONNECT_LAST_SPEAKERS, value).apply()
+
+    /** 手动停投或全员异常自动停投后的音源行为（默认暂停播放，可选切回本机继续播放）。 */
+    var postDisconnectPlaybackAction: PostDisconnectPlaybackAction
+        get() = PostDisconnectPlaybackAction.fromId(
+            prefs.getString(KEY_POST_DISCONNECT_PLAYBACK_ACTION, PostDisconnectPlaybackAction.PAUSE_PLAYBACK.id),
+        )
+        set(value) = prefs.edit().putString(KEY_POST_DISCONNECT_PLAYBACK_ACTION, value.id).apply()
 
     /** 是否开启高音量保护（默认开启：从安全区跨过上限时弹窗二次确认）。 */
     var volumeGuardEnabled: Boolean
@@ -263,6 +288,7 @@ class PrefsCastSettingsStore(context: Context) {
         private const val KEY_KEEP_LOCAL = "keep_local_output"
         private const val KEY_AUTO_DETECT_SOURCE = "auto_detect_audio_source"
         private const val KEY_AUTO_CONNECT_LAST_SPEAKERS = "auto_connect_last_speakers"
+        private const val KEY_POST_DISCONNECT_PLAYBACK_ACTION = "post_disconnect_playback_action"
         private const val KEY_VOLUME_GUARD_ENABLED = "volume_guard_enabled"
         private const val KEY_VOLUME_GUARD_SAFE_LIMIT = "volume_guard_safe_limit"
         private const val KEY_SHOW_ALL = "show_all_discovered"

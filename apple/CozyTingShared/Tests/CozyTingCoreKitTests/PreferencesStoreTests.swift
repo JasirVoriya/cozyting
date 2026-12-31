@@ -22,6 +22,7 @@ struct PreferencesStoreTests {
         #expect(store.muteLocalAudio == true)
         #expect(store.autoDetectAudioSource == true)
         #expect(store.autoConnectLastSpeakers == false)
+        #expect(store.postDisconnectPlaybackAction == .pausePlayback)
         #expect(store.volumeGuardEnabled == true)
         #expect(store.volumeGuardSafeLimit == 60)
         #expect(store.showAllDiscovered == false)
@@ -172,5 +173,21 @@ struct PreferencesStoreTests {
         #expect(loaded[1].id == "192.0.2.12")
         #expect(loaded[1].name == "192.0.2.12")
         #expect(loaded[1].kind == .tv)
+    }
+
+    @Test("PostDisconnectPlaybackAction persists round-trip and falls back safely to pausePlayback")
+    func postDisconnectPlaybackActionPersistence() {
+        let (store, defaults, suite) = makeIsolatedStore()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        #expect(store.postDisconnectPlaybackAction == .pausePlayback)
+        #expect(PostDisconnectPlaybackAction.from(id: nil) == .pausePlayback)
+        #expect(PostDisconnectPlaybackAction.from(id: "unknown") == .pausePlayback)
+
+        store.postDisconnectPlaybackAction = .resumeLocal
+        #expect(store.postDisconnectPlaybackAction == .resumeLocal)
+
+        store.postDisconnectPlaybackAction = .pausePlayback
+        #expect(store.postDisconnectPlaybackAction == .pausePlayback)
     }
 }

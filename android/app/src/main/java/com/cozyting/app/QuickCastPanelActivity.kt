@@ -2221,7 +2221,7 @@ class QuickCastPanelActivity : Activity() {
         settingsStore.captureEngineMode = CaptureEngineMode.STANDARD
         AppLog.i(CastService.TAG, "SILENCE_RECOVERY action=user_switch_compat source=quick_panel speakers=${targetSpeakers.size}")
         CastService.silenceRecoveryState = SilenceRecoverySnapshot()
-        stopCast()
+        stopCast(skipPostDisconnectPause = true)
         stopRequested = false
         renderAudioSourceSection()
         refreshSilenceRecoveryBannerUi()
@@ -2254,7 +2254,7 @@ class QuickCastPanelActivity : Activity() {
         val targetSpeakers = CastService.activeReceiverIps().ifEmpty { routeState.selectedSpeakerIds }
         AppLog.i(CastService.TAG, "SILENCE_RECOVERY action=user_reconnect source=quick_panel speakers=${targetSpeakers.size}")
         CastService.silenceRecoveryState = SilenceRecoverySnapshot()
-        stopCast()
+        stopCast(skipPostDisconnectPause = true)
         stopRequested = false
         refreshSilenceRecoveryBannerUi()
         if (targetSpeakers.isNotEmpty()) {
@@ -2266,14 +2266,19 @@ class QuickCastPanelActivity : Activity() {
         }
     }
 
-    private fun stopCast() {
+    private fun stopCast(skipPostDisconnectPause: Boolean = false) {
         castRequested = false
         stopRequested = true
         pendingStart = null
         startService(
             Intent(this, CastService::class.java)
                 .setAction(CastService.ACTION_STOP)
-                .putExtra(CastService.EXTRA_STOP_SOURCE, CastService.STOP_SOURCE_QUICK_PANEL),
+                .putExtra(CastService.EXTRA_STOP_SOURCE, CastService.STOP_SOURCE_QUICK_PANEL)
+                .apply {
+                    if (skipPostDisconnectPause) {
+                        putExtra(CastService.EXTRA_SKIP_POST_DISCONNECT_PAUSE, true)
+                    }
+                },
         )
         QuickSettingsTileCompat.requestListeningState(this)
     }
