@@ -246,10 +246,14 @@
     <string name="settings_auto_detect_sub">「よく使う音源」で自動検出オンの再生アプリへ追従：シームレス単体キャスト中は発音ベースの自動熱切替に対応（MediaSession 非対応の動画アプリ含む）。互換モードと待機時は MediaSession のみ対応（通知アクセス必要）</string>
     <string name="settings_auto_connect_last_title">起動時に前回のスピーカーへ自動接続</string>
     <string name="settings_auto_connect_last_sub">初期値オフ。待機中・前回スピーカーが利用可能・有効な音源を選択済み・追加のシステム確認不要（シームレス準備完了時など）の場合のみ自動復元します。本機再生へ戻した直後は再接続しません</string>
-    <string name="settings_post_disconnect_title">切断後の再生動作</string>
-    <string name="settings_post_disconnect_sub">手動停止や全スピーカーの接続エラー自動停止後に、再生を一時停止するか本機／Bluetooth 再生へ戻します</string>
+    <string name="settings_manual_disconnect_title">手動で切断したとき</string>
+    <string name="settings_manual_disconnect_sub">手動でキャストを停止した後の再生動作（初期値：本機で再生継続）</string>
+    <string name="settings_abnormal_disconnect_title">接続エラーで自動停止したとき</string>
+    <string name="settings_abnormal_disconnect_sub">全スピーカー切断で自動停止した後の再生動作（初期値：再生を一時停止）</string>
     <string name="settings_post_disconnect_pause">再生を一時停止</string>
     <string name="settings_post_disconnect_resume_local">本機で再生継続</string>
+    <string name="settings_bt_headphones_autoswitch_title">Bluetooth イヤホン接続時に自動で本機へ切替</string>
+    <string name="settings_bt_headphones_autoswitch_sub">初期値オフ。キャスト中に新しく Bluetooth メディア出力機器が接続されたときだけ自動停止して消音を解除し、そのままイヤホンで再生します（開始前から接続済みの機器・通話専用 SCO・有線イヤホンは除外）</string>
     <string name="settings_notif_access_title">通知へのアクセス（再生中情報と自動検出）</string>
     <string name="settings_notif_access_sub">曲情報・再生操作・音源自動検出のみに使用し、通知内容は外部送信しません</string>
     <string name="settings_status_enabled">許可済</string>

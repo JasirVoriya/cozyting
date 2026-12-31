@@ -2,10 +2,13 @@ package com.cozyting.app
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceInfo
 import android.media.session.MediaController
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.os.Build
 import android.os.Looper
 import android.service.quicksettings.Tile
 import android.view.KeyEvent
@@ -13,10 +16,12 @@ import com.cozyting.app.capture.AudioCaptureBackend
 import com.cozyting.app.capture.CaptureEngineMode
 import com.cozyting.app.capture.CaptureScopeMode
 import com.cozyting.app.capture.SilenceRecoverySnapshot
+import com.cozyting.app.cast.AutoConnectSessionGuard
 import com.cozyting.app.cast.CastNotificationFormatter
 import com.cozyting.app.cast.CastReceiverAggregate
 import com.cozyting.app.cast.MediaControlDispatchPolicy
 import com.cozyting.app.cast.NowPlayingTracker
+import com.cozyting.app.compat.BluetoothAudioDeviceCompat
 import com.cozyting.app.ui.AppLanguage
 import com.cozyting.app.ui.AppLocaleManager
 import com.cozyting.app.ui.PostDisconnectPlaybackAction
@@ -68,6 +73,7 @@ class CastDisconnectPolicyAndTileTest {
     @Before
     fun setUp() {
         resetState()
+        clearSettingsPrefs()
     }
 
     @After
@@ -75,7 +81,13 @@ class CastDisconnectPolicyAndTileTest {
         resetState()
         val app = RuntimeEnvironment.getApplication()
         AppLocaleManager.saveSelectedLanguage(app, AppLanguage.SYSTEM)
-        PrefsCastSettingsStore(app).postDisconnectPlaybackAction = PostDisconnectPlaybackAction.PAUSE_PLAYBACK
+        clearSettingsPrefs()
+    }
+
+    private fun clearSettingsPrefs() {
+        val app = RuntimeEnvironment.getApplication()
+        app.getSharedPreferences(PrefsCastSettingsStore.PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+        AutoConnectSessionGuard.resetForTest()
     }
 
     private fun resetState() {
@@ -118,18 +130,58 @@ class CastDisconnectPolicyAndTileTest {
         """.trimIndent()
 
     @Test
-    fun postDisconnectPlaybackAction_defaultsToPauseAndPersistsRoundTrip() {
+    fun splitDisconnectPolicies_freshDefaultsLegacyFallbackAndBluetoothAutoSwitchDefaultOff() {
         val app = RuntimeEnvironment.getApplication()
+        val rawPrefs = app.getSharedPreferences(PrefsCastSettingsStore.PREFS, Context.MODE_PRIVATE)
         val store = PrefsCastSettingsStore(app)
-        assertEquals(PostDisconnectPlaybackAction.PAUSE_PLAYBACK, store.postDisconnectPlaybackAction)
+
+        // 1) Fresh install defaults: manual = RESUME_LOCAL, abnormal = PAUSE_PLAYBACK, BT auto-switch = false
+        assertEquals(PostDisconnectPlaybackAction.RESUME_LOCAL, store.manualDisconnectPlaybackAction)
+        assertEquals(PostDisconnectPlaybackAction.PAUSE_PLAYBACK, store.abnormalDisconnectPlaybackAction)
+        assertFalse(store.autoSwitchOnBluetoothHeadphones)
         assertEquals(PostDisconnectPlaybackAction.PAUSE_PLAYBACK, PostDisconnectPlaybackAction.fromId(null))
-        assertEquals(PostDisconnectPlaybackAction.PAUSE_PLAYBACK, PostDisconnectPlaybackAction.fromId("unknown"))
+        assertEquals(
+            PostDisconnectPlaybackAction.RESUME_LOCAL,
+            PostDisconnectPlaybackAction.fromId("unknown", default = PostDisconnectPlaybackAction.RESUME_LOCAL),
+        )
 
-        store.postDisconnectPlaybackAction = PostDisconnectPlaybackAction.RESUME_LOCAL
-        assertEquals(PostDisconnectPlaybackAction.RESUME_LOCAL, PrefsCastSettingsStore(app).postDisconnectPlaybackAction)
+        // 2) Legacy single key ("resume_local") fallback when new split keys are absent
+        rawPrefs.edit()
+            .putString(PrefsCastSettingsStore.KEY_POST_DISCONNECT_PLAYBACK_ACTION, "resume_local")
+            .commit()
+        assertEquals(PostDisconnectPlaybackAction.RESUME_LOCAL, store.manualDisconnectPlaybackAction)
+        assertEquals(PostDisconnectPlaybackAction.RESUME_LOCAL, store.abnormalDisconnectPlaybackAction)
 
-        store.postDisconnectPlaybackAction = PostDisconnectPlaybackAction.PAUSE_PLAYBACK
-        assertEquals(PostDisconnectPlaybackAction.PAUSE_PLAYBACK, PrefsCastSettingsStore(app).postDisconnectPlaybackAction)
+        // Overriding only manual preserves legacy fallback for abnormal
+        store.manualDisconnectPlaybackAction = PostDisconnectPlaybackAction.PAUSE_PLAYBACK
+        assertEquals(PostDisconnectPlaybackAction.PAUSE_PLAYBACK, PrefsCastSettingsStore(app).manualDisconnectPlaybackAction)
+        assertEquals(PostDisconnectPlaybackAction.RESUME_LOCAL, PrefsCastSettingsStore(app).abnormalDisconnectPlaybackAction)
+
+        // Overriding abnormal persists independently
+        store.abnormalDisconnectPlaybackAction = PostDisconnectPlaybackAction.PAUSE_PLAYBACK
+        assertEquals(PostDisconnectPlaybackAction.PAUSE_PLAYBACK, PrefsCastSettingsStore(app).abnormalDisconnectPlaybackAction)
+
+        // 3) Legacy single key ("pause_playback") fallback on clean prefs
+        rawPrefs.edit().clear().commit()
+        rawPrefs.edit()
+            .putString(PrefsCastSettingsStore.KEY_POST_DISCONNECT_PLAYBACK_ACTION, "pause_playback")
+            .commit()
+        assertEquals(PostDisconnectPlaybackAction.PAUSE_PLAYBACK, store.manualDisconnectPlaybackAction)
+        assertEquals(PostDisconnectPlaybackAction.PAUSE_PLAYBACK, store.abnormalDisconnectPlaybackAction)
+
+        // 4) Corrupted legacy key falls back safely to new split defaults
+        rawPrefs.edit().clear().commit()
+        rawPrefs.edit()
+            .putString(PrefsCastSettingsStore.KEY_POST_DISCONNECT_PLAYBACK_ACTION, "corrupted_value")
+            .commit()
+        assertEquals(PostDisconnectPlaybackAction.RESUME_LOCAL, store.manualDisconnectPlaybackAction)
+        assertEquals(PostDisconnectPlaybackAction.PAUSE_PLAYBACK, store.abnormalDisconnectPlaybackAction)
+
+        // 5) Bluetooth headphone auto-switch persists round-trip
+        store.autoSwitchOnBluetoothHeadphones = true
+        assertTrue(PrefsCastSettingsStore(app).autoSwitchOnBluetoothHeadphones)
+        store.autoSwitchOnBluetoothHeadphones = false
+        assertFalse(PrefsCastSettingsStore(app).autoSwitchOnBluetoothHeadphones)
     }
 
     @Test
@@ -195,7 +247,10 @@ class CastDisconnectPolicyAndTileTest {
     @Test
     fun allReceiversErrorAutoStop_pausePolicy_stopsCaptureReleasesMutePausesOnceSuppressesSilenceAndFiresHighImportanceAlert() {
         val app = RuntimeEnvironment.getApplication()
-        PrefsCastSettingsStore(app).postDisconnectPlaybackAction = PostDisconnectPlaybackAction.PAUSE_PLAYBACK
+        val store = PrefsCastSettingsStore(app)
+        // Fresh default for abnormal is PAUSE_PLAYBACK even when manual is RESUME_LOCAL
+        assertEquals(PostDisconnectPlaybackAction.RESUME_LOCAL, store.manualDisconnectPlaybackAction)
+        assertEquals(PostDisconnectPlaybackAction.PAUSE_PLAYBACK, store.abnormalDisconnectPlaybackAction)
         AppLocaleManager.saveSelectedLanguage(app, AppLanguage.ZH_CN)
 
         val controller = Robolectric.buildService(CastService::class.java).create()
@@ -271,7 +326,10 @@ class CastDisconnectPolicyAndTileTest {
     @Test
     fun allReceiversErrorAutoStop_resumeLocalPolicy_doesNotPauseMediaAndReportsLocalResume() {
         val app = RuntimeEnvironment.getApplication()
-        PrefsCastSettingsStore(app).postDisconnectPlaybackAction = PostDisconnectPlaybackAction.RESUME_LOCAL
+        val store = PrefsCastSettingsStore(app)
+        // Set manual=PAUSE_PLAYBACK and abnormal=RESUME_LOCAL to prove abnormal route ignores manual setting
+        store.manualDisconnectPlaybackAction = PostDisconnectPlaybackAction.PAUSE_PLAYBACK
+        store.abnormalDisconnectPlaybackAction = PostDisconnectPlaybackAction.RESUME_LOCAL
         AppLocaleManager.saveSelectedLanguage(app, AppLanguage.ZH_CN)
 
         val controller = Robolectric.buildService(CastService::class.java).create()
@@ -344,8 +402,32 @@ class CastDisconnectPolicyAndTileTest {
                 refreshControllersForTest(listOf(mediaController))
             }
 
-            // 1) Manual stop with PAUSE_PLAYBACK while playing -> dispatches explicit PAUSE once, NO disconnect alert
-            store.postDisconnectPlaybackAction = PostDisconnectPlaybackAction.PAUSE_PLAYBACK
+            // 0) Fresh defaults: manual stop defaults to RESUME_LOCAL (even while abnormal is PAUSE_PLAYBACK) -> does NOT pause media
+            assertEquals(PostDisconnectPlaybackAction.RESUME_LOCAL, store.manualDisconnectPlaybackAction)
+            assertEquals(PostDisconnectPlaybackAction.PAUSE_PLAYBACK, store.abnormalDisconnectPlaybackAction)
+            CastService.running.set(true)
+            CastService.source = "app"
+            CastService.activeScopeMode = CaptureScopeMode.SINGLE_APP
+            CastService.targetPackage = "com.example.music"
+            service.resetSessionCounters()
+            service.setSessionTrackerForTest(tracker)
+
+            service.onStartCommand(
+                Intent(service, CastService::class.java)
+                    .setAction(CastService.ACTION_STOP)
+                    .putExtra(CastService.EXTRA_STOP_SOURCE, CastService.STOP_SOURCE_MAIN_UI),
+                0,
+                0,
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(CastService.running.get())
+            assertTrue("Fresh default manual stop (RESUME_LOCAL) must not pause media", sentButtons.isEmpty())
+            assertTrue(sentTransport.isEmpty())
+
+            // 1) Manual stop with PAUSE_PLAYBACK (while abnormal is RESUME_LOCAL) while playing -> dispatches explicit PAUSE once, NO disconnect alert
+            tracker.refreshControllersForTest(listOf(mediaController))
+            store.manualDisconnectPlaybackAction = PostDisconnectPlaybackAction.PAUSE_PLAYBACK
+            store.abnormalDisconnectPlaybackAction = PostDisconnectPlaybackAction.RESUME_LOCAL
             CastService.running.set(true)
             CastService.source = "app"
             CastService.activeScopeMode = CaptureScopeMode.SINGLE_APP
@@ -391,12 +473,13 @@ class CastDisconnectPolicyAndTileTest {
             assertTrue(sentTransport.isEmpty())
             assertNull(nm.getNotification(CastService.ALERT_NOTIF_ID))
 
-            // 3) Manual stop with RESUME_LOCAL while playing -> does NOT pause playback, NO alert
+            // 3) Manual stop with RESUME_LOCAL (while abnormal is PAUSE_PLAYBACK) while playing -> does NOT pause playback, NO alert
             sentButtons.clear()
             sentTransport.clear()
             simulatedState = PlaybackState.STATE_PLAYING
             tracker.refreshControllersForTest(listOf(mediaController))
-            store.postDisconnectPlaybackAction = PostDisconnectPlaybackAction.RESUME_LOCAL
+            store.manualDisconnectPlaybackAction = PostDisconnectPlaybackAction.RESUME_LOCAL
+            store.abnormalDisconnectPlaybackAction = PostDisconnectPlaybackAction.PAUSE_PLAYBACK
             CastService.running.set(true)
             CastService.source = "app"
             CastService.targetPackage = "com.example.music"
@@ -416,7 +499,7 @@ class CastDisconnectPolicyAndTileTest {
             assertNull(nm.getNotification(CastService.ALERT_NOTIF_ID))
 
             // 4) Internal silence-recovery reconnect (EXTRA_SKIP_POST_DISCONNECT_PAUSE=true) -> skips pause even under PAUSE_PLAYBACK
-            store.postDisconnectPlaybackAction = PostDisconnectPlaybackAction.PAUSE_PLAYBACK
+            store.manualDisconnectPlaybackAction = PostDisconnectPlaybackAction.PAUSE_PLAYBACK
             CastService.running.set(true)
             CastService.source = "app"
             CastService.targetPackage = "com.example.music"
@@ -595,5 +678,208 @@ class CastDisconnectPolicyAndTileTest {
         assertEquals(4, refreshCount)
 
         controller.destroy()
+    }
+
+    @Test
+    fun bluetoothAutoSwitchTracker_filtersDeviceTypesIgnoresPreExistingAndAllowsReconnect() {
+        val api34Tracker = BluetoothAudioDeviceCompat.AutoSwitchTracker(sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+
+        // Accepted sink types on API 34
+        assertTrue(BluetoothAudioDeviceCompat.isBluetoothMediaOutputType(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, 34))
+        assertTrue(BluetoothAudioDeviceCompat.isBluetoothMediaOutputType(AudioDeviceInfo.TYPE_HEARING_AID, 34))
+        assertTrue(BluetoothAudioDeviceCompat.isBluetoothMediaOutputType(AudioDeviceInfo.TYPE_BLE_HEADSET, 34))
+        assertTrue(BluetoothAudioDeviceCompat.isBluetoothMediaOutputType(AudioDeviceInfo.TYPE_BLE_SPEAKER, 34))
+
+        // API 29 guard: A2DP & HEARING_AID accepted, API 31 BLE types not matched
+        assertTrue(BluetoothAudioDeviceCompat.isBluetoothMediaOutputType(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, 29))
+        assertTrue(BluetoothAudioDeviceCompat.isBluetoothMediaOutputType(AudioDeviceInfo.TYPE_HEARING_AID, 29))
+        assertFalse(BluetoothAudioDeviceCompat.isBluetoothMediaOutputType(AudioDeviceInfo.TYPE_BLE_HEADSET, 29))
+        assertFalse(BluetoothAudioDeviceCompat.isBluetoothMediaOutputType(AudioDeviceInfo.TYPE_BLE_SPEAKER, 29))
+
+        // Excluded types: SCO (call-only / smartwatch), wired, USB, built-in
+        val excludedTypes = listOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_USB_DEVICE,
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+        )
+        for (type in excludedTypes) {
+            assertFalse("Type $type must be excluded", BluetoothAudioDeviceCompat.isBluetoothMediaOutputType(type, 34))
+        }
+
+        // Non-sink (microphone/source) Bluetooth device must be rejected
+        assertFalse(
+            api34Tracker.isEligibleBluetoothMediaOutput(
+                BluetoothAudioDeviceCompat.AudioDeviceSnapshot(
+                    id = 99,
+                    type = AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                    isSink = false,
+                ),
+            ),
+        )
+
+        // Pre-existing BT headphone present at seed time -> initial callback must NOT trigger
+        val preExisting = BluetoothAudioDeviceCompat.AudioDeviceSnapshot(
+            id = 10,
+            type = AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            isSink = true,
+        )
+        api34Tracker.seedInitialDevices(listOf(preExisting))
+        assertNull(
+            "Initial callback echoing pre-existing headphones must be ignored",
+            api34Tracker.onDevicesAdded(listOf(preExisting), isCasting = true, toggleEnabled = true),
+        )
+
+        // Without explicit seed, first onDevicesAdded callback acts as initial baseline and is ignored
+        val unseededTracker = BluetoothAudioDeviceCompat.AutoSwitchTracker(sdkInt = 34)
+        assertNull(
+            "Unseeded initial registration snapshot must be ignored",
+            unseededTracker.onDevicesAdded(listOf(preExisting), isCasting = true, toggleEnabled = true),
+        )
+
+        // Toggle OFF or not casting must ignore newly added devices (while still recording them as known)
+        val newBle = BluetoothAudioDeviceCompat.AudioDeviceSnapshot(
+            id = 20,
+            type = AudioDeviceInfo.TYPE_BLE_HEADSET,
+            isSink = true,
+        )
+        assertNull(api34Tracker.onDevicesAdded(listOf(newBle), isCasting = false, toggleEnabled = true))
+        assertNull(api34Tracker.onDevicesAdded(listOf(newBle), isCasting = true, toggleEnabled = false))
+
+        // After disconnect (onDevicesRemoved) and reconnect while casting + toggle ON -> triggers!
+        api34Tracker.onDevicesRemoved(listOf(preExisting))
+        val triggered = api34Tracker.onDevicesAdded(listOf(preExisting), isCasting = true, toggleEnabled = true)
+        assertEquals(preExisting, triggered)
+    }
+
+    @Test
+    fun castService_bluetoothAutoSwitch_forcesResumeOverridesPausePoliciesAndSuppressesAlerts() {
+        val app = RuntimeEnvironment.getApplication()
+        val store = PrefsCastSettingsStore(app)
+        // Set BOTH disconnect policies to PAUSE_PLAYBACK to prove BT auto-switch overrides them and NEVER pauses
+        store.manualDisconnectPlaybackAction = PostDisconnectPlaybackAction.PAUSE_PLAYBACK
+        store.abnormalDisconnectPlaybackAction = PostDisconnectPlaybackAction.PAUSE_PLAYBACK
+        store.autoSwitchOnBluetoothHeadphones = true
+
+        val controller = Robolectric.buildService(CastService::class.java).create()
+        val service = controller.get()
+        val fakeBackend = CountingCaptureBackend()
+
+        CastService.running.set(true)
+        CastService.source = "app"
+        CastService.paused = false
+        CastService.activeEngineMode = CaptureEngineMode.WIRELESS_DEBUG
+        CastService.activeScopeMode = CaptureScopeMode.SINGLE_APP
+        CastService.targetPackage = "com.example.radio"
+        CastService.targetLabel = "ExampleRadio"
+        CastService.setActiveReceiverIps(listOf("192.0.2.10"))
+        service.resetSessionCounters()
+        service.setCaptureBackendForTest(fakeBackend, uid = 10042, keepLocalOutput = false)
+
+        var pauseCalls = 0
+        var tileRefreshes = 0
+        service.pauseActiveAudioSourceOverrideForTest = {
+            pauseCalls++
+            true
+        }
+        service.requestTileRefreshOverrideForTest = { tileRefreshes++ }
+
+        val preExistingHeadphones = BluetoothAudioDeviceCompat.AudioDeviceSnapshot(
+            id = 101,
+            type = AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            isSink = true,
+        )
+        service.seedBluetoothAutoSwitchDevices(listOf(preExistingHeadphones))
+
+        // 1) Initial callback echoing pre-existing BT headphones -> ignored, cast keeps running
+        assertFalse(service.handleAudioDevicesAddedForBluetoothAutoSwitch(listOf(preExistingHeadphones)))
+        assertTrue(CastService.running.get())
+
+        // 2) Newly added SCO smartwatch, wired headset, USB headset, and non-sink BT -> ignored
+        val ignoredDevices = listOf(
+            BluetoothAudioDeviceCompat.AudioDeviceSnapshot(102, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, isSink = true),
+            BluetoothAudioDeviceCompat.AudioDeviceSnapshot(103, AudioDeviceInfo.TYPE_WIRED_HEADSET, isSink = true),
+            BluetoothAudioDeviceCompat.AudioDeviceSnapshot(104, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, isSink = true),
+            BluetoothAudioDeviceCompat.AudioDeviceSnapshot(105, AudioDeviceInfo.TYPE_USB_HEADSET, isSink = true),
+            BluetoothAudioDeviceCompat.AudioDeviceSnapshot(106, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, isSink = false),
+        )
+        assertFalse(service.handleAudioDevicesAddedForBluetoothAutoSwitch(ignoredDevices))
+        assertTrue(CastService.running.get())
+
+        // 3) Newly connected Bluetooth A2DP headphones -> stops cast, releases mute, NEVER pauses, NO disconnect alert
+        val newlyConnectedA2dp = BluetoothAudioDeviceCompat.AudioDeviceSnapshot(
+            id = 201,
+            type = AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            isSink = true,
+        )
+        assertTrue(service.handleAudioDevicesAddedForBluetoothAutoSwitch(listOf(newlyConnectedA2dp)))
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse("CastService must stop when new BT media headphones connect", CastService.running.get())
+        assertEquals("Capture backend must stop immediately to release loopback/local mute", 1, fakeBackend.stopCount.get())
+        assertEquals("BT auto-switch MUST override PAUSE_PLAYBACK and NEVER pause playback", 0, pauseCalls)
+        assertTrue("QS tile refresh must be requested on BT auto-switch stop", tileRefreshes >= 1)
+        assertEquals("BT auto-switch must not set failure message", "", CastService.lastFailMessage)
+        assertFalse("Silence recovery must remain inactive", CastService.silenceRecoveryState.active)
+
+        val nm = shadowOf(service.getSystemService(NotificationManager::class.java))
+        assertNull("BT auto-switch must NEVER post abnormal disconnect alert", nm.getNotification(CastService.ALERT_NOTIF_ID))
+
+        controller.destroy()
+    }
+
+    @Test
+    fun castService_bluetoothAutoSwitch_toggleOffIgnoresNewlyConnectedBluetoothHeadphones() {
+        val app = RuntimeEnvironment.getApplication()
+        val store = PrefsCastSettingsStore(app)
+        assertFalse("BT auto-switch must default to OFF", store.autoSwitchOnBluetoothHeadphones)
+
+        val controller = Robolectric.buildService(CastService::class.java).create()
+        val service = controller.get()
+        val fakeBackend = CountingCaptureBackend()
+
+        CastService.running.set(true)
+        CastService.source = "app"
+        CastService.activeScopeMode = CaptureScopeMode.SINGLE_APP
+        CastService.targetPackage = "com.example.radio"
+        service.resetSessionCounters()
+        service.setCaptureBackendForTest(fakeBackend, uid = 10042, keepLocalOutput = false)
+        service.seedBluetoothAutoSwitchDevices(emptyList())
+
+        val newA2dp = BluetoothAudioDeviceCompat.AudioDeviceSnapshot(
+            id = 301,
+            type = AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            isSink = true,
+        )
+        assertFalse(service.handleAudioDevicesAddedForBluetoothAutoSwitch(listOf(newA2dp)))
+        assertTrue("Cast must remain running when BT auto-switch toggle is OFF", CastService.running.get())
+        assertEquals(0, fakeBackend.stopCount.get())
+
+        controller.destroy()
+    }
+
+    @Test
+    fun issue178_trilingualSettingsStringsAreDistinctAcrossZhEnJa() {
+        val app = RuntimeEnvironment.getApplication()
+        val keys = listOf(
+            R.string.settings_manual_disconnect_title,
+            R.string.settings_manual_disconnect_sub,
+            R.string.settings_abnormal_disconnect_title,
+            R.string.settings_abnormal_disconnect_sub,
+            R.string.settings_bt_headphones_autoswitch_title,
+            R.string.settings_bt_headphones_autoswitch_sub,
+        )
+        for (resId in keys) {
+            val values = mutableSetOf<String>()
+            for (lang in listOf(AppLanguage.ZH_CN, AppLanguage.EN, AppLanguage.JA)) {
+                AppLocaleManager.saveSelectedLanguage(app, lang)
+                val text = AppLocaleManager.localizedContext(app).getString(resId)
+                assertTrue("String resource $resId must not be blank in $lang", text.isNotBlank())
+                values += text
+            }
+            assertEquals("Expected 3 distinct trilingual strings for resId=$resId", 3, values.size)
+        }
     }
 }

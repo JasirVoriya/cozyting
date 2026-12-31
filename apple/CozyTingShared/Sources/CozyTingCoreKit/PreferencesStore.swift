@@ -97,15 +97,27 @@ public enum SourceMode: String, Codable, Sendable, Equatable {
 }
 
 /// Post-disconnect playback policy (1:1 Android parity).
-/// - `pausePlayback` (default): pause active media playback after manual stop or all-receiver error auto-stop.
-/// - `resumeLocal`: only stop casting and release Process Tap mute so audio continues on this Mac.
+/// Split into two independent preferences:
+/// - Manual disconnect (`manual_disconnect_playback_action`): defaults to `.resumeLocal`.
+/// - Abnormal all-receivers error disconnect (`abnormal_disconnect_playback_action`): defaults to `.pausePlayback`.
+///
+/// Actions:
+/// - `pausePlayback`: pause active media playback after stopping cast.
+/// - `resumeLocal`: only stop casting and release local mute so audio continues on this device.
 public enum PostDisconnectPlaybackAction: String, Codable, Sendable, Equatable, CaseIterable {
     case pausePlayback = "pause_playback"
     case resumeLocal = "resume_local"
 
-    public static func from(id raw: String?) -> PostDisconnectPlaybackAction {
+    public static func parse(id raw: String?) -> PostDisconnectPlaybackAction? {
         let norm = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
-        return PostDisconnectPlaybackAction(rawValue: norm) ?? .pausePlayback
+        return PostDisconnectPlaybackAction(rawValue: norm)
+    }
+
+    public static func from(
+        id raw: String?,
+        default defaultAction: PostDisconnectPlaybackAction = .pausePlayback
+    ) -> PostDisconnectPlaybackAction {
+        parse(id: raw) ?? defaultAction
     }
 }
 
@@ -144,6 +156,9 @@ public final class PreferencesStore: @unchecked Sendable {
         public static let autoDetectAudioSource = "auto_detect_audio_source"
         public static let autoConnectLastSpeakers = "auto_connect_last_speakers"
         public static let postDisconnectPlaybackAction = "post_disconnect_playback_action"
+        public static let manualDisconnectPlaybackAction = "manual_disconnect_playback_action"
+        public static let abnormalDisconnectPlaybackAction = "abnormal_disconnect_playback_action"
+        public static let autoSwitchOnBluetoothHeadphones = "auto_switch_on_bluetooth_headphones"
         public static let volumeGuardEnabled = "volume_guard_enabled"
         public static let volumeGuardSafeLimit = "volume_guard_safe_limit"
         public static let showAllDiscovered = "show_all_discovered"
@@ -263,16 +278,67 @@ public final class PreferencesStore: @unchecked Sendable {
         }
     }
 
-    /// Playback policy after manual disconnect or all-receivers error auto-stop (defaults to `.pausePlayback`).
-    public var postDisconnectPlaybackAction: PostDisconnectPlaybackAction {
+    /// Playback policy after manual disconnect (defaults to `.resumeLocal`).
+    /// Falls back to legacy `post_disconnect_playback_action` when the new key has not been written yet.
+    public var manualDisconnectPlaybackAction: PostDisconnectPlaybackAction {
         get {
             lock.withLock {
-                PostDisconnectPlaybackAction.from(id: defaults.string(forKey: Keys.postDisconnectPlaybackAction))
+                if let explicit = PostDisconnectPlaybackAction.parse(
+                    id: defaults.string(forKey: Keys.manualDisconnectPlaybackAction)
+                ) {
+                    return explicit
+                }
+                if let legacy = PostDisconnectPlaybackAction.parse(
+                    id: defaults.string(forKey: Keys.postDisconnectPlaybackAction)
+                ) {
+                    return legacy
+                }
+                return .resumeLocal
             }
         }
         set {
             lock.withLock {
-                defaults.set(newValue.rawValue, forKey: Keys.postDisconnectPlaybackAction)
+                defaults.set(newValue.rawValue, forKey: Keys.manualDisconnectPlaybackAction)
+            }
+        }
+    }
+
+    /// Playback policy after all-receivers error auto-stop (defaults to `.pausePlayback`).
+    /// Falls back to legacy `post_disconnect_playback_action` when the new key has not been written yet.
+    public var abnormalDisconnectPlaybackAction: PostDisconnectPlaybackAction {
+        get {
+            lock.withLock {
+                if let explicit = PostDisconnectPlaybackAction.parse(
+                    id: defaults.string(forKey: Keys.abnormalDisconnectPlaybackAction)
+                ) {
+                    return explicit
+                }
+                if let legacy = PostDisconnectPlaybackAction.parse(
+                    id: defaults.string(forKey: Keys.postDisconnectPlaybackAction)
+                ) {
+                    return legacy
+                }
+                return .pausePlayback
+            }
+        }
+        set {
+            lock.withLock {
+                defaults.set(newValue.rawValue, forKey: Keys.abnormalDisconnectPlaybackAction)
+            }
+        }
+    }
+
+    /// Opt-in auto-switch back to local playback when Bluetooth headphones connect during casting
+    /// (1:1 Android preference key parity; strictly `false` by default).
+    public var autoSwitchOnBluetoothHeadphones: Bool {
+        get {
+            lock.withLock {
+                defaults.object(forKey: Keys.autoSwitchOnBluetoothHeadphones) as? Bool ?? false
+            }
+        }
+        set {
+            lock.withLock {
+                defaults.set(newValue, forKey: Keys.autoSwitchOnBluetoothHeadphones)
             }
         }
     }

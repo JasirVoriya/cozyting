@@ -25,6 +25,7 @@ object CastStopDiagnostics {
     const val TRIGGER_HOT_SWITCH_FAILED = "hot_switch_failed"
     const val TRIGGER_CAPTURE_FATAL_ERROR = "capture_fatal_error"
     const val TRIGGER_ALL_RECEIVERS_ERROR = "all_receivers_error"
+    const val TRIGGER_BLUETOOTH_HEADPHONES_CONNECTED = "bluetooth_headphones_connected"
 
     private val KNOWN_ACTION_STOP_SOURCES = setOf(
         SOURCE_MAIN_UI,

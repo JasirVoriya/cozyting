@@ -44,7 +44,12 @@ enum class ThemeMode(val id: String, val labelZh: String, val labelRes: Int) {
 
 /**
  * 断连或手动停止投送后的音源播放行为（跨端 1:1 对齐 Apple `PostDisconnectPlaybackAction`）。
- * - [PAUSE_PLAYBACK]（默认）：停止投送并向当前活跃且正在播放的音源下发一次显式 PAUSE，防止夜间/公共场合外放社死；
+ * 拆分为两项独立偏好：
+ * - 手动断开连接（`manual_disconnect_playback_action`）：默认 [RESUME_LOCAL]（切回本机继续播放）；
+ * - 连接异常自动停投（`abnormal_disconnect_playback_action`）：默认 [PAUSE_PLAYBACK]（暂停播放，防夜间/公共场合外放）。
+ *
+ * 行为定义：
+ * - [PAUSE_PLAYBACK]：停止投送并向当前活跃且正在播放的音源下发一次显式 PAUSE；
  * - [RESUME_LOCAL]：仅停止投送并释放本机静音/环回，让手机扬声器或已连接的蓝牙耳机直接继续出声。
  */
 enum class PostDisconnectPlaybackAction(val id: String, val labelRes: Int) {
@@ -55,8 +60,13 @@ enum class PostDisconnectPlaybackAction(val id: String, val labelRes: Int) {
     fun label(context: Context): String = context.getString(labelRes)
 
     companion object {
-        fun fromId(raw: String?): PostDisconnectPlaybackAction =
-            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: PAUSE_PLAYBACK
+        fun parseOrNull(raw: String?): PostDisconnectPlaybackAction? =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) }
+
+        fun fromId(
+            raw: String?,
+            default: PostDisconnectPlaybackAction = PAUSE_PLAYBACK,
+        ): PostDisconnectPlaybackAction = parseOrNull(raw) ?: default
     }
 }
 
@@ -84,12 +94,30 @@ class PrefsCastSettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_CONNECT_LAST_SPEAKERS, false)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_CONNECT_LAST_SPEAKERS, value).apply()
 
-    /** 手动停投或全员异常自动停投后的音源行为（默认暂停播放，可选切回本机继续播放）。 */
-    var postDisconnectPlaybackAction: PostDisconnectPlaybackAction
-        get() = PostDisconnectPlaybackAction.fromId(
-            prefs.getString(KEY_POST_DISCONNECT_PLAYBACK_ACTION, PostDisconnectPlaybackAction.PAUSE_PLAYBACK.id),
-        )
-        set(value) = prefs.edit().putString(KEY_POST_DISCONNECT_PLAYBACK_ACTION, value.id).apply()
+    /**
+     * 手动断开连接后的音源行为（默认切回本机播放）。
+     * 兼容老版本单一键 `post_disconnect_playback_action`：新键未设置时若存在合法旧键则沿用旧值。
+     */
+    var manualDisconnectPlaybackAction: PostDisconnectPlaybackAction
+        get() = PostDisconnectPlaybackAction.parseOrNull(prefs.getString(KEY_MANUAL_DISCONNECT_PLAYBACK_ACTION, null))
+            ?: PostDisconnectPlaybackAction.parseOrNull(prefs.getString(KEY_POST_DISCONNECT_PLAYBACK_ACTION, null))
+            ?: PostDisconnectPlaybackAction.RESUME_LOCAL
+        set(value) = prefs.edit().putString(KEY_MANUAL_DISCONNECT_PLAYBACK_ACTION, value.id).apply()
+
+    /**
+     * 全员连接异常自动停投后的音源行为（默认暂停播放，防夜间/公共场合外放）。
+     * 兼容老版本单一键 `post_disconnect_playback_action`：新键未设置时若存在合法旧键则沿用旧值。
+     */
+    var abnormalDisconnectPlaybackAction: PostDisconnectPlaybackAction
+        get() = PostDisconnectPlaybackAction.parseOrNull(prefs.getString(KEY_ABNORMAL_DISCONNECT_PLAYBACK_ACTION, null))
+            ?: PostDisconnectPlaybackAction.parseOrNull(prefs.getString(KEY_POST_DISCONNECT_PLAYBACK_ACTION, null))
+            ?: PostDisconnectPlaybackAction.PAUSE_PLAYBACK
+        set(value) = prefs.edit().putString(KEY_ABNORMAL_DISCONNECT_PLAYBACK_ACTION, value.id).apply()
+
+    /** 投送期间新接入蓝牙媒体耳机时自动切回本机/耳机播放（严格默认关闭）。 */
+    var autoSwitchOnBluetoothHeadphones: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_SWITCH_ON_BLUETOOTH_HEADPHONES, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_SWITCH_ON_BLUETOOTH_HEADPHONES, value).apply()
 
     /** 是否开启高音量保护（默认开启：从安全区跨过上限时弹窗二次确认）。 */
     var volumeGuardEnabled: Boolean
@@ -282,13 +310,16 @@ class PrefsCastSettingsStore(context: Context) {
         set(value) = prefs.edit().putString(KEY_APP_LANGUAGE, value.id).apply()
 
     companion object {
-        private const val PREFS = "cozyting_ui_settings"
+        internal const val PREFS = "cozyting_ui_settings"
         private const val KEY_THEME = "theme_mode"
         private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_KEEP_LOCAL = "keep_local_output"
         private const val KEY_AUTO_DETECT_SOURCE = "auto_detect_audio_source"
         private const val KEY_AUTO_CONNECT_LAST_SPEAKERS = "auto_connect_last_speakers"
-        private const val KEY_POST_DISCONNECT_PLAYBACK_ACTION = "post_disconnect_playback_action"
+        internal const val KEY_POST_DISCONNECT_PLAYBACK_ACTION = "post_disconnect_playback_action"
+        internal const val KEY_MANUAL_DISCONNECT_PLAYBACK_ACTION = "manual_disconnect_playback_action"
+        internal const val KEY_ABNORMAL_DISCONNECT_PLAYBACK_ACTION = "abnormal_disconnect_playback_action"
+        internal const val KEY_AUTO_SWITCH_ON_BLUETOOTH_HEADPHONES = "auto_switch_on_bluetooth_headphones"
         private const val KEY_VOLUME_GUARD_ENABLED = "volume_guard_enabled"
         private const val KEY_VOLUME_GUARD_SAFE_LIMIT = "volume_guard_safe_limit"
         private const val KEY_SHOW_ALL = "show_all_discovered"

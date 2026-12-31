@@ -84,7 +84,8 @@ public final class CastCoordinator {
     public private(set) var favoriteSources: [FavoriteAudioSource] = []
     public private(set) var autoDetectAudioSource: Bool = true
     public private(set) var autoConnectLastSpeakers: Bool = false
-    public private(set) var postDisconnectPlaybackAction: PostDisconnectPlaybackAction = .pausePlayback
+    public private(set) var manualDisconnectPlaybackAction: PostDisconnectPlaybackAction = .resumeLocal
+    public private(set) var abnormalDisconnectPlaybackAction: PostDisconnectPlaybackAction = .pausePlayback
     public private(set) var hardwareVolumeKeysEnabled: Bool = false
     public private(set) var isMasterMuted: Bool = false
     public private(set) var lastSourceSwitchWasAuto: Bool = false
@@ -160,7 +161,8 @@ public final class CastCoordinator {
         self.lastSelectedSpeakerIds = preferences.loadLastSelectedSpeakerIds()
         self.autoDetectAudioSource = preferences.autoDetectAudioSource
         self.autoConnectLastSpeakers = preferences.autoConnectLastSpeakers
-        self.postDisconnectPlaybackAction = preferences.postDisconnectPlaybackAction
+        self.manualDisconnectPlaybackAction = preferences.manualDisconnectPlaybackAction
+        self.abnormalDisconnectPlaybackAction = preferences.abnormalDisconnectPlaybackAction
         self.hardwareVolumeKeysEnabled = preferences.hardwareVolumeKeysEnabled
         self.castSuccessCount = preferences.castSuccessCount
         self.qqGroupNudgeDismissed = preferences.qqGroupNudgeDismissed
@@ -689,9 +691,14 @@ public final class CastCoordinator {
         preferences.autoConnectLastSpeakers = enabled
     }
 
-    public func setPostDisconnectPlaybackAction(_ action: PostDisconnectPlaybackAction) {
-        postDisconnectPlaybackAction = action
-        preferences.postDisconnectPlaybackAction = action
+    public func setManualDisconnectPlaybackAction(_ action: PostDisconnectPlaybackAction) {
+        manualDisconnectPlaybackAction = action
+        preferences.manualDisconnectPlaybackAction = action
+    }
+
+    public func setAbnormalDisconnectPlaybackAction(_ action: PostDisconnectPlaybackAction) {
+        abnormalDisconnectPlaybackAction = action
+        preferences.abnormalDisconnectPlaybackAction = action
     }
 
     public func addFavoriteSource(bundleIdentifier: String) {
@@ -1204,11 +1211,17 @@ public final class CastCoordinator {
         logManager.runtimeLogger.flush()
     }
 
+    private enum DisconnectPolicyMode: String {
+        case none
+        case manual
+        case abnormal
+    }
+
     private func stopCastIfCurrent(
         generation expectedGeneration: UInt64,
         engine: CozyTingEngine,
         preservingError: CastErrorNotice?,
-        applyPostDisconnectPolicy: Bool = false
+        policyMode: DisconnectPolicyMode = .none
     ) async {
         await enqueueTransition { [weak self] in
             guard let self,
@@ -1218,29 +1231,34 @@ public final class CastCoordinator {
             }
             await self.stopCastInternal(
                 preservingError: preservingError,
-                applyPostDisconnectPolicy: applyPostDisconnectPolicy
+                policyMode: policyMode
             )
         }
     }
 
     private func stopCastInternal(
         preservingError: CastErrorNotice? = nil,
-        applyPostDisconnectPolicy: Bool = false
+        policyMode: DisconnectPolicyMode = .none
     ) async {
-        let shouldApplyPause = applyPostDisconnectPolicy
-            && isCasting
-            && sourceMode == .app
-            && postDisconnectPlaybackAction == .pausePlayback
-        let sourceSnapshot = activeSource
-        if shouldApplyPause {
-            let pausedSource = nowPlayingBridge.pauseIfPlaying(source: sourceSnapshot)
-            logManager.castOpsLogger.record(
-                "POST_DISCONNECT_POLICY policy=\(postDisconnectPlaybackAction.rawValue) sourcePaused=\(pausedSource)"
-            )
-        } else if applyPostDisconnectPolicy && isCasting {
-            logManager.castOpsLogger.record(
-                "POST_DISCONNECT_POLICY policy=\(postDisconnectPlaybackAction.rawValue) action=resume_local"
-            )
+        if isCasting && sourceMode == .app {
+            let resolvedPolicy: PostDisconnectPlaybackAction? = switch policyMode {
+            case .none: nil
+            case .manual: manualDisconnectPlaybackAction
+            case .abnormal: abnormalDisconnectPlaybackAction
+            }
+            if let policy = resolvedPolicy {
+                if policy == .pausePlayback {
+                    let sourceSnapshot = activeSource
+                    let pausedSource = nowPlayingBridge.pauseIfPlaying(source: sourceSnapshot)
+                    logManager.castOpsLogger.record(
+                        "POST_DISCONNECT_POLICY mode=\(policyMode.rawValue) policy=\(policy.rawValue) sourcePaused=\(pausedSource)"
+                    )
+                } else {
+                    logManager.castOpsLogger.record(
+                        "POST_DISCONNECT_POLICY mode=\(policyMode.rawValue) policy=\(policy.rawValue) action=resume_local"
+                    )
+                }
+            }
         }
 
         sessionGeneration &+= 1
@@ -1295,7 +1313,7 @@ public final class CastCoordinator {
             switch effect {
             case .stopCastToThisDevice:
                 autoConnectController.onManualLocalPlaybackStop()
-                await stopCastInternal(applyPostDisconnectPolicy: true)
+                await stopCastInternal(policyMode: .manual)
             case .startCast(let speakerIds):
                 await startCastSessionInternal(speakerIds: speakerIds)
             case .addSpeaker(let id):
@@ -1569,7 +1587,7 @@ public final class CastCoordinator {
                         )
                         if aggregate.shouldAutoStopOnAllError {
                             let pauseSelected = self.sourceMode == .app
-                                && self.postDisconnectPlaybackAction == .pausePlayback
+                                && self.abnormalDisconnectPlaybackAction == .pausePlayback
                             let noticeKey: L10nKey = pauseSelected
                                 ? .errAllReceiversDisconnectedPaused
                                 : .errAllReceiversDisconnectedLocal
@@ -1578,13 +1596,13 @@ public final class CastCoordinator {
                                 action: .none
                             )
                             self.logManager.castOpsLogger.record(
-                                "CAST auto_stop_all_receivers_error errors=\(aggregate.errorCount)/\(aggregate.totalCount) policy=\(self.postDisconnectPlaybackAction.rawValue)"
+                                "CAST auto_stop_all_receivers_error errors=\(aggregate.errorCount)/\(aggregate.totalCount) policy=\(self.abnormalDisconnectPlaybackAction.rawValue)"
                             )
                             await self.stopCastIfCurrent(
                                 generation: generation,
                                 engine: engine,
                                 preservingError: notice,
-                                applyPostDisconnectPolicy: true
+                                policyMode: .abnormal
                             )
                             return
                         }

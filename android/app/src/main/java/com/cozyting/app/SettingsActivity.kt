@@ -392,9 +392,13 @@ class SettingsActivity : Activity() {
         )
         castCard.addView(spacer(10))
 
+        val disconnectActions = listOf(
+            PostDisconnectPlaybackAction.PAUSE_PLAYBACK,
+            PostDisconnectPlaybackAction.RESUME_LOCAL,
+        )
         castCard.addView(
             TextView(this).apply {
-                text = getString(R.string.settings_post_disconnect_title)
+                text = getString(R.string.settings_manual_disconnect_title)
                 textSize = 13.5f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(palette.textPrimary)
@@ -403,25 +407,68 @@ class SettingsActivity : Activity() {
         )
         castCard.addView(
             TextView(this).apply {
-                text = getString(R.string.settings_post_disconnect_sub)
+                text = getString(R.string.settings_manual_disconnect_sub)
                 textSize = 11.5f
                 setTextColor(palette.textSecondary)
                 setPadding(dp(2), 0, dp(2), dp(8))
             },
         )
-        val disconnectActions = listOf(
-            PostDisconnectPlaybackAction.PAUSE_PLAYBACK,
-            PostDisconnectPlaybackAction.RESUME_LOCAL,
-        )
-        val disconnectActionIdx = disconnectActions.indexOf(settingsStore.postDisconnectPlaybackAction).coerceAtLeast(0)
+        val manualDisconnectIdx = disconnectActions
+            .indexOf(settingsStore.manualDisconnectPlaybackAction)
+            .coerceAtLeast(0)
         castCard.addView(
             UiComponents.segmentedControl(
                 context = this,
                 palette = palette,
                 labels = disconnectActions.map { it.label(this) },
-                initialIndex = disconnectActionIdx,
+                initialIndex = manualDisconnectIdx,
             ) { idx ->
-                settingsStore.postDisconnectPlaybackAction = disconnectActions[idx]
+                settingsStore.manualDisconnectPlaybackAction = disconnectActions[idx]
+            },
+        )
+        castCard.addView(spacer(10))
+
+        castCard.addView(
+            TextView(this).apply {
+                text = getString(R.string.settings_abnormal_disconnect_title)
+                textSize = 13.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(palette.textPrimary)
+                setPadding(dp(2), 0, 0, dp(3))
+            },
+        )
+        castCard.addView(
+            TextView(this).apply {
+                text = getString(R.string.settings_abnormal_disconnect_sub)
+                textSize = 11.5f
+                setTextColor(palette.textSecondary)
+                setPadding(dp(2), 0, dp(2), dp(8))
+            },
+        )
+        val abnormalDisconnectIdx = disconnectActions
+            .indexOf(settingsStore.abnormalDisconnectPlaybackAction)
+            .coerceAtLeast(0)
+        castCard.addView(
+            UiComponents.segmentedControl(
+                context = this,
+                palette = palette,
+                labels = disconnectActions.map { it.label(this) },
+                initialIndex = abnormalDisconnectIdx,
+            ) { idx ->
+                settingsStore.abnormalDisconnectPlaybackAction = disconnectActions[idx]
+            },
+        )
+        castCard.addView(spacer(10))
+
+        castCard.addView(
+            UiComponents.switchRow(
+                context = this,
+                palette = palette,
+                title = getString(R.string.settings_bt_headphones_autoswitch_title),
+                subtitle = getString(R.string.settings_bt_headphones_autoswitch_sub),
+                initialChecked = settingsStore.autoSwitchOnBluetoothHeadphones,
+            ) { checked ->
+                settingsStore.autoSwitchOnBluetoothHeadphones = checked
             },
         )
         castCard.addView(spacer(10))

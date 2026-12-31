@@ -119,8 +119,10 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case settingsAutoDetectSub
     case settingsAutoConnectLastTitle
     case settingsAutoConnectLastSub
-    case settingsPostDisconnectTitle
-    case settingsPostDisconnectSub
+    case settingsManualDisconnectTitle
+    case settingsManualDisconnectSub
+    case settingsAbnormalDisconnectTitle
+    case settingsAbnormalDisconnectSub
     case settingsPostDisconnectPause
     case settingsPostDisconnectResumeLocal
     case settingsHwVolKeysTitle
@@ -454,8 +456,10 @@ public enum CozyTingL10n {
         .settingsAutoDetectSub: "仅从常用音源白名单内开启自动识别的 App 跟随，过滤系统提示音",
         .settingsAutoConnectLastTitle: "打开时自动连接上次音箱",
         .settingsAutoConnectLastSub: "默认关闭。打开面板且待机、上次音箱可用、音源应用正在运行时自动恢复；主动切回本机播放后不会反复重连",
-        .settingsPostDisconnectTitle: "断连后音源行为",
-        .settingsPostDisconnectSub: "手动停投或音箱全部连接异常自动收口后，暂停当前音乐或直接切回 Mac 扬声器/耳机出声",
+        .settingsManualDisconnectTitle: "手动断开连接后",
+        .settingsManualDisconnectSub: "主动切回本机或停止投送后的音源行为（默认切回本机播放）",
+        .settingsAbnormalDisconnectTitle: "连接异常自动停投后",
+        .settingsAbnormalDisconnectSub: "全部音箱断连熔断自动收口后的音源行为（默认暂停播放，防夜间/公共场合外放）",
         .settingsPostDisconnectPause: "暂停播放",
         .settingsPostDisconnectResumeLocal: "切回本机播放",
         .settingsHwVolKeysTitle: "接管硬件音量键（F11 / F12）",
@@ -738,8 +742,10 @@ public enum CozyTingL10n {
         .settingsAutoDetectSub: "Follows whitelisted Favorite apps outputting audio; filters short chimes",
         .settingsAutoConnectLastTitle: "Auto-Connect Last Speaker on Open",
         .settingsAutoConnectLastSub: "Off by default. Restores your last speaker group when opening the panel while idle, targets are available, and the source app is running; never reconnects after switching back to This Mac",
-        .settingsPostDisconnectTitle: "After Disconnecting",
-        .settingsPostDisconnectSub: "After manual stop or all-speaker error auto-stop, pause active playback or resume on this Mac",
+        .settingsManualDisconnectTitle: "After Manual Disconnect",
+        .settingsManualDisconnectSub: "Playback action when you stop casting manually (defaults to Resume on Mac)",
+        .settingsAbnormalDisconnectTitle: "After Connection Error Auto-Stop",
+        .settingsAbnormalDisconnectSub: "Playback action after all speakers disconnect unexpectedly (defaults to Pause Playback)",
         .settingsPostDisconnectPause: "Pause Playback",
         .settingsPostDisconnectResumeLocal: "Resume on Mac",
         .settingsHwVolKeysTitle: "Hardware Volume Keys (F11 / F12)",
@@ -1022,8 +1028,10 @@ public enum CozyTingL10n {
         .settingsAutoDetectSub: "よく使う音源のホワイトリストのみ追従し、通知音を除外します",
         .settingsAutoConnectLastTitle: "起動時に前回のスピーカーへ自動接続",
         .settingsAutoConnectLastSub: "初期値オフ。待機中にパネルを開き、前回スピーカーが利用可能で音源アプリが起動中のときのみ自動復元します。本機再生へ戻した直後は再接続しません",
-        .settingsPostDisconnectTitle: "切断後の再生動作",
-        .settingsPostDisconnectSub: "手動停止や全スピーカーの接続エラー自動停止後に、再生を一時停止するか本機再生へ戻します",
+        .settingsManualDisconnectTitle: "手動で切断したとき",
+        .settingsManualDisconnectSub: "手動でキャストを停止した後の再生動作（初期値：本機で再生継続）",
+        .settingsAbnormalDisconnectTitle: "接続エラーで自動停止したとき",
+        .settingsAbnormalDisconnectSub: "全スピーカー切断で自動停止した後の再生動作（初期値：再生を一時停止）",
         .settingsPostDisconnectPause: "再生を一時停止",
         .settingsPostDisconnectResumeLocal: "本機で再生継続",
         .settingsHwVolKeysTitle: "ハードウェア音量キー（F11 / F12）",
