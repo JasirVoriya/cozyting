@@ -304,14 +304,34 @@ public struct SettingsWindowView: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(t(.settingsPostDisconnectTitle))
-                            Text(t(.settingsPostDisconnectSub))
+                            Text(t(.settingsManualDisconnectTitle))
+                            Text(t(.settingsManualDisconnectSub))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                         Picker("", selection: Binding(
-                            get: { coordinator.postDisconnectPlaybackAction },
-                            set: { coordinator.setPostDisconnectPlaybackAction($0) }
+                            get: { coordinator.manualDisconnectPlaybackAction },
+                            set: { coordinator.setManualDisconnectPlaybackAction($0) }
+                        )) {
+                            Text(t(.settingsPostDisconnectPause))
+                                .tag(PostDisconnectPlaybackAction.pausePlayback)
+                            Text(t(.settingsPostDisconnectResumeLocal))
+                                .tag(PostDisconnectPlaybackAction.resumeLocal)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t(.settingsAbnormalDisconnectTitle))
+                            Text(t(.settingsAbnormalDisconnectSub))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Picker("", selection: Binding(
+                            get: { coordinator.abnormalDisconnectPlaybackAction },
+                            set: { coordinator.setAbnormalDisconnectPlaybackAction($0) }
                         )) {
                             Text(t(.settingsPostDisconnectPause))
                                 .tag(PostDisconnectPlaybackAction.pausePlayback)

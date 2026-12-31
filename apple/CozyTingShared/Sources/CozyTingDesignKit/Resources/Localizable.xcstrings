@@ -111,24 +111,46 @@
         }
       }
     },
-    "settings_post_disconnect_title" : {
+    "settings_manual_disconnect_title" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "After Disconnecting"
+            "value" : "After Manual Disconnect"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "切断後の再生動作"
+            "value" : "手動で切断したとき"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "断连后音源行为"
+            "value" : "手动断开连接后"
+          }
+        }
+      }
+    },
+    "settings_abnormal_disconnect_title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After Connection Error Auto-Stop"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続エラーで自動停止したとき"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接异常自动停投后"
           }
         }
       }

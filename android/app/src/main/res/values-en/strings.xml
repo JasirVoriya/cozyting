@@ -246,10 +246,14 @@
     <string name="settings_auto_detect_sub">Follows playing apps enabled in Favorite Sources: Seamless single-app casting supports playback-based hot-switch (including video apps without MediaSession); Compatibility mode and standby use MediaSession only (requires Notification Access)</string>
     <string name="settings_auto_connect_last_title">Auto-Connect Last Speaker on Open</string>
     <string name="settings_auto_connect_last_sub">Off by default. Restores your last speaker group only when idle, targets are available, a valid audio source is selected, and no extra system prompt is required (e.g. Seamless mode ready); never reconnects after switching back to This device</string>
-    <string name="settings_post_disconnect_title">After Disconnecting</string>
-    <string name="settings_post_disconnect_sub">After manual stop or all-speaker error auto-stop, pause active playback or resume on phone/Bluetooth</string>
+    <string name="settings_manual_disconnect_title">After Manual Disconnect</string>
+    <string name="settings_manual_disconnect_sub">Playback action when you stop casting manually (defaults to Resume Locally)</string>
+    <string name="settings_abnormal_disconnect_title">After Connection Error Auto-Stop</string>
+    <string name="settings_abnormal_disconnect_sub">Playback action after all speakers disconnect unexpectedly (defaults to Pause Playback)</string>
     <string name="settings_post_disconnect_pause">Pause Playback</string>
     <string name="settings_post_disconnect_resume_local">Resume Locally</string>
+    <string name="settings_bt_headphones_autoswitch_title">Auto-Switch on Bluetooth Headphones</string>
+    <string name="settings_bt_headphones_autoswitch_sub">Off by default. Stops casting and keeps playing on newly connected Bluetooth media headphones while casting (ignores pre-connected devices, call-only SCO, and wired/USB headphones)</string>
     <string name="settings_notif_access_title">Notification Access (Now Playing &amp; Auto-Detect)</string>
     <string name="settings_notif_access_sub">Reads playback metadata &amp; media controls locally; never uploads notifications</string>
     <string name="settings_status_enabled">Enabled</string>

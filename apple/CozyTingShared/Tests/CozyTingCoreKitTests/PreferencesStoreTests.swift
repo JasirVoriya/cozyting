@@ -22,7 +22,9 @@ struct PreferencesStoreTests {
         #expect(store.muteLocalAudio == true)
         #expect(store.autoDetectAudioSource == true)
         #expect(store.autoConnectLastSpeakers == false)
-        #expect(store.postDisconnectPlaybackAction == .pausePlayback)
+        #expect(store.manualDisconnectPlaybackAction == .resumeLocal)
+        #expect(store.abnormalDisconnectPlaybackAction == .pausePlayback)
+        #expect(store.autoSwitchOnBluetoothHeadphones == false)
         #expect(store.volumeGuardEnabled == true)
         #expect(store.volumeGuardSafeLimit == 60)
         #expect(store.showAllDiscovered == false)
@@ -175,19 +177,50 @@ struct PreferencesStoreTests {
         #expect(loaded[1].kind == .tv)
     }
 
-    @Test("PostDisconnectPlaybackAction persists round-trip and falls back safely to pausePlayback")
-    func postDisconnectPlaybackActionPersistence() {
+    @Test("Split disconnect policies persist independently, honor legacy fallback, and BT auto-switch defaults off")
+    func splitDisconnectPoliciesLegacyFallbackAndBluetoothAutoSwitch() {
         let (store, defaults, suite) = makeIsolatedStore()
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        #expect(store.postDisconnectPlaybackAction == .pausePlayback)
+        // 1) Fresh install defaults: manual = resumeLocal, abnormal = pausePlayback, BT auto-switch = false
+        #expect(store.manualDisconnectPlaybackAction == .resumeLocal)
+        #expect(store.abnormalDisconnectPlaybackAction == .pausePlayback)
+        #expect(store.autoSwitchOnBluetoothHeadphones == false)
         #expect(PostDisconnectPlaybackAction.from(id: nil) == .pausePlayback)
-        #expect(PostDisconnectPlaybackAction.from(id: "unknown") == .pausePlayback)
+        #expect(PostDisconnectPlaybackAction.from(id: "unknown", default: .resumeLocal) == .resumeLocal)
 
-        store.postDisconnectPlaybackAction = .resumeLocal
-        #expect(store.postDisconnectPlaybackAction == .resumeLocal)
+        // 2) Legacy single-key fallback: resume_local respected by both until individually overridden
+        defaults.set("resume_local", forKey: PreferencesStore.Keys.postDisconnectPlaybackAction)
+        #expect(store.manualDisconnectPlaybackAction == .resumeLocal)
+        #expect(store.abnormalDisconnectPlaybackAction == .resumeLocal)
 
-        store.postDisconnectPlaybackAction = .pausePlayback
-        #expect(store.postDisconnectPlaybackAction == .pausePlayback)
+        // Overriding only manual keeps abnormal inheriting legacy value
+        store.manualDisconnectPlaybackAction = .pausePlayback
+        #expect(store.manualDisconnectPlaybackAction == .pausePlayback)
+        #expect(store.abnormalDisconnectPlaybackAction == .resumeLocal)
+
+        // Overriding abnormal persists independently
+        store.abnormalDisconnectPlaybackAction = .pausePlayback
+        #expect(store.abnormalDisconnectPlaybackAction == .pausePlayback)
+
+        // 3) Legacy pause_playback fallback on fresh isolated store
+        let (legacyPauseStore, legacyPauseDefaults, legacyPauseSuite) = makeIsolatedStore()
+        defer { legacyPauseDefaults.removePersistentDomain(forName: legacyPauseSuite) }
+        legacyPauseDefaults.set("pause_playback", forKey: PreferencesStore.Keys.postDisconnectPlaybackAction)
+        #expect(legacyPauseStore.manualDisconnectPlaybackAction == .pausePlayback)
+        #expect(legacyPauseStore.abnormalDisconnectPlaybackAction == .pausePlayback)
+
+        // 4) Invalid legacy value falls back cleanly to new split defaults
+        let (corruptStore, corruptDefaults, corruptSuite) = makeIsolatedStore()
+        defer { corruptDefaults.removePersistentDomain(forName: corruptSuite) }
+        corruptDefaults.set("invalid_mode", forKey: PreferencesStore.Keys.postDisconnectPlaybackAction)
+        #expect(corruptStore.manualDisconnectPlaybackAction == .resumeLocal)
+        #expect(corruptStore.abnormalDisconnectPlaybackAction == .pausePlayback)
+
+        // 5) Bluetooth headphone auto-switch round-trip
+        store.autoSwitchOnBluetoothHeadphones = true
+        #expect(store.autoSwitchOnBluetoothHeadphones == true)
+        store.autoSwitchOnBluetoothHeadphones = false
+        #expect(store.autoSwitchOnBluetoothHeadphones == false)
     }
 }
