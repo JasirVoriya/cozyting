@@ -470,4 +470,80 @@ struct CozyTingCoreBridgeTests {
             _ = connectTask
         }
     }
+
+    @Test("ReceiverAggregateState distinguishes all-error auto-stop, partial error, reconnecting, paused, and external takeover")
+    func receiverAggregateStateEvaluation() throws {
+        func makeReceiver(ip: String, phase: String, uiState: String, externalTakeover: Bool = false) throws -> ReceiverStats {
+            let raw = """
+            {
+              "ip": "\(ip)",
+              "auth": "legacy",
+              "device_channel": null,
+              "phase": "\(phase)",
+              "ui_state": "\(uiState)",
+              "display_latency_ms": null,
+              "volume_original": null,
+              "volume_premute_ack": null,
+              "volume_now": null,
+              "mirror_mode": null,
+              "state": 2,
+              "setup_transport": "UDP",
+              "time_offset_us": null,
+              "timer_requests": 0,
+              "video_latency_msgs": 0,
+              "rtsp_runtime_requests": 0,
+              "heartbeat_acks": 0,
+              "aus_written": 0,
+              "bytes_written": 0,
+              "runtime_time_offsets_sent": 0,
+              "runtime_time_offsets_acked": 0,
+              "pauses_acked": 0,
+              "resumes_acked": 0,
+              "volume_after_play_ack": null,
+              "reconnects": 0,
+              "joined_late": false,
+              "aus_blackholed": 0,
+              "channel_ack": null,
+              "latency_e2e_est_ms": null,
+              "latency_schedule_ahead_ms": null,
+              "notifies": [],
+              "error": null,
+              "external_takeover": \(externalTakeover),
+              "takeover_reason": null
+            }
+            """
+            return try JSONDecoder().decode(ReceiverStats.self, from: Data(raw.utf8))
+        }
+
+        let streaming = try makeReceiver(ip: "192.0.2.10", phase: "streaming", uiState: "streaming")
+        let reconnecting = try makeReceiver(ip: "192.0.2.11", phase: "reconnecting", uiState: "reconnecting")
+        let err1 = try makeReceiver(ip: "192.0.2.12", phase: "failed", uiState: "error")
+        let err2 = try makeReceiver(ip: "192.0.2.13", phase: "failed", uiState: "error")
+        let takenOver = try makeReceiver(ip: "192.0.2.14", phase: "taken_over", uiState: "error", externalTakeover: true)
+
+        let idle = ReceiverAggregateState.evaluate(isCasting: false, isPaused: false, externalTakeoverPaused: false, receivers: [err1])
+        #expect(idle.status == .idle)
+
+        let normal = ReceiverAggregateState.evaluate(isCasting: true, isPaused: false, externalTakeoverPaused: false, receivers: [streaming])
+        #expect(normal.status == .casting)
+        #expect(normal.shouldAutoStopOnAllError == false)
+
+        let recon = ReceiverAggregateState.evaluate(isCasting: true, isPaused: false, externalTakeoverPaused: false, receivers: [streaming, reconnecting])
+        #expect(recon.status == .reconnecting)
+        #expect(recon.shouldAutoStopOnAllError == false)
+
+        let partial = ReceiverAggregateState.evaluate(isCasting: true, isPaused: false, externalTakeoverPaused: false, receivers: [streaming, err1])
+        #expect(partial.status == .partialError)
+        #expect(partial.shouldAutoStopOnAllError == false)
+        #expect(partial.errorCount == 1)
+
+        let takeover = ReceiverAggregateState.evaluate(isCasting: true, isPaused: true, externalTakeoverPaused: true, receivers: [takenOver])
+        #expect(takeover.status == .paused)
+        #expect(takeover.shouldAutoStopOnAllError == false)
+
+        let allErr = ReceiverAggregateState.evaluate(isCasting: true, isPaused: false, externalTakeoverPaused: false, receivers: [err1, err2])
+        #expect(allErr.status == .allError)
+        #expect(allErr.shouldAutoStopOnAllError == true)
+        #expect(allErr.errorCount == 2)
+    }
 }

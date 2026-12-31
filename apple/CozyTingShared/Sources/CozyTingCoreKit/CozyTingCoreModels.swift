@@ -630,6 +630,129 @@ public enum EngineStatsEnvelope: Decodable, Sendable, Equatable {
     }
 }
 
+/// Pure aggregate receiver state evaluator shared across Apple clients (1:1 parity with Android `CastReceiverAggregate`).
+public struct ReceiverAggregateState: Sendable, Equatable {
+    public enum Status: Sendable, Equatable {
+        case idle
+        case casting
+        case paused
+        case reconnecting
+        case partialError
+        case allError
+    }
+
+    public let status: Status
+    public let totalCount: Int
+    public let streamingCount: Int
+    public let connectingCount: Int
+    public let reconnectingCount: Int
+    public let pausedReceiverCount: Int
+    public let errorCount: Int
+    public let externalTakeoverCount: Int
+    public let externalTakeoverPaused: Bool
+
+    public var healthyOrRecoveringCount: Int {
+        streamingCount + connectingCount + reconnectingCount + pausedReceiverCount
+    }
+
+    /// True iff all active non-takeover receivers have entered circuit-breaker `error`
+    /// (excludes `#168` external takeover and excludes partial error while another speaker stays active/reconnecting).
+    public var shouldAutoStopOnAllError: Bool {
+        !externalTakeoverPaused && totalCount > 0 && errorCount > 0 && healthyOrRecoveringCount == 0
+    }
+
+    public static func evaluate(
+        isCasting: Bool,
+        isPaused: Bool,
+        externalTakeoverPaused: Bool,
+        receivers: [ReceiverStats]
+    ) -> ReceiverAggregateState {
+        guard isCasting else {
+            return ReceiverAggregateState(
+                status: .idle,
+                totalCount: 0,
+                streamingCount: 0,
+                connectingCount: 0,
+                reconnectingCount: 0,
+                pausedReceiverCount: 0,
+                errorCount: 0,
+                externalTakeoverCount: 0,
+                externalTakeoverPaused: false
+            )
+        }
+        guard !receivers.isEmpty else {
+            return ReceiverAggregateState(
+                status: (isPaused || externalTakeoverPaused) ? .paused : .casting,
+                totalCount: 0,
+                streamingCount: 0,
+                connectingCount: 0,
+                reconnectingCount: 0,
+                pausedReceiverCount: 0,
+                errorCount: 0,
+                externalTakeoverCount: 0,
+                externalTakeoverPaused: externalTakeoverPaused
+            )
+        }
+
+        var streaming = 0
+        var connecting = 0
+        var reconnecting = 0
+        var pausedCount = 0
+        var errors = 0
+        var externalTakeovers = 0
+
+        for r in receivers {
+            if r.isExternallyTakenOver {
+                externalTakeovers += 1
+                continue
+            }
+            switch r.uiState {
+            case .error:
+                errors += 1
+            case .reconnecting:
+                reconnecting += 1
+            case .connecting:
+                connecting += 1
+            case .streaming:
+                if isPaused || r.state == 3 {
+                    pausedCount += 1
+                } else {
+                    streaming += 1
+                }
+            }
+        }
+
+        let healthyOrRecovering = streaming + connecting + reconnecting + pausedCount
+        let effectiveAllError = !externalTakeoverPaused && !receivers.isEmpty && errors > 0 && healthyOrRecovering == 0
+        let status: Status
+        if externalTakeoverPaused {
+            status = .paused
+        } else if effectiveAllError {
+            status = .allError
+        } else if isPaused {
+            status = .paused
+        } else if errors > 0 {
+            status = .partialError
+        } else if reconnecting > 0 {
+            status = .reconnecting
+        } else {
+            status = .casting
+        }
+
+        return ReceiverAggregateState(
+            status: status,
+            totalCount: receivers.count,
+            streamingCount: streaming,
+            connectingCount: connecting,
+            reconnectingCount: reconnecting,
+            pausedReceiverCount: pausedCount,
+            errorCount: errors,
+            externalTakeoverCount: externalTakeovers,
+            externalTakeoverPaused: externalTakeoverPaused
+        )
+    }
+}
+
 public struct AddReceiverResult: Codable, Sendable, Equatable {
     public let queued: Bool
     public let ip: String

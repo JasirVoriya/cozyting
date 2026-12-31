@@ -51,13 +51,22 @@ public struct PopoverControlCardView: View {
     }
 
     private var statusLabel: String {
-        if coordinator.isCasting {
-            let count = coordinator.selectedSpeakerIds.count
-            return coordinator.isPaused
-                ? CozyTingL10n.format(.statusPausedCount, language: lang, count)
-                : CozyTingL10n.format(.statusCastingCount, language: lang, count)
+        let aggregate = coordinator.receiverAggregateState
+        let count = max(aggregate.totalCount, coordinator.selectedSpeakerIds.count)
+        switch aggregate.status {
+        case .idle:
+            return t(.statusIdle)
+        case .allError:
+            return t(.statusError)
+        case .paused:
+            return CozyTingL10n.format(.statusPausedCount, language: lang, count)
+        case .partialError:
+            return CozyTingL10n.format(.statusPartialErrorCount, language: lang, aggregate.errorCount, count)
+        case .reconnecting:
+            return CozyTingL10n.format(.statusReconnectingCount, language: lang, count)
+        case .casting:
+            return CozyTingL10n.format(.statusCastingCount, language: lang, count)
         }
-        return t(.statusIdle)
     }
 
     private var estimatedDevicesListHeight: CGFloat {

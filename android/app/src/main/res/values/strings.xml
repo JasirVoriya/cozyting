@@ -246,6 +246,10 @@
     <string name="settings_auto_detect_sub">跟随「常用音源」中开启自动识别的播放 App：无感单 App 投送中支持按发声自动热切（含无 MediaSession 的视频 App）；兼容模式与待机仅支持 MediaSession（需通知使用权）</string>
     <string name="settings_auto_connect_last_title">打开时自动连接上次音箱</string>
     <string name="settings_auto_connect_last_sub">默认关闭。仅在待机、上次音箱可用、已有音源且无需额外系统授权弹窗（如无感模式已就绪）时自动恢复；主动切回本机播放后不会反复重连</string>
+    <string name="settings_post_disconnect_title">断连后音源行为</string>
+    <string name="settings_post_disconnect_sub">手动停止投送或音箱全部连接异常自动收口后，暂停当前播放或直接切回手机/蓝牙出声</string>
+    <string name="settings_post_disconnect_pause">暂停播放</string>
+    <string name="settings_post_disconnect_resume_local">切回本机播放</string>
     <string name="settings_notif_access_title">通知使用权（正在播放与自动识别）</string>
     <string name="settings_notif_access_sub">用于读取正在播放曲目、播控及自动识别常用音源，不上传通知内容</string>
     <string name="settings_status_enabled">已开启</string>
@@ -598,6 +602,15 @@
 
     <!-- Cast Service & Foreground Notification -->
     <string name="cast_channel_name">窝爱听 · 投送状态</string>
+    <string name="cast_alert_channel_name">窝爱听 · 异常提醒</string>
+    <string name="cast_alert_channel_desc">所有音箱连接异常触发自动停投时弹出横幅提醒（可在此单独关闭）</string>
+    <string name="cast_alert_disconnect_title">音箱连接异常，已停止投送</string>
+    <string name="cast_alert_disconnect_single_paused">%1$s 已断开，已释放手机静音并暂停播放 · 点击快速重连</string>
+    <string name="cast_alert_disconnect_multi_paused">%1$d 台音箱已断开，已释放手机静音并暂停播放 · 点击快速重连</string>
+    <string name="cast_alert_disconnect_generic_paused">音箱连接异常，已释放手机静音并暂停播放 · 点击快速重连</string>
+    <string name="cast_alert_disconnect_single_local">%1$s 已断开，已切回本机播放 · 点击快速重连</string>
+    <string name="cast_alert_disconnect_multi_local">%1$d 台音箱已断开，已切回本机播放 · 点击快速重连</string>
+    <string name="cast_alert_disconnect_generic_local">音箱连接异常，已切回本机播放 · 点击快速重连</string>
     <string name="cast_action_pause">暂停</string>
     <string name="cast_action_resume">恢复</string>
     <string name="cast_action_stop">停止</string>
@@ -720,6 +733,9 @@
     <string name="qs_tile_sub_idle">点击选择音箱</string>
     <string name="qs_tile_sub_casting_fmt">%1$d 台 · %2$d%%</string>
     <string name="qs_tile_sub_paused_fmt">%1$d 台 · 已暂停</string>
+    <string name="qs_tile_sub_reconnecting_fmt">%1$d 台 · 重连中</string>
+    <string name="qs_tile_sub_partial_error_fmt">%1$d 台 · %2$d 台异常</string>
+    <string name="qs_tile_sub_all_error">连接异常</string>
     <string name="cast_action_devices_volume">设备与音量</string>
     <string name="quick_panel_open_app">打开完整应用 ↗</string>
     <string name="quick_panel_done">完成</string>

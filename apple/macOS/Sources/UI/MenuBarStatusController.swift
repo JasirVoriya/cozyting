@@ -86,12 +86,28 @@ public final class MenuBarStatusController: NSObject, NSPopoverDelegate {
 
     public func refreshStatusIcon() {
         guard let button = statusItem?.button else { return }
-        button.image = PlatformAdapters.makeMenuBarBrandTemplateImage(active: castCoordinator.isCasting)
-        let appName = BrandStrings.appDisplayName(for: castCoordinator.appLanguage)
-        if castCoordinator.isCasting {
-            button.toolTip = "\(appName) · \(castCoordinator.selectedSpeakerIds.count)"
-        } else {
+        let lang = castCoordinator.appLanguage
+        let appName = BrandStrings.appDisplayName(for: lang)
+        let aggregate = castCoordinator.receiverAggregateState
+        let activeVisual = castCoordinator.isCasting && aggregate.status != .allError
+        button.image = PlatformAdapters.makeMenuBarBrandTemplateImage(active: activeVisual)
+        switch aggregate.status {
+        case .idle:
             button.toolTip = appName
+        case .allError:
+            button.toolTip = "\(appName) · \(CozyTingL10n.text(.statusError, language: lang))"
+        case .paused:
+            let count = max(aggregate.totalCount, castCoordinator.selectedSpeakerIds.count)
+            button.toolTip = "\(appName) · \(CozyTingL10n.format(.statusPausedCount, language: lang, count))"
+        case .partialError:
+            let count = max(aggregate.totalCount, castCoordinator.selectedSpeakerIds.count)
+            button.toolTip = "\(appName) · \(CozyTingL10n.format(.statusPartialErrorCount, language: lang, aggregate.errorCount, count))"
+        case .reconnecting:
+            let count = max(aggregate.totalCount, castCoordinator.selectedSpeakerIds.count)
+            button.toolTip = "\(appName) · \(CozyTingL10n.format(.statusReconnectingCount, language: lang, count))"
+        case .casting:
+            let count = max(aggregate.totalCount, castCoordinator.selectedSpeakerIds.count)
+            button.toolTip = "\(appName) · \(CozyTingL10n.format(.statusCastingCount, language: lang, count))"
         }
     }
 
@@ -260,7 +276,10 @@ public final class MenuBarStatusController: NSObject, NSPopoverDelegate {
         guard !isInvalidated else { return }
         withObservationTracking {
             _ = castCoordinator.isCasting
+            _ = castCoordinator.isPaused
             _ = castCoordinator.selectedSpeakerIds.count
+            _ = castCoordinator.receiverStatsByIP
+            _ = castCoordinator.engineStats
             _ = castCoordinator.appLanguage
             refreshStatusIcon()
         } onChange: { [weak self] in

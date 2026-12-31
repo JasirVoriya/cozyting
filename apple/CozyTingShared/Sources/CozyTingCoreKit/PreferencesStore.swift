@@ -96,6 +96,19 @@ public enum SourceMode: String, Codable, Sendable, Equatable {
     }
 }
 
+/// Post-disconnect playback policy (1:1 Android parity).
+/// - `pausePlayback` (default): pause active media playback after manual stop or all-receiver error auto-stop.
+/// - `resumeLocal`: only stop casting and release Process Tap mute so audio continues on this Mac.
+public enum PostDisconnectPlaybackAction: String, Codable, Sendable, Equatable, CaseIterable {
+    case pausePlayback = "pause_playback"
+    case resumeLocal = "resume_local"
+
+    public static func from(id raw: String?) -> PostDisconnectPlaybackAction {
+        let norm = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        return PostDisconnectPlaybackAction(rawValue: norm) ?? .pausePlayback
+    }
+}
+
 /// Persisted target audio application identity.
 /// Strictly persists `bundleIdentifier` and `displayName` (NEVER transient PIDs).
 public struct AudioSourceSelection: Codable, Sendable, Equatable {
@@ -130,6 +143,7 @@ public final class PreferencesStore: @unchecked Sendable {
         public static let keepLocalOutput = "keep_local_output"
         public static let autoDetectAudioSource = "auto_detect_audio_source"
         public static let autoConnectLastSpeakers = "auto_connect_last_speakers"
+        public static let postDisconnectPlaybackAction = "post_disconnect_playback_action"
         public static let volumeGuardEnabled = "volume_guard_enabled"
         public static let volumeGuardSafeLimit = "volume_guard_safe_limit"
         public static let showAllDiscovered = "show_all_discovered"
@@ -246,6 +260,20 @@ public final class PreferencesStore: @unchecked Sendable {
         }
         set {
             lock.withLock { defaults.set(newValue, forKey: Keys.autoConnectLastSpeakers) }
+        }
+    }
+
+    /// Playback policy after manual disconnect or all-receivers error auto-stop (defaults to `.pausePlayback`).
+    public var postDisconnectPlaybackAction: PostDisconnectPlaybackAction {
+        get {
+            lock.withLock {
+                PostDisconnectPlaybackAction.from(id: defaults.string(forKey: Keys.postDisconnectPlaybackAction))
+            }
+        }
+        set {
+            lock.withLock {
+                defaults.set(newValue.rawValue, forKey: Keys.postDisconnectPlaybackAction)
+            }
         }
     }
 

@@ -84,6 +84,7 @@ public final class CastCoordinator {
     public private(set) var favoriteSources: [FavoriteAudioSource] = []
     public private(set) var autoDetectAudioSource: Bool = true
     public private(set) var autoConnectLastSpeakers: Bool = false
+    public private(set) var postDisconnectPlaybackAction: PostDisconnectPlaybackAction = .pausePlayback
     public private(set) var hardwareVolumeKeysEnabled: Bool = false
     public private(set) var isMasterMuted: Bool = false
     public private(set) var lastSourceSwitchWasAuto: Bool = false
@@ -159,6 +160,7 @@ public final class CastCoordinator {
         self.lastSelectedSpeakerIds = preferences.loadLastSelectedSpeakerIds()
         self.autoDetectAudioSource = preferences.autoDetectAudioSource
         self.autoConnectLastSpeakers = preferences.autoConnectLastSpeakers
+        self.postDisconnectPlaybackAction = preferences.postDisconnectPlaybackAction
         self.hardwareVolumeKeysEnabled = preferences.hardwareVolumeKeysEnabled
         self.castSuccessCount = preferences.castSuccessCount
         self.qqGroupNudgeDismissed = preferences.qqGroupNudgeDismissed
@@ -248,6 +250,15 @@ public final class CastCoordinator {
 
     public var hasCastableSpeakers: Bool {
         visibleDevices.contains { $0.kind != .thisDevice && $0.castable }
+    }
+
+    public var receiverAggregateState: ReceiverAggregateState {
+        ReceiverAggregateState.evaluate(
+            isCasting: isCasting,
+            isPaused: isPaused,
+            externalTakeoverPaused: engineStats?.isPausedByExternalTakeover ?? false,
+            receivers: Array(receiverStatsByIP.values)
+        )
     }
 
     public var shouldShowQQGroupHomeNudge: Bool {
@@ -676,6 +687,11 @@ public final class CastCoordinator {
     public func setAutoConnectLastSpeakers(_ enabled: Bool) {
         autoConnectLastSpeakers = enabled
         preferences.autoConnectLastSpeakers = enabled
+    }
+
+    public func setPostDisconnectPlaybackAction(_ action: PostDisconnectPlaybackAction) {
+        postDisconnectPlaybackAction = action
+        preferences.postDisconnectPlaybackAction = action
     }
 
     public func addFavoriteSource(bundleIdentifier: String) {
@@ -1191,7 +1207,8 @@ public final class CastCoordinator {
     private func stopCastIfCurrent(
         generation expectedGeneration: UInt64,
         engine: CozyTingEngine,
-        preservingError: CastErrorNotice?
+        preservingError: CastErrorNotice?,
+        applyPostDisconnectPolicy: Bool = false
     ) async {
         await enqueueTransition { [weak self] in
             guard let self,
@@ -1199,11 +1216,33 @@ public final class CastCoordinator {
                   self.l1Engine === engine else {
                 return
             }
-            await self.stopCastInternal(preservingError: preservingError)
+            await self.stopCastInternal(
+                preservingError: preservingError,
+                applyPostDisconnectPolicy: applyPostDisconnectPolicy
+            )
         }
     }
 
-    private func stopCastInternal(preservingError: CastErrorNotice? = nil) async {
+    private func stopCastInternal(
+        preservingError: CastErrorNotice? = nil,
+        applyPostDisconnectPolicy: Bool = false
+    ) async {
+        let shouldApplyPause = applyPostDisconnectPolicy
+            && isCasting
+            && sourceMode == .app
+            && postDisconnectPlaybackAction == .pausePlayback
+        let sourceSnapshot = activeSource
+        if shouldApplyPause {
+            let pausedSource = nowPlayingBridge.pauseIfPlaying(source: sourceSnapshot)
+            logManager.castOpsLogger.record(
+                "POST_DISCONNECT_POLICY policy=\(postDisconnectPlaybackAction.rawValue) sourcePaused=\(pausedSource)"
+            )
+        } else if applyPostDisconnectPolicy && isCasting {
+            logManager.castOpsLogger.record(
+                "POST_DISCONNECT_POLICY policy=\(postDisconnectPlaybackAction.rawValue) action=resume_local"
+            )
+        }
+
         sessionGeneration &+= 1
         connectTask?.cancel()
         connectTask = nil
@@ -1256,7 +1295,7 @@ public final class CastCoordinator {
             switch effect {
             case .stopCastToThisDevice:
                 autoConnectController.onManualLocalPlaybackStop()
-                await stopCastInternal()
+                await stopCastInternal(applyPostDisconnectPolicy: true)
             case .startCast(let speakerIds):
                 await startCastSessionInternal(speakerIds: speakerIds)
             case .addSpeaker(let id):
@@ -1522,6 +1561,33 @@ public final class CastCoordinator {
                         self.engineStats = stats
                         self.isPaused = stats.paused
                         self.syncExternalTakeoverPauseIfNeeded(stats)
+                        let aggregate = ReceiverAggregateState.evaluate(
+                            isCasting: true,
+                            isPaused: stats.paused,
+                            externalTakeoverPaused: stats.isPausedByExternalTakeover,
+                            receivers: stats.receivers
+                        )
+                        if aggregate.shouldAutoStopOnAllError {
+                            let pauseSelected = self.sourceMode == .app
+                                && self.postDisconnectPlaybackAction == .pausePlayback
+                            let noticeKey: L10nKey = pauseSelected
+                                ? .errAllReceiversDisconnectedPaused
+                                : .errAllReceiversDisconnectedLocal
+                            let notice = CastErrorNotice(
+                                message: CozyTingL10n.text(noticeKey, language: self.appLanguage),
+                                action: .none
+                            )
+                            self.logManager.castOpsLogger.record(
+                                "CAST auto_stop_all_receivers_error errors=\(aggregate.errorCount)/\(aggregate.totalCount) policy=\(self.postDisconnectPlaybackAction.rawValue)"
+                            )
+                            await self.stopCastIfCurrent(
+                                generation: generation,
+                                engine: engine,
+                                preservingError: notice,
+                                applyPostDisconnectPolicy: true
+                            )
+                            return
+                        }
                         self.applyReceiverStats(
                             stats.receivers,
                             externalTakeoverPaused: stats.isPausedByExternalTakeover

@@ -122,6 +122,69 @@ object CastNotificationFormatter {
         val expandedText: String?,
     )
 
+    data class DisconnectAlertStrings(
+        val title: String,
+        val singlePaused: (String) -> String,
+        val multiPaused: (Int) -> String,
+        val genericPaused: String,
+        val singleLocal: (String) -> String,
+        val multiLocal: (Int) -> String,
+        val genericLocal: String,
+    ) {
+        companion object {
+            val DEFAULT_ZH = DisconnectAlertStrings(
+                title = "音箱连接异常，已停止投送",
+                singlePaused = { "$it 已断开，已释放手机静音并暂停播放 · 点击快速重连" },
+                multiPaused = { "$it 台音箱已断开，已释放手机静音并暂停播放 · 点击快速重连" },
+                genericPaused = "音箱连接异常，已释放手机静音并暂停播放 · 点击快速重连",
+                singleLocal = { "$it 已断开，已切回本机播放 · 点击快速重连" },
+                multiLocal = { "$it 台音箱已断开，已切回本机播放 · 点击快速重连" },
+                genericLocal = "音箱连接异常，已切回本机播放 · 点击快速重连",
+            )
+
+            fun fromContext(context: Context): DisconnectAlertStrings = DisconnectAlertStrings(
+                title = context.getString(R.string.cast_alert_disconnect_title),
+                singlePaused = { context.getString(R.string.cast_alert_disconnect_single_paused, it) },
+                multiPaused = { context.getString(R.string.cast_alert_disconnect_multi_paused, it) },
+                genericPaused = context.getString(R.string.cast_alert_disconnect_generic_paused),
+                singleLocal = { context.getString(R.string.cast_alert_disconnect_single_local, it) },
+                multiLocal = { context.getString(R.string.cast_alert_disconnect_multi_local, it) },
+                genericLocal = context.getString(R.string.cast_alert_disconnect_generic_local),
+            )
+        }
+    }
+
+    data class DisconnectAlertCopy(
+        val title: String,
+        val body: String,
+    )
+
+    /**
+     * 格式化「全员连接异常自动停投」一次性横幅提醒通知文案（仅在全员异常自动收口时调用，绝不用于手动停投）。
+     */
+    fun formatDisconnectAlert(
+        statsJson: String,
+        fallbackIps: List<String> = emptyList(),
+        deviceNamesByIp: Map<String, String> = emptyMap(),
+        playbackPaused: Boolean,
+        strings: DisconnectAlertStrings = DisconnectAlertStrings.DEFAULT_ZH,
+    ): DisconnectAlertCopy {
+        val receivers = parseReceivers(statsJson, fallbackIps, deviceNamesByIp, paused = false)
+        val body = when {
+            receivers.size == 1 -> {
+                val name = receivers.first().displayName
+                if (playbackPaused) strings.singlePaused(name) else strings.singleLocal(name)
+            }
+            receivers.size >= 2 -> {
+                if (playbackPaused) strings.multiPaused(receivers.size) else strings.multiLocal(receivers.size)
+            }
+            else -> {
+                if (playbackPaused) strings.genericPaused else strings.genericLocal
+            }
+        }
+        return DisconnectAlertCopy(title = strings.title, body = body)
+    }
+
     fun format(
         source: String,
         scopeMode: CaptureScopeMode,

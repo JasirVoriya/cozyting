@@ -246,6 +246,10 @@
     <string name="settings_auto_detect_sub">「よく使う音源」で自動検出オンの再生アプリへ追従：シームレス単体キャスト中は発音ベースの自動熱切替に対応（MediaSession 非対応の動画アプリ含む）。互換モードと待機時は MediaSession のみ対応（通知アクセス必要）</string>
     <string name="settings_auto_connect_last_title">起動時に前回のスピーカーへ自動接続</string>
     <string name="settings_auto_connect_last_sub">初期値オフ。待機中・前回スピーカーが利用可能・有効な音源を選択済み・追加のシステム確認不要（シームレス準備完了時など）の場合のみ自動復元します。本機再生へ戻した直後は再接続しません</string>
+    <string name="settings_post_disconnect_title">切断後の再生動作</string>
+    <string name="settings_post_disconnect_sub">手動停止や全スピーカーの接続エラー自動停止後に、再生を一時停止するか本機／Bluetooth 再生へ戻します</string>
+    <string name="settings_post_disconnect_pause">再生を一時停止</string>
+    <string name="settings_post_disconnect_resume_local">本機で再生継続</string>
     <string name="settings_notif_access_title">通知へのアクセス（再生中情報と自動検出）</string>
     <string name="settings_notif_access_sub">曲情報・再生操作・音源自動検出のみに使用し、通知内容は外部送信しません</string>
     <string name="settings_status_enabled">許可済</string>
@@ -598,6 +602,15 @@
 
     <!-- Cast Service & Foreground Notification -->
     <string name="cast_channel_name">CozyTing · キャスト状態</string>
+    <string name="cast_alert_channel_name">CozyTing · 切断アラート</string>
+    <string name="cast_alert_channel_desc">全スピーカーの接続エラーで自動停止した際に通知バナーで知らせます（個別にオフ可能）</string>
+    <string name="cast_alert_disconnect_title">スピーカー接続エラー · キャストを停止しました</string>
+    <string name="cast_alert_disconnect_single_paused">%1$s が切断されました。消音を解除し再生を一時停止しました · タップで再接続</string>
+    <string name="cast_alert_disconnect_multi_paused">%1$d 台のスピーカーが切断されました。消音を解除し再生を一時停止しました · タップで再接続</string>
+    <string name="cast_alert_disconnect_generic_paused">スピーカーとの接続が切れました。消音を解除し再生を一時停止しました · タップで再接続</string>
+    <string name="cast_alert_disconnect_single_local">%1$s が切断されました。本機再生に戻しました · タップで再接続</string>
+    <string name="cast_alert_disconnect_multi_local">%1$d 台のスピーカーが切断されました。本機再生に戻しました · タップで再接続</string>
+    <string name="cast_alert_disconnect_generic_local">スピーカーとの接続が切れました。本機再生に戻しました · タップで再接続</string>
     <string name="cast_action_pause">一時停止</string>
     <string name="cast_action_resume">再開</string>
     <string name="cast_action_stop">停止</string>
@@ -720,6 +733,9 @@
     <string name="qs_tile_sub_idle">タップしてスピーカー選択</string>
     <string name="qs_tile_sub_casting_fmt">%1$d 台 · %2$d%%</string>
     <string name="qs_tile_sub_paused_fmt">%1$d 台 · 一時停止</string>
+    <string name="qs_tile_sub_reconnecting_fmt">%1$d 台 · 再接続中</string>
+    <string name="qs_tile_sub_partial_error_fmt">%1$d 台 · %2$d 台エラー</string>
+    <string name="qs_tile_sub_all_error">接続エラー</string>
     <string name="cast_action_devices_volume">機器と音量</string>
     <string name="quick_panel_open_app">アプリを開く ↗</string>
     <string name="quick_panel_done">完了</string>

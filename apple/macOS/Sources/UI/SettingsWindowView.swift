@@ -303,6 +303,26 @@ public struct SettingsWindowView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t(.settingsPostDisconnectTitle))
+                            Text(t(.settingsPostDisconnectSub))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Picker("", selection: Binding(
+                            get: { coordinator.postDisconnectPlaybackAction },
+                            set: { coordinator.setPostDisconnectPlaybackAction($0) }
+                        )) {
+                            Text(t(.settingsPostDisconnectPause))
+                                .tag(PostDisconnectPlaybackAction.pausePlayback)
+                            Text(t(.settingsPostDisconnectResumeLocal))
+                                .tag(PostDisconnectPlaybackAction.resumeLocal)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
                         Toggle(isOn: Binding(
                             get: { coordinator.hardwareVolumeKeysEnabled },
                             set: { enabled in

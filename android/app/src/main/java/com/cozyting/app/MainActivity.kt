@@ -3061,7 +3061,7 @@ class MainActivity : Activity() {
         wasServiceRunning = false
         pendingStart = null
         CastService.silenceRecoveryState = SilenceRecoverySnapshot()
-        stopCast(CastService.STOP_SOURCE_MAIN_UI)
+        stopCast(CastService.STOP_SOURCE_MAIN_UI, skipPostDisconnectPause = true)
         refreshTargetFromStore()
         refreshSilenceRecoveryBannerUi()
         if (targetSpeakers.isNotEmpty()) {
@@ -3096,7 +3096,7 @@ class MainActivity : Activity() {
         wasServiceRunning = false
         pendingStart = null
         CastService.silenceRecoveryState = SilenceRecoverySnapshot()
-        stopCast(CastService.STOP_SOURCE_MAIN_UI)
+        stopCast(CastService.STOP_SOURCE_MAIN_UI, skipPostDisconnectPause = true)
         refreshSilenceRecoveryBannerUi()
         if (targetSpeakers.isNotEmpty()) {
             retrySpeakersAfterModeChange(targetSpeakers)
@@ -3975,8 +3975,14 @@ class MainActivity : Activity() {
         startService(Intent(this, CastService::class.java).setAction(action).apply(extra))
     }
 
-    private fun stopCast(source: String = CastService.STOP_SOURCE_MAIN_UI) = service(CastService.ACTION_STOP) {
+    private fun stopCast(
+        source: String = CastService.STOP_SOURCE_MAIN_UI,
+        skipPostDisconnectPause: Boolean = false,
+    ) = service(CastService.ACTION_STOP) {
         putExtra(CastService.EXTRA_STOP_SOURCE, source)
+        if (skipPostDisconnectPause) {
+            putExtra(CastService.EXTRA_SKIP_POST_DISCONNECT_PAUSE, true)
+        }
     }
 
     private fun setVolume(ip: String, v: Int, confirmed: Boolean = false) = service(CastService.ACTION_VOLUME) {

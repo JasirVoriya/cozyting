@@ -51,6 +51,7 @@ import com.cozyting.app.cast.ActiveMediaSessionSelector
 import com.cozyting.app.cast.AndroidStreamMusicVolume
 import com.cozyting.app.cast.AutoConnectSessionGuard
 import com.cozyting.app.cast.CastNotificationFormatter
+import com.cozyting.app.cast.CastReceiverAggregate
 import com.cozyting.app.cast.CastStopDiagnostics
 import com.cozyting.app.cast.LocalOutputMute
 import com.cozyting.app.cast.MediaProjectionLifecycleGuard
@@ -60,6 +61,7 @@ import com.cozyting.app.compat.AcceptanceAudioDefaults
 import com.cozyting.app.compat.CaptureSelectionLayers
 import com.cozyting.app.compat.QuickSettingsTileCompat
 import com.cozyting.app.ui.AppLocaleManager
+import com.cozyting.app.ui.PostDisconnectPlaybackAction
 import com.cozyting.app.ui.PrefsCastSettingsStore
 import com.cozyting.app.ui.VolumeSafetyGuard
 import org.json.JSONArray
@@ -118,13 +120,16 @@ class CastService : Service() {
         const val EXTRA_CAPTURE_SCOPE = "capture_scope" // "single_app" | "global_media"
         const val EXTRA_SHELL_AUTH_METHOD = "shell_auth_method" // "wireless_debug" | "shizuku" | "root"
         const val EXTRA_STOP_SOURCE = "stop_source"
+        const val EXTRA_SKIP_POST_DISCONNECT_PAUSE = "skip_post_disconnect_pause"
         const val STOP_SOURCE_MAIN_UI = CastStopDiagnostics.SOURCE_MAIN_UI
         const val STOP_SOURCE_QUICK_PANEL = CastStopDiagnostics.SOURCE_QUICK_PANEL
         const val STOP_SOURCE_NOTIFICATION = CastStopDiagnostics.SOURCE_NOTIFICATION
         const val STOP_SOURCE_AUTOMATION = CastStopDiagnostics.SOURCE_AUTOMATION
         const val STOP_SOURCE_UNSPECIFIED = CastStopDiagnostics.SOURCE_UNSPECIFIED
-        private const val CHANNEL = "cast"
-        private const val NOTIF_ID = 1
+        internal const val CHANNEL = "cast"
+        internal const val ALERT_CHANNEL = "cast_alerts"
+        internal const val NOTIF_ID = 1
+        internal const val ALERT_NOTIF_ID = 2
         private const val MAX_RECENT_EVENTS = 80
         private const val MAX_OPS_LOG_BYTES = 64 * 1024L
         private val eventsLock = Any()
@@ -578,6 +583,9 @@ class CastService : Service() {
     internal var autoRebuildExecutorForTest: ((Runnable) -> Unit)? = null
     internal val externalTakeoverPauseGuard = ExternalTakeoverPauseGuard()
     internal var pauseActiveAudioSourceOverrideForTest: ((String) -> Boolean)? = null
+    internal var requestTileRefreshOverrideForTest: (() -> Unit)? = null
+    private val allReceiversErrorAutoStopLatched = AtomicBoolean(false)
+    @Volatile private var lastTileAggregateKey: String = ""
     internal fun setSessionTrackerForTest(tracker: NowPlayingTracker?) {
         sessionTracker = tracker
     }
@@ -627,6 +635,21 @@ class CastService : Service() {
 
     private fun bg(name: String, f: () -> Unit) = Thread(f, name).start()
 
+    private fun requestTileRefresh() {
+        requestTileRefreshOverrideForTest?.let {
+            it()
+            return
+        }
+        QuickSettingsTileCompat.requestListeningState(this)
+    }
+
+    private fun currentPostDisconnectPlaybackAction(): PostDisconnectPlaybackAction =
+        if (::settingsStore.isInitialized) {
+            settingsStore.postDisconnectPlaybackAction
+        } else {
+            PostDisconnectPlaybackAction.PAUSE_PLAYBACK
+        }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val h = handle
         when (intent?.action) {
@@ -634,11 +657,15 @@ class CastService : Service() {
                 val stopSource = CastStopDiagnostics.normalizeActionStopSource(
                     intent.getStringExtra(EXTRA_STOP_SOURCE),
                 )
+                val skipPostDisconnectPause = intent.getBooleanExtra(EXTRA_SKIP_POST_DISCONNECT_PAUSE, false)
                 if (stopSource == STOP_SOURCE_NOTIFICATION) {
                     AutoConnectSessionGuard.onManualLocalPlaybackStop()
                 }
                 event(CastStopDiagnostics.actionStopEvent(stopSource, running.get()))
-                stopCast(CastStopDiagnostics.actionStopTriggerLabel(stopSource))
+                stopCast(
+                    trigger = CastStopDiagnostics.actionStopTriggerLabel(stopSource),
+                    applyPostDisconnectPolicy = !skipPostDisconnectPause,
+                )
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -994,7 +1021,10 @@ class CastService : Service() {
                 main.postDelayed(
                     {
                         event("定时 ${secs}s 到，停止")
-                        stopCast(CastStopDiagnostics.TRIGGER_TIMER_EXPIRED)
+                        stopCast(
+                            trigger = CastStopDiagnostics.TRIGGER_TIMER_EXPIRED,
+                            applyPostDisconnectPolicy = true,
+                        )
                         stopSelf()
                     },
                     secs * 1000L,
@@ -1050,6 +1080,8 @@ class CastService : Service() {
         pcmPeak = 0
         noAudioHintPosted = false
         externalTakeoverPauseGuard.reset()
+        allReceiversErrorAutoStopLatched.set(false)
+        lastTileAggregateKey = ""
         silenceTracker.reset()
         silenceRecoveryPolicy.reset()
         lifecycleTelemetry.reset()
@@ -1123,6 +1155,16 @@ class CastService : Service() {
         targetSessionPlaying: Boolean,
         isMusicActiveOverride: Boolean? = null,
     ): SilenceTickResult {
+        if (!running.get() ||
+            allReceiversErrorAutoStopLatched.get() ||
+            CastReceiverAggregate.evaluate(
+                running = true,
+                paused = paused,
+                statsJson = lastStats,
+            ).shouldAutoStopOnAllError
+        ) {
+            return SilenceTickResult()
+        }
         var cachedEvidence: PlaybackEvidence? = null
         fun resolveEvidence(): PlaybackEvidence {
             cachedEvidence?.let { return it }
@@ -1473,16 +1515,102 @@ class CastService : Service() {
                 )
             }
             updateNotification(force = true)
-            QuickSettingsTileCompat.requestListeningState(this)
+            requestTileRefresh()
             targetChangeListener?.invoke()
+        }
+        return true
+    }
+
+    /**
+     * 对比接收端聚合状态（正常 / 暂停 / 重连中 / 部分异常 / 全员异常），仅在状态跃迁时触发快捷磁贴刷新。
+     */
+    internal fun syncTileStateFromStats(rawStats: String): Boolean {
+        if (!running.get()) return false
+        val aggregate = CastReceiverAggregate.evaluate(
+            running = true,
+            paused = paused,
+            statsJson = rawStats,
+        )
+        val key = aggregate.transitionKey(paused)
+        if (key == lastTileAggregateKey) return false
+        lastTileAggregateKey = key
+        requestTileRefresh()
+        return true
+    }
+
+    /**
+     * 检测全部活跃音箱是否进入重连熔断异常（排除外部接管与部分异常）：
+     * - 一次性自动结束无效投送、立即释放本机静音/无感单 App 环回采集；
+     * - 抑制误报 `SILENCE_RECOVERY`；
+     * - 遵循用户「断连后音源行为」偏好（暂停播放 vs 切回本机）；
+     * - 通过独立高优先级渠道发送一次性断连提醒通知（绝不在手动停投时发送）。
+     */
+    internal fun evaluateAllReceiversErrorFromStats(rawStats: String): Boolean {
+        if (!running.get()) return false
+        val aggregate = CastReceiverAggregate.evaluate(
+            running = true,
+            paused = paused,
+            statsJson = rawStats,
+        )
+        if (!aggregate.shouldAutoStopOnAllError) {
+            return false
+        }
+        if (!allReceiversErrorAutoStopLatched.compareAndSet(false, true)) {
+            return false
+        }
+        // 立即清空并抑制误报 SILENCE_RECOVERY
+        silenceTracker.reset()
+        silenceRecoveryPolicy.reset()
+        activeSilenceHint = ""
+        silenceHintMessage = ""
+        silenceRecoveryState = SilenceRecoverySnapshot()
+
+        val snapshotStats = rawStats
+        val snapshotFallbackIps = activeInitialIps
+        val snapshotDeviceNames = cachedDeviceNamesByIp()
+        val policy = currentPostDisconnectPlaybackAction()
+        val playbackPaused = source == "app" && policy == PostDisconnectPlaybackAction.PAUSE_PLAYBACK
+        event(
+            "全部活跃音箱连接异常（${aggregate.errorCount}/${aggregate.totalCount}），" +
+                "自动停止投送并释放本机静音[policy=${policy.id}]",
+        )
+        main.post {
+            if (!running.get()) return@post
+            val locCtx = runCatching { AppLocaleManager.localizedContext(this) }.getOrDefault(this)
+            val alertCopy = CastNotificationFormatter.formatDisconnectAlert(
+                statsJson = snapshotStats,
+                fallbackIps = snapshotFallbackIps,
+                deviceNamesByIp = snapshotDeviceNames,
+                playbackPaused = playbackPaused,
+                strings = CastNotificationFormatter.DisconnectAlertStrings.fromContext(locCtx),
+            )
+            lastFailMessage = alertCopy.body
+            stopCast(
+                trigger = CastStopDiagnostics.TRIGGER_ALL_RECEIVERS_ERROR,
+                applyPostDisconnectPolicy = true,
+            )
+            postDisconnectAlertNotification(alertCopy)
+            stopSelf()
         }
         return true
     }
 
     private fun dispatchPauseToActiveAudioSource(preferredPackage: String): Boolean {
         pauseActiveAudioSourceOverrideForTest?.let { return it(preferredPackage) }
-        val tracker = sessionTracker ?: return false
-        return runCatching { tracker.pauseActiveSession(preferredPackage) }.getOrDefault(false)
+        val existing = sessionTracker
+        if (existing != null) {
+            return runCatching { existing.pauseActiveSession(preferredPackage) }.getOrDefault(false)
+        }
+        val transient = NowPlayingTracker(
+            context = this,
+            onUpdate = {},
+            publishMetadata = false,
+        )
+        return try {
+            runCatching { transient.pauseActiveSession(preferredPackage) }.getOrDefault(false)
+        } finally {
+            runCatching { transient.stop() }
+        }
     }
 
     private fun statsLoop() {
@@ -1497,7 +1625,11 @@ class CastService : Service() {
                     if (!running.get() || handle != h) return@bg
                     lastStats = rawStats
                     syncExternalTakeoverPauseFromStats(rawStats)
+                    syncTileStateFromStats(rawStats)
                     AppLog.i(TAG, "STATS pushed=$pushed dropped=$dropped " + lastStats)
+                    if (evaluateAllReceiversErrorFromStats(rawStats)) {
+                        return@bg
+                    }
                     runCatching {
                         val lat = JSONObject(lastStats).optJSONObject("latency")
                         if (lat != null) {
@@ -2166,10 +2298,27 @@ class CastService : Service() {
         main.post { targetChangeListener?.invoke() }
     }
 
-    internal fun stopCast(trigger: String = CastStopDiagnostics.SOURCE_UNSPECIFIED) {
+    internal fun stopCast(
+        trigger: String = CastStopDiagnostics.SOURCE_UNSPECIFIED,
+        applyPostDisconnectPolicy: Boolean = false,
+    ) {
         if (!running.getAndSet(false)) return
         projectionLifecycleGuard.beginIntentionalStop()
         event(CastStopDiagnostics.stopCleanupEvent(trigger))
+        if (applyPostDisconnectPolicy && source == "app") {
+            val policy = currentPostDisconnectPlaybackAction()
+            if (policy == PostDisconnectPlaybackAction.PAUSE_PLAYBACK) {
+                val preferredPkg = if (activeScopeMode == CaptureScopeMode.SINGLE_APP) targetPackage else ""
+                val sent = dispatchPauseToActiveAudioSource(preferredPkg)
+                AppLog.i(
+                    TAG,
+                    "POST_DISCONNECT_POLICY trigger=$trigger policy=${policy.id} " +
+                        "preferredPkg=${preferredPkg.ifBlank { "-" }} mediaSessionPaused=$sent",
+                )
+            } else {
+                AppLog.i(TAG, "POST_DISCONNECT_POLICY trigger=$trigger policy=${policy.id} action=resume_local")
+            }
+        }
         autoSourceMonitorActive = false
         switchingToPackage = null
         hotSwitchFeedback.set("")
@@ -2219,7 +2368,7 @@ class CastService : Service() {
         releaseLocks()
         // 通知可被用户关掉后仍可通过 App 停止；这里主动取消 ongoing
         runCatching { getSystemService(NotificationManager::class.java).cancel(NOTIF_ID) }
-        QuickSettingsTileCompat.requestListeningState(this)
+        requestTileRefresh()
         main.post { targetChangeListener?.invoke() }
     }
 
@@ -2283,10 +2432,54 @@ class CastService : Service() {
         runCatching { unregisterReceiver(lifecycleReceiver) }
     }
 
+    internal fun ensureNotificationChannels(locCtx: Context = AppLocaleManager.localizedContext(this)) {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        nm.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL,
+                locCtx.getString(R.string.cast_channel_name),
+                NotificationManager.IMPORTANCE_LOW,
+            ),
+        )
+        val alertChannel = NotificationChannel(
+            ALERT_CHANNEL,
+            locCtx.getString(R.string.cast_alert_channel_name),
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = locCtx.getString(R.string.cast_alert_channel_desc)
+        }
+        nm.createNotificationChannel(alertChannel)
+    }
+
+    private fun postDisconnectAlertNotification(copy: CastNotificationFormatter.DisconnectAlertCopy) {
+        val locCtx = runCatching { AppLocaleManager.localizedContext(this) }.getOrDefault(this)
+        ensureNotificationChannels(locCtx)
+        val openQuickPanel = PendingIntent.getActivity(
+            this,
+            10,
+            QuickCastPanelActivity.createLaunchIntent(this),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notif = Notification.Builder(this, ALERT_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_miplay)
+            .setContentTitle(copy.title)
+            .setContentText(copy.body)
+            .setStyle(Notification.BigTextStyle().bigText(copy.body))
+            .setContentIntent(openQuickPanel)
+            .setAutoCancel(true)
+            .setOngoing(false)
+            .setCategory(Notification.CATEGORY_ERROR)
+            .build()
+        runCatching {
+            getSystemService(NotificationManager::class.java)?.notify(ALERT_NOTIF_ID, notif)
+        }
+    }
+
     private fun startForegroundCompat() {
         val locCtx = com.cozyting.app.ui.AppLocaleManager.localizedContext(this)
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, locCtx.getString(R.string.cast_channel_name), NotificationManager.IMPORTANCE_LOW))
+        ensureNotificationChannels(locCtx)
+        runCatching { nm.cancel(ALERT_NOTIF_ID) }
         val type = if (projectionType) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         } else {
@@ -2295,6 +2488,6 @@ class CastService : Service() {
         val copy = formatNotificationCopy()
         lastNotificationSignature = "${paused}|${copy.title}|${copy.collapsedText}|${copy.expandedText.orEmpty()}|${activeSilenceHint}"
         startForeground(NOTIF_ID, buildNotification(copy), type)
-        QuickSettingsTileCompat.requestListeningState(this)
+        requestTileRefresh()
     }
 }
