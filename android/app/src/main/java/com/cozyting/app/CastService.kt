@@ -508,7 +508,7 @@ class CastService : Service() {
     private var projectionCallback: MediaProjection.Callback? = null
     private val projectionLifecycleGuard = MediaProjectionLifecycleGuard()
     private var captureBackend: AudioCaptureBackend? = null
-    private var encoder: AacEncoder? = null
+    @Volatile private var encoder: AsyncAacEncoder? = null
     private val captureLock = Any()
     private val pcmBlocks = AtomicInteger(0)
     private var pcmPeak = 0
@@ -738,6 +738,7 @@ class CastService : Service() {
             ACTION_PAUSE -> {
                 bg("pause") {
                     paused = true
+                    encoder?.clearPending()
                     lifecycleTelemetry.resetCaptureTiming()
                     silenceRecoveryPolicy.onPlaybackPausedOrInactive()?.let { cleared ->
                         silenceRecoveryState = cleared
@@ -756,6 +757,7 @@ class CastService : Service() {
             ACTION_RESUME -> {
                 bg("resume") {
                     externalTakeoverPauseGuard.onManualResumeOrReconnect()
+                    encoder?.clearPending()
                     lifecycleTelemetry.resetCaptureTiming()
                     event("恢复: " + NativeBridge.resume(h))
                     paused = false
@@ -1185,6 +1187,12 @@ class CastService : Service() {
         }
     }
 
+    internal fun setEncoderForTest(enc: AsyncAacEncoder?) {
+        synchronized(captureLock) {
+            encoder = enc
+        }
+    }
+
     private fun runRecoveryWork(task: () -> Unit) {
         val testExec = autoRebuildExecutorForTest
         if (testExec != null) {
@@ -1426,6 +1434,7 @@ class CastService : Service() {
             when (result) {
                 is AudioCaptureBackend.StartResult.Started -> {
                     activeMuteHandling = result.muteHandling
+                    encoder?.clearPending()
                     silenceTracker.resetForRecoveryProbe()
                     lifecycleTelemetry.resetCaptureTiming()
                     silenceRecoveryState = silenceRecoveryPolicy.onRebuildFinished(
@@ -1505,6 +1514,7 @@ class CastService : Service() {
                 when (result) {
                     is AudioCaptureBackend.StartResult.Started -> {
                         activeMuteHandling = result.muteHandling
+                        encoder?.clearPending()
                         lifecycleTelemetry.resetCaptureTiming()
                         val okLine = "SILENCE_RECOVERY action=disable_local_mute_result " +
                             "ok=true keepLocal=true detail=${result.statusLine}"
@@ -1582,6 +1592,7 @@ class CastService : Service() {
             return false
         }
         paused = true
+        encoder?.clearPending()
         lifecycleTelemetry.resetCaptureTiming()
         silenceRecoveryPolicy.onPlaybackPausedOrInactive()?.let { cleared ->
             silenceRecoveryState = cleared
@@ -2206,6 +2217,7 @@ class CastService : Service() {
             when (val switched = backend.hotSwitchUid(resolved.uid, activeKeepLocalOutput)) {
                 is AudioCaptureBackend.StartResult.Started -> {
                     activeMuteHandling = switched.muteHandling
+                    encoder?.clearPending()
                     targetPackage = resolved.packageName
                     targetLabel = newLabel
                     targetAutoDetected = autoDetected
@@ -2316,15 +2328,55 @@ class CastService : Service() {
             }
         }
 
-        val enc = if (reuseEncoder && encoder != null) {
-            encoder!!
+        val sessionHandle = handle
+        val existingEncoder = encoder
+        val enc = if (reuseEncoder && existingEncoder != null && !existingEncoder.isClosed) {
+            existingEncoder
         } else {
-            AacEncoder { au ->
-                val h = handle
-                if (h != 0L) {
-                    if (NativeBridge.pushAac(h, au) == 0) pushed++ else dropped++
+            existingEncoder?.stopAndRelease()
+            val asyncRef = AtomicReference<AsyncAacEncoder?>(null)
+            val rawEncoder = AacEncoder { au ->
+                val asyncEnc = asyncRef.get()
+                if (running.get() && !paused && sessionHandle != 0L && handle == sessionHandle &&
+                    (asyncEnc == null || asyncEnc.canDeliverCurrentAu())
+                ) {
+                    if (NativeBridge.pushAac(sessionHandle, au) == 0) pushed++ else dropped++
                 }
-            }.also { encoder = it }
+            }
+            var lastErrLogMs = Long.MIN_VALUE
+            var suppressedErrs = 0
+            AsyncAacEncoder(
+                encoder = rawEncoder,
+                clockMs = { clockMsProvider() },
+                onEncodeTiming = { endMs, elapsedMs, queueWaitMs, queueDepth ->
+                    lifecycleTelemetry.recordEncodeTiming(
+                        nowMs = endMs,
+                        encodeElapsedMs = elapsedMs,
+                        engine = activeEngineMode.id,
+                        queueDepth = queueDepth,
+                        queueWaitMs = queueWaitMs,
+                    )?.let { AppLog.w(TAG, it) }
+                },
+                onWorkerError = { err ->
+                    val nowMs = clockMsProvider()
+                    if (lastErrLogMs == Long.MIN_VALUE ||
+                        nowMs - lastErrLogMs >= CastLifecycleTelemetry.DEFAULT_RATE_LIMIT_MS
+                    ) {
+                        AppLog.w(
+                            TAG,
+                            "AAC_ENCODE_ERROR suppressed=$suppressedErrs " +
+                                "msg=${err.message ?: err.javaClass.simpleName}",
+                        )
+                        suppressedErrs = 0
+                        lastErrLogMs = nowMs
+                    } else {
+                        suppressedErrs++
+                    }
+                },
+            ).also {
+                asyncRef.set(it)
+                encoder = it
+            }
         }
 
         pcmBlocks.set(0)
@@ -2357,12 +2409,16 @@ class CastService : Service() {
                 lastFailMessage = result.messageZh
                 event(result.messageZh)
                 runCatching { backend.stop() }
+                if (!reuseEncoder) {
+                    enc.stopAndRelease()
+                    if (encoder === enc) encoder = null
+                }
                 false
             }
         }
     }
 
-    private fun onCapturedPcmFrame(enc: AacEncoder, buf: ByteArray, len: Int) {
+    internal fun onCapturedPcmFrame(enc: AsyncAacEncoder, buf: ByteArray, len: Int) {
         if (paused || !running.get()) return
         val arrivalMs = clockMsProvider()
         var framePeak = 0
@@ -2394,19 +2450,27 @@ class CastService : Service() {
             }
         }
         if (blocks % 470 == 0L) {
-            AppLog.i(TAG, "capture blocks=$blocks peak=$pcmPeak aacProduced=${enc.produced}")
+            AppLog.i(
+                TAG,
+                "capture blocks=$blocks peak=$pcmPeak aacProduced=${enc.produced} " +
+                    "encDropped=${enc.droppedFrames} encQueue=${enc.queueSize}",
+            )
             pcmPeak = 0
         }
-        val encodeStartMs = clockMsProvider()
-        enc.encode(buf, len)
-        val encodeElapsedMs = (clockMsProvider() - encodeStartMs).coerceAtLeast(0L)
-        val stallLines = lifecycleTelemetry.recordCaptureTiming(
+        val enqueueResult = enc.enqueue(buf, len, enqueuedAtMs = arrivalMs)
+        val engineId = activeEngineMode.id
+        lifecycleTelemetry.recordCaptureFrameArrival(
             frameArrivalMs = arrivalMs,
-            encodeElapsedMs = encodeElapsedMs,
-            engine = activeEngineMode.id,
-        )
-        for (line in stallLines) {
-            AppLog.w(TAG, line)
+            engine = engineId,
+        )?.let { AppLog.w(TAG, it) }
+        if (enqueueResult.droppedOldest) {
+            lifecycleTelemetry.recordEncodeQueueDrop(
+                nowMs = arrivalMs,
+                queueSize = enqueueResult.queueSize,
+                capacity = enc.capacity,
+                droppedTotal = enqueueResult.droppedTotal,
+                engine = engineId,
+            )?.let { AppLog.w(TAG, it) }
         }
     }
 
@@ -2521,7 +2585,8 @@ class CastService : Service() {
         activeMuteHandling = AudioCaptureBackend.LocalMuteHandling.MANAGED_BY_GLOBAL_STREAM_MUTE
         synchronized(captureLock) {
             stopCaptureOnlyLocked()
-            encoder?.release(); encoder = null
+            encoder?.stopAndRelease()
+            encoder = null
             val proj = projection
             val cb = projectionCallback
             projection = null
