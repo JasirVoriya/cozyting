@@ -48,6 +48,7 @@ import com.cozyting.app.capture.SilenceRecoverySnapshot
 import com.cozyting.app.capture.TargetAppSelection
 import com.cozyting.app.capture.shell.PairingNotificationGuide
 import com.cozyting.app.capture.shell.ShellCaptureBackend
+import com.cozyting.app.capture.shell.ShizukuAuthClient
 import com.cozyting.app.cast.ActiveAudioUidSelector
 import com.cozyting.app.cast.ActiveMediaSessionSelector
 import com.cozyting.app.cast.AndroidStreamMusicVolume
@@ -587,6 +588,9 @@ class CastService : Service() {
     internal val externalTakeoverPauseGuard = ExternalTakeoverPauseGuard()
     internal var pauseActiveAudioSourceOverrideForTest: ((String) -> Boolean)? = null
     internal var requestTileRefreshOverrideForTest: (() -> Unit)? = null
+    internal var seamlessPrecheckSdkIntOverrideForTest: Int? = null
+    internal var wirelessPairedOverrideForTest: (() -> Boolean)? = null
+    internal var shizukuStatusOverrideForTest: (() -> ShizukuAuthClient.StatusSnapshot)? = null
     internal enum class DisconnectPolicyMode {
         NONE,
         MANUAL,
@@ -917,15 +921,10 @@ class CastService : Service() {
 
         if (source == "app") {
             if (activeEngineMode == CaptureEngineMode.WIRELESS_DEBUG) {
-                val caps = CaptureEngineCapabilities.forSdkInt(Build.VERSION.SDK_INT)
-                val validation = caps.validate(
-                    requestedEngine = activeEngineMode,
-                    requestedScope = activeScopeMode,
-                    hasPairedCertificate = PairingNotificationGuide.keyStore(this).isPaired(),
-                    keepLocalOutput = activeKeepLocalOutput,
-                )
+                val validation = validateSeamlessCapturePrecheck()
                 if (validation is CaptureEngineCapabilities.ValidationResult.Rejected) {
-                    lastFailMessage = validation.messageZh
+                    val locCtx = AppLocaleManager.localizedContext(this)
+                    lastFailMessage = validation.message(locCtx)
                     event("无感采集前置校验拒绝：${validation.messageZh}")
                     abortEarlyStart()
                     return START_NOT_STICKY
@@ -1075,6 +1074,35 @@ class CastService : Service() {
             }
         }
         return START_NOT_STICKY
+    }
+
+    internal fun validateSeamlessCapturePrecheck(
+        sdkInt: Int = seamlessPrecheckSdkIntOverrideForTest ?: Build.VERSION.SDK_INT,
+        requestedEngine: CaptureEngineMode = activeEngineMode,
+        requestedScope: CaptureScopeMode = activeScopeMode,
+        shellAuthMethod: ShellAuthMethod = activeShellAuthMethod,
+        keepLocalOutput: Boolean = activeKeepLocalOutput,
+    ): CaptureEngineCapabilities.ValidationResult {
+        val shizukuSnap = if (shellAuthMethod == ShellAuthMethod.SHIZUKU) {
+            shizukuStatusOverrideForTest?.invoke() ?: ShizukuAuthClient.queryStatus(this)
+        } else {
+            null
+        }
+        val hasPairedCertificate = wirelessPairedOverrideForTest?.invoke()
+            ?: if (shellAuthMethod == ShellAuthMethod.WIRELESS_DEBUG) {
+                PairingNotificationGuide.keyStore(this).isPaired()
+            } else {
+                false
+            }
+        return CaptureEngineCapabilities.forSdkInt(sdkInt).validate(
+            requestedEngine = requestedEngine,
+            requestedScope = requestedScope,
+            hasPairedCertificate = hasPairedCertificate,
+            keepLocalOutput = keepLocalOutput,
+            shellAuthMethod = shellAuthMethod,
+            shizukuBinderReady = shizukuSnap?.binderReady == true,
+            shizukuPermissionGranted = shizukuSnap?.permissionGranted == true,
+        )
     }
 
     private fun resolveTargetOrFail(pkgExtra: String, certExtra: String): CaptureTargetResult.Ok? {
