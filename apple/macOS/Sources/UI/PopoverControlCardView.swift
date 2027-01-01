@@ -203,6 +203,7 @@ public struct PopoverControlCardView: View {
         .onChange(of: coordinator.isPopoverVisible) { _, visible in
             if !visible {
                 inlineSubView = .main
+                coordinator.clearVolumeDragging()
             }
         }
         .background {
@@ -582,6 +583,9 @@ public struct PopoverControlCardView: View {
                     muteAccessibilityLabel: t(coordinator.isMasterMuted ? .a11yVolumeUnmuteLabel : .a11yVolumeMuteLabel),
                     onToggleMute: {
                         Task { await coordinator.toggleMasterMute() }
+                    },
+                    onDraggingChanged: { dragging in
+                        coordinator.setMasterVolumeDragging(dragging)
                     }
                 ) { newVol in
                     Task { await coordinator.requestMasterVolume(newVol) }
@@ -790,6 +794,9 @@ public struct PopoverControlCardView: View {
                                     }
                                 }
                             },
+                            onVolumeDraggingChanged: device.kind == .thisDevice ? nil : { dragging in
+                                coordinator.setSpeakerVolumeDragging(speakerID: device.id, isDragging: dragging)
+                            },
                             onVolumeCommit: device.kind == .thisDevice ? nil : { vol in
                                 Task { await coordinator.requestSpeakerVolume(speakerID: device.id, targetVolume: vol) }
                             }
@@ -986,6 +993,7 @@ private struct NativeMacDeviceRow: View {
     let guardEnabled: Bool
     let accessibilityVolumeLabel: String
     let onTap: () -> Void
+    let onVolumeDraggingChanged: ((Bool) -> Void)?
     let onVolumeCommit: ((Int) -> Void)?
 
     @State private var isHovered: Bool = false
@@ -1068,6 +1076,7 @@ private struct NativeMacDeviceRow: View {
                     guardEnabled: guardEnabled,
                     height: 18,
                     accessibilityLabelText: accessibilityVolumeLabel,
+                    onDraggingChanged: onVolumeDraggingChanged,
                     onCommit: onVolumeCommit
                 )
                 .padding(.leading, 38)

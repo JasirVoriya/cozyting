@@ -612,6 +612,13 @@ pub fn queue_set_volume_checked(
         return err_json("stopped");
     }
     let policy = volume_guard::global_policy();
+    let live_volumes = e
+        .session
+        .lock()
+        .unwrap()
+        .clone()
+        .map(|s| s.live_receiver_volumes())
+        .unwrap_or_default();
     let (v, clamped, ready) = {
         let mut c = e.coord.lock().unwrap();
         let current_for_guard: i32 = match ip_opt {
@@ -620,14 +627,20 @@ pub fn queue_set_volume_checked(
                 let min_speaker = c
                     .desired
                     .iter()
-                    .map(|ip| c.last_speaker_volumes.get(ip).copied().unwrap_or(master))
+                    .map(|ip| {
+                        live_volumes
+                            .get(ip)
+                            .copied()
+                            .or_else(|| c.last_speaker_volumes.get(ip).copied())
+                            .unwrap_or(master)
+                    })
                     .min();
-                min_speaker.map_or(master, |m| m.min(master)) as i32
+                min_speaker.unwrap_or(master) as i32
             }
-            Some(ip) => c
-                .last_speaker_volumes
+            Some(ip) => live_volumes
                 .get(&ip)
                 .copied()
+                .or_else(|| c.last_speaker_volumes.get(&ip).copied())
                 .or(c.last_group_volume)
                 .unwrap_or(0) as i32,
         };

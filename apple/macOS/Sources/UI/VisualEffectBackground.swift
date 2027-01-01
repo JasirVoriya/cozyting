@@ -158,6 +158,7 @@ public struct ControlCenterVolumeBar: View {
     public let isMuted: Bool
     public let muteAccessibilityLabel: String?
     public let onToggleMute: (() -> Void)?
+    public let onDraggingChanged: ((Bool) -> Void)?
     public let onCommit: (Int) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -174,6 +175,7 @@ public struct ControlCenterVolumeBar: View {
         isMuted: Bool = false,
         muteAccessibilityLabel: String? = nil,
         onToggleMute: (() -> Void)? = nil,
+        onDraggingChanged: ((Bool) -> Void)? = nil,
         onCommit: @escaping (Int) -> Void
     ) {
         self.value = value
@@ -184,6 +186,7 @@ public struct ControlCenterVolumeBar: View {
         self.isMuted = isMuted
         self.muteAccessibilityLabel = muteAccessibilityLabel
         self.onToggleMute = onToggleMute
+        self.onDraggingChanged = onDraggingChanged
         self.onCommit = onCommit
     }
 
@@ -295,6 +298,9 @@ public struct ControlCenterVolumeBar: View {
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { gesture in
+                            if dragValue == nil {
+                                onDraggingChanged?(true)
+                            }
                             let raw: CGFloat
                             if hasExternalMuteButton {
                                 raw = gesture.location.x / max(trackWidth, 1)
@@ -314,6 +320,7 @@ public struct ControlCenterVolumeBar: View {
                             }
                             let finalVal = Int((min(max(raw, 0), 1) * 100.0).rounded())
                             dragValue = nil
+                            onDraggingChanged?(false)
                             onCommit(finalVal)
                         }
                 )

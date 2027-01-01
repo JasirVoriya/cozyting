@@ -67,6 +67,7 @@ import com.cozyting.app.compat.QuickSettingsTileCompat
 import com.cozyting.app.ui.AppLocaleManager
 import com.cozyting.app.ui.PostDisconnectPlaybackAction
 import com.cozyting.app.ui.PrefsCastSettingsStore
+import com.cozyting.app.ui.SharedSpeakerVolumeSyncState
 import com.cozyting.app.ui.VolumeSafetyGuard
 import org.json.JSONArray
 import org.json.JSONObject
@@ -721,6 +722,13 @@ class CastService : Service() {
                 val ip = intent.getStringExtra(EXTRA_IP).orEmpty().trim()
                 if (h != 0L && running.get()) {
                     VolumeSafetyGuard.syncToNative(settingsStore.volumeGuardPolicy())
+                    if (ip.isNotEmpty()) {
+                        SharedSpeakerVolumeSyncState.recordLocalCommand(ip, v)
+                    } else {
+                        SharedSpeakerVolumeSyncState.recordLocalGroupCommand(
+                            activeReceiverIps().associateWith { v },
+                        )
+                    }
                     val res = NativeBridge.queueSetVolumeChecked(h, ip, v, confirmed)
                     event("协调音量(${ip.ifEmpty { "全组" }}, $v, confirmed=$confirmed): $res")
                     QuickSettingsTileCompat.requestListeningState(this)
@@ -770,6 +778,7 @@ class CastService : Service() {
                     val res = NativeBridge.queueAddReceiver(h, ip)
                     if (reqVol in 0..100) {
                         VolumeSafetyGuard.syncToNative(settingsStore.volumeGuardPolicy())
+                        SharedSpeakerVolumeSyncState.recordLocalCommand(ip, reqVol)
                         NativeBridge.queueSetVolumeChecked(h, ip, reqVol, confirmed)
                     }
                     lastStats = NativeBridge.stats(h)
@@ -782,6 +791,7 @@ class CastService : Service() {
             ACTION_REMOVE -> {
                 val ip = intent.getStringExtra(EXTRA_IP).orEmpty().trim()
                 if (ip.isNotEmpty() && h != 0L) {
+                    SharedSpeakerVolumeSyncState.clearSpeaker(ip)
                     removeActiveReceiverIp(ip)
                     activeInitialIps = activeReceiverIps().toList()
                     NativeBridge.queueRemoveReceiver(h, ip)
@@ -1047,6 +1057,7 @@ class CastService : Service() {
             }
             speakerVolumesMap.forEach { (ip, vol) ->
                 if (vol != premute) {
+                    SharedSpeakerVolumeSyncState.recordLocalCommand(ip, vol)
                     NativeBridge.queueSetVolumeChecked(sessionHandle, ip, vol, volumeConfirmed)
                 }
             }
@@ -2434,6 +2445,7 @@ class CastService : Service() {
 
     private fun abortEarlyStart() {
         projectionLifecycleGuard.reset()
+        SharedSpeakerVolumeSyncState.reset()
         running.set(false)
         resetSessionCounters()
         lastStats = ""
@@ -2522,6 +2534,7 @@ class CastService : Service() {
         val h = handle
         handle = 0L
         resetSessionCounters()
+        SharedSpeakerVolumeSyncState.reset()
         lastStats = ""
         activeInitialIps = emptyList()
         clearActiveReceiverIps()

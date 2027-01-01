@@ -129,6 +129,9 @@ public final class CastCoordinator {
     private var autoDetector: AudioSourceAutoDetector?
     private var hardwareVolumeKeyInterceptor: HardwareVolumeKeyInterceptor?
     private var masterMuteState = MasterVolumeMuteState()
+    private var speakerVolumeSync = SpeakerVolumeSyncController()
+    private var isDraggingMasterVolume: Bool = false
+    private var draggingSpeakerIds: Set<String> = []
     private var autoConnectController = AutoConnectSessionController()
     private var thisDeviceNameProvider: () -> String
 
@@ -905,6 +908,23 @@ public final class CastCoordinator {
 
     // MARK: - Volume Control & High-Volume Guard (L1 Adjudicated)
 
+    public func setMasterVolumeDragging(_ dragging: Bool) {
+        isDraggingMasterVolume = dragging
+    }
+
+    public func setSpeakerVolumeDragging(speakerID: String, isDragging: Bool) {
+        if isDragging {
+            draggingSpeakerIds.insert(speakerID)
+        } else {
+            draggingSpeakerIds.remove(speakerID)
+        }
+    }
+
+    public func clearVolumeDragging() {
+        isDraggingMasterVolume = false
+        draggingSpeakerIds.removeAll()
+    }
+
     public func requestMasterVolume(_ targetVolume: Int, confirmed: Bool = false) async {
         let evaluation = VolumeGroupEvaluator.evaluateMasterChange(
             currentMaster: masterVolume,
@@ -932,10 +952,17 @@ public final class CastCoordinator {
             refreshMasterMuteIndicator()
 
             guard isCasting, let engine = l1Engine else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            var recordedTargets: [String: Int] = [:]
             for ip in selectedSpeakerIds {
                 let nextSpeaker = speakerTargets[ip] ?? clampedMaster
                 speakerVolumes[ip] = nextSpeaker
                 preferences.saveSpeakerVolume(deviceID: ip, volume: nextSpeaker)
+                recordedTargets[ip] = nextSpeaker
+            }
+            speakerVolumeSync.recordLocalGroupCommand(speakerTargets: recordedTargets, now: now)
+            for ip in selectedSpeakerIds {
+                let nextSpeaker = recordedTargets[ip] ?? clampedMaster
                 _ = try? await engine.setVolume(ip: ip, volume: Int32(nextSpeaker), confirmed: confirmed)
             }
             refreshMasterMuteIndicator()
@@ -991,8 +1018,14 @@ public final class CastCoordinator {
         refreshMasterMuteIndicator()
 
         guard isCasting, let engine = l1Engine else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        var recordedTargets: [String: Int] = [:]
         for ip in selectedSpeakerIds {
-            let targetVol = speakerTargets[ip] ?? clampedMaster
+            recordedTargets[ip] = speakerTargets[ip] ?? clampedMaster
+        }
+        speakerVolumeSync.recordLocalGroupCommand(speakerTargets: recordedTargets, now: now)
+        for ip in selectedSpeakerIds {
+            let targetVol = recordedTargets[ip] ?? clampedMaster
             _ = try? await engine.setVolume(ip: ip, volume: Int32(targetVol), confirmed: confirmed)
         }
     }
@@ -1035,6 +1068,11 @@ public final class CastCoordinator {
         refreshMasterMuteIndicator()
 
         guard isCasting, let engine = l1Engine else { return }
+        speakerVolumeSync.recordLocalCommand(
+            ip: speakerID,
+            targetVolume: clamped,
+            now: ProcessInfo.processInfo.systemUptime
+        )
         _ = try? await engine.setVolume(ip: speakerID, volume: Int32(clamped), confirmed: confirmed)
     }
 
@@ -1205,6 +1243,8 @@ public final class CastCoordinator {
             selectedSpeakerIds = []
             receiverStatsByIP = [:]
             engineStats = nil
+            speakerVolumeSync.reset()
+            clearVolumeDragging()
             logManager.castOpsLogger.record("CAST stopped")
         }
         logManager.castOpsLogger.flush()
@@ -1285,6 +1325,8 @@ public final class CastCoordinator {
         selectedSpeakerIds = []
         receiverStatsByIP = [:]
         engineStats = nil
+        speakerVolumeSync.reset()
+        clearVolumeDragging()
         errorNotice = preservingError
         let resetDevices = devices.map { d in
             Device(
@@ -1443,6 +1485,13 @@ public final class CastCoordinator {
         )
 
         let initialVolumeConfirmed = !volumeGuardEnabled || Int(targetVol) <= volumeGuardSafeLimit
+        let initialTargets = Dictionary(uniqueKeysWithValues: speakerIds.map { ip in
+            (ip, speakerVolumes[ip] ?? Int(targetVol))
+        })
+        speakerVolumeSync.recordLocalGroupCommand(
+            speakerTargets: initialTargets,
+            now: ProcessInfo.processInfo.systemUptime
+        )
         connectTask = Task { [weak self] in
             do {
                 let stats = try await engine.connect(
@@ -1476,6 +1525,11 @@ public final class CastCoordinator {
                             self.speakerVolumes[ip] = appliedVol
                             self.preferences.saveSpeakerVolume(deviceID: ip, volume: appliedVol)
                         }
+                        self.speakerVolumeSync.recordLocalCommand(
+                            ip: ip,
+                            targetVolume: appliedVol,
+                            now: ProcessInfo.processInfo.systemUptime
+                        )
                         _ = try? await engine.setVolume(
                             ip: ip,
                             volume: Int32(appliedVol),
@@ -1528,6 +1582,11 @@ public final class CastCoordinator {
                 speakerVolumes[id] = appliedVol
                 preferences.saveSpeakerVolume(deviceID: id, volume: appliedVol)
             }
+            speakerVolumeSync.recordLocalCommand(
+                ip: id,
+                targetVolume: appliedVol,
+                now: ProcessInfo.processInfo.systemUptime
+            )
             _ = try? await engine.setVolume(
                 ip: id,
                 volume: Int32(appliedVol),
@@ -1551,6 +1610,8 @@ public final class CastCoordinator {
         logManager.castOpsLogger.record("CAST remove_speaker ip=\(id)")
         _ = await engine.removeReceiver(ip: id)
         guard sessionGeneration == capturedGen, l1Engine === engine else { return }
+        speakerVolumeSync.clearSpeaker(ip: id)
+        draggingSpeakerIds.remove(id)
         receiverStatsByIP.removeValue(forKey: id)
         if !selectedSpeakerIds.isEmpty {
             lastSelectedSpeakerIds = selectedSpeakerIds
@@ -1726,6 +1787,7 @@ public final class CastCoordinator {
             next[r.ip] = r
         }
         receiverStatsByIP = next
+        syncExternalSpeakerVolumes(from: receivers)
 
         // Detect speaker voice takeover or external MiPlay sender seizing the speaker.
         if let seized = receivers.first(where: { r in
@@ -1751,6 +1813,37 @@ public final class CastCoordinator {
            receivers.allSatisfy({ $0.uiState == .streaming && $0.error == nil && !$0.isExternallyTakenOver }) {
             clearTransientCastErrorIfNeeded()
         }
+    }
+
+    private func syncExternalSpeakerVolumes(from receivers: [ReceiverStats]) {
+        let result = speakerVolumeSync.reconcile(
+            isCasting: isCasting,
+            selectedSpeakerIds: selectedSpeakerIds,
+            receivers: receivers,
+            currentMasterVolume: masterVolume,
+            currentSpeakerVolumes: speakerVolumes,
+            isDraggingMaster: isDraggingMasterVolume,
+            draggingSpeakerIds: draggingSpeakerIds,
+            isVolumeConfirmPending: pendingVolumeConfirmation != nil,
+            now: ProcessInfo.processInfo.systemUptime
+        )
+        guard result.hasChanges else { return }
+
+        var peakPositive = 0
+        for (id, vol) in result.updatedSpeakerVolumes {
+            speakerVolumes[id] = vol
+            preferences.saveSpeakerVolume(deviceID: id, volume: vol)
+            if vol > peakPositive { peakPositive = vol }
+        }
+        if let nextMaster = result.newMasterVolume {
+            masterVolume = nextMaster
+            preferences.saveMasterVolume(nextMaster)
+            if nextMaster > peakPositive { peakPositive = nextMaster }
+        }
+        if peakPositive > 0 {
+            masterMuteState.onVolumeAdjusted(to: peakPositive)
+        }
+        refreshMasterMuteIndicator()
     }
 
     private func applyRouteState(_ state: RouteState) {
