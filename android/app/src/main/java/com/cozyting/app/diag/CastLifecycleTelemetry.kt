@@ -25,6 +25,7 @@ class CastLifecycleTelemetry(
         AUDIO_MODE_CHANGED,
         CAPTURE_FRAME_GAP,
         CAPTURE_ENCODE_STALL,
+        CAPTURE_ENCODE_QUEUE_DROP,
     }
 
     private class Bucket {
@@ -99,6 +100,80 @@ class CastLifecycleTelemetry(
         if (prev == null || prev == audioMode) return null
         val suppressed = tryAcquireEmit(EventKind.AUDIO_MODE_CHANGED, observedValue = 0L, nowMs = nowMs) ?: return null
         return "CAST_LIFECYCLE event=audio_mode_changed from=$prev to=$audioMode engine=$engine suppressed=$suppressed"
+    }
+
+    /**
+     * 记录采集读线程单帧到达间隔；稳态路径（<= 阈值）返回 `null` 零字符串分配。
+     */
+    @Synchronized
+    fun recordCaptureFrameArrival(
+        frameArrivalMs: Long,
+        engine: String,
+    ): String? {
+        val prevArrival = lastFrameArrivalMs
+        lastFrameArrivalMs = frameArrivalMs
+        val gapMs = if (prevArrival > 0L) (frameArrivalMs - prevArrival).coerceAtLeast(0L) else 0L
+        if (gapMs <= frameGapThresholdMs) return null
+        val (suppressed, maxGap) = tryAcquireStallEmit(
+            EventKind.CAPTURE_FRAME_GAP,
+            gapMs,
+            frameArrivalMs,
+        ) ?: return null
+        return "CAPTURE_STALL kind=frame_gap gapMs=$gapMs maxGapMs=$maxGap " +
+            "thresholdMs=$frameGapThresholdMs suppressed=$suppressed engine=$engine"
+    }
+
+    /**
+     * 记录异步编码工作线程单帧编码耗时；稳态路径（<= 阈值）返回 `null` 零字符串分配。
+     */
+    @Synchronized
+    fun recordEncodeTiming(
+        nowMs: Long,
+        encodeElapsedMs: Long,
+        engine: String,
+        queueDepth: Int = -1,
+        queueWaitMs: Long = -1L,
+    ): String? {
+        val safeEncodeMs = encodeElapsedMs.coerceAtLeast(0L)
+        if (safeEncodeMs <= encodeStallThresholdMs) return null
+        val (suppressed, maxEncode) = tryAcquireStallEmit(
+            EventKind.CAPTURE_ENCODE_STALL,
+            safeEncodeMs,
+            nowMs,
+        ) ?: return null
+        val base = "CAPTURE_STALL kind=encode_block elapsedMs=$safeEncodeMs maxElapsedMs=$maxEncode " +
+            "thresholdMs=$encodeStallThresholdMs suppressed=$suppressed engine=$engine"
+        return buildString(base.length + 36) {
+            append(base)
+            if (queueDepth >= 0) {
+                append(" queueDepth=")
+                append(queueDepth)
+            }
+            if (queueWaitMs >= 0L) {
+                append(" queueWaitMs=")
+                append(queueWaitMs)
+            }
+        }
+    }
+
+    /**
+     * 记录异步编码队列满时淘汰最旧 PCM 帧事件（独立 5s 限频桶，避免背压期间刷屏）。
+     */
+    @Synchronized
+    fun recordEncodeQueueDrop(
+        nowMs: Long,
+        queueSize: Int,
+        capacity: Int,
+        droppedTotal: Long,
+        engine: String,
+    ): String? {
+        val (suppressed, maxDropped) = tryAcquireStallEmit(
+            EventKind.CAPTURE_ENCODE_QUEUE_DROP,
+            droppedTotal.coerceAtLeast(0L),
+            nowMs,
+        ) ?: return null
+        return "CAPTURE_STALL kind=encode_queue_drop queueSize=$queueSize capacity=$capacity " +
+            "droppedTotal=$maxDropped suppressed=$suppressed engine=$engine"
     }
 
     /**
