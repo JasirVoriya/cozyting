@@ -20,7 +20,10 @@
 //! 注：序号是**每条连接**独立的；引导+准备阶段使用 0..15，运行期序号从 16 开始递增。
 
 use crate::commands as c;
-use crate::frame::{decode_notify, decode_scalar5, device_info_meta, encode_volume, DeviceInfoMeta, Frame};
+use crate::frame::{
+    decode_notify_detail, decode_scalar5, device_info_meta, encode_volume, is_volume_notify_label,
+    DeviceInfoMeta, Frame,
+};
 use crate::auth::legacy;
 use crate::{proto, Result};
 use std::io::{BufReader, BufWriter, Write};
@@ -310,11 +313,18 @@ impl ControlSession {
     }
 
     fn absorb_notify(&mut self, f: &Frame) {
-        if let Some((label, v)) = decode_notify(&f.payload) {
-            match (label.as_str(), v) {
+        if let Some(decoded) = decode_notify_detail(&f.payload) {
+            match (decoded.label.as_str(), decoded.as_u8()) {
                 ("state", Some(v)) => self.status.state = Some(v as u32),
                 ("first-audiopcm", Some(1)) => self.status.first_audio_pcm = true,
-                _ => log::debug!("notify {label}={v:?}"),
+                _ => {
+                    if is_volume_notify_label(&decoded.label) {
+                        if let Some(vol) = decoded.volume_value() {
+                            self.status.volume = Some(vol);
+                        }
+                    }
+                    log::debug!("notify {}", decoded.format_summary());
+                }
             }
         }
     }
@@ -787,6 +797,8 @@ impl RuntimeWriter {
     pub fn heartbeat(&self) -> Result<u16> { self.write(c::HEARTBEAT, vec![]) }
     /// 发送 SetVolume(0x000c)，ACK(0x000d) 匹配由读循环回调完成。
     pub fn set_volume(&self, v: u8) -> Result<u16> { self.write(c::SET_VOLUME, encode_volume(v).to_vec()) }
+    /// 发送 GetVolume(0x000e)，ACK(0x000f) 由运行期读循环异步回写 `ReceiverStats.volume_now`。
+    pub fn get_volume(&self) -> Result<u16> { self.write(c::GET_VOLUME, vec![]) }
     pub fn pause(&self) -> Result<u16> { self.write(c::PAUSE, vec![]) }
     /// 恢复播放：连续发送两次 Resume(0x0006)，间隔 29ms。
     pub fn resume(&self) -> Result<()> {

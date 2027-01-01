@@ -84,6 +84,8 @@ class HardwareVolumeKeyController(
         }
     }
 
+    fun isAdjusting(): Boolean = pendingTarget != null || interceptedDown
+
     fun cancel() {
         interceptedDown = false
         pendingTarget = null

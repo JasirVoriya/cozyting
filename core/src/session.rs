@@ -10,7 +10,10 @@ use crate::clock::now_us;
 use crate::clock_sync::TimerServer;
 use crate::commands as c;
 use crate::control::{ControlSession, RuntimeWriter, SourceIdentity};
-use crate::frame::{decode_notify, encode_volume, Frame};
+use crate::frame::{
+    decode_notify_detail, decode_volume_ack, encode_volume, format_compact_hex,
+    is_volume_notify_label, Frame, NotifyValue,
+};
 use crate::latency::{self, LATENCY_DEFINITION};
 use crate::media::{Packetizer, PacketizerState};
 use crate::rtsp::{read_message, SourceRtsp};
@@ -937,27 +940,143 @@ fn mark_receiver_external_takeover(
     }
 }
 
-/// 处理运行期 8899 `NOTIFY` 帧；仅对显式接管信号（如 `seize=2`）标记接管退出，
-/// 单纯 `key-pause` / `key-resume`（小爱单次唤醒问话）不触发断连或接管。
+/// 运行期 `GET_VOLUME` 回查节流/合并器：
+/// - 同一时刻每台音箱最多保持 1 条在途 `GET_VOLUME`，防止小爱连调/硬件长按触发 91 次 `notify volume` 时风暴写盘；
+/// - 若在途期间又收到新 `volume` / `sync-volume` 通知，标记 `dirty=true`，待本轮 `GET_VOLUME_ACK` 返回后立即补发 1 次，确保捕获最终稳态音量；
+/// - 若音箱固件未应答 `GET_VOLUME_ACK`，超过 `VOLUME_POLL_IN_FLIGHT_TIMEOUT_US` 后自动解除阻塞，允许后续通知重新触发。
+const VOLUME_POLL_IN_FLIGHT_TIMEOUT_US: i64 = 2_000_000;
+
+#[derive(Debug, Default)]
+struct VolumePollTracker {
+    in_flight: bool,
+    dirty: bool,
+    last_sent_us: i64,
+}
+
+impl VolumePollTracker {
+    fn request_poll(&mut self, now_us: i64) -> bool {
+        if self.in_flight
+            && now_us.saturating_sub(self.last_sent_us) < VOLUME_POLL_IN_FLIGHT_TIMEOUT_US
+        {
+            self.dirty = true;
+            return false;
+        }
+        self.in_flight = true;
+        self.dirty = false;
+        self.last_sent_us = now_us;
+        true
+    }
+
+    fn mark_direct_update(&mut self) {
+        self.dirty = false;
+    }
+
+    fn on_ack(&mut self, now_us: i64) -> bool {
+        if self.dirty {
+            self.in_flight = true;
+            self.dirty = false;
+            self.last_sent_us = now_us;
+            true
+        } else {
+            self.in_flight = false;
+            false
+        }
+    }
+
+    fn clear_in_flight(&mut self) {
+        self.in_flight = false;
+    }
+}
+
+/// 运行期控制 `NOTIFY` 处理结果：指示是否已直接更新 `volume_now` 或需触发一次 `GET_VOLUME` 回查。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ControlNotifyAction {
+    None,
+    VolumeUpdated(u8),
+    PollVolume,
+}
+
+/// 处理运行期 8899 `NOTIFY` 帧；
+/// - 显式接管信号（如 `seize=2`）标记接管退出；单纯 `key-pause` / `key-resume` 不触发断连或接管；
+/// - `volume` / `sync-volume` 通知：能直接解出 `0..=100` 标量时立即回写 `ReceiverStats.volume_now`，
+///   无法直接解出（空载荷或未知格式）时记录紧凑十六进制并返回 `ControlNotifyAction::PollVolume` 触发 `GET_VOLUME` 回查。
 fn handle_control_notify(
     ip: Ipv4Addr,
     payload: &[u8],
     alive: &AtomicBool,
     external_takeover: &AtomicBool,
     stats: &Mutex<ReceiverStats>,
-) {
-    let decoded = decode_notify(payload);
+) -> ControlNotifyAction {
+    let decoded = decode_notify_detail(payload);
     let txt = decoded
         .as_ref()
-        .map(|(l, v)| format!("{l}={}", opt(v)))
-        .unwrap_or_else(|| format!("raw:{:02x?}", payload));
+        .map(|d| d.format_summary())
+        .unwrap_or_else(|| format!("raw:{}", format_compact_hex(payload, 32)));
     log::info!("[{ip}] notify {txt}");
-    stats.lock().unwrap().notifies.push(format!("{}ms {txt}", now_us() / 1000));
-    if let Some((label, val)) = decoded {
-        if is_takeover_notify(&label, val) {
-            mark_receiver_external_takeover(ip, format!("notify:{txt}"), alive, external_takeover, stats);
+    stats
+        .lock()
+        .unwrap()
+        .notifies
+        .push(format!("{}ms {txt}", now_us() / 1000));
+    let Some(decoded) = decoded else {
+        return ControlNotifyAction::None;
+    };
+    if is_takeover_notify(&decoded.label, decoded.as_u8()) {
+        mark_receiver_external_takeover(
+            ip,
+            format!("notify:{txt}"),
+            alive,
+            external_takeover,
+            stats,
+        );
+        return ControlNotifyAction::None;
+    }
+    if is_volume_notify_label(&decoded.label) {
+        if let Some(vol) = decoded.volume_value() {
+            stats.lock().unwrap().volume_now = Some(vol);
+            log::info!("[{ip}] notify {} updated volume_now={vol}", decoded.label);
+            return ControlNotifyAction::VolumeUpdated(vol);
+        }
+        if let NotifyValue::Unknown { value_type, ref raw } = decoded.value {
+            log::info!(
+                "[{ip}] notify {} unknown payload type={value_type:#04x} hex={}; polling GET_VOLUME",
+                decoded.label,
+                format_compact_hex(raw, 32)
+            );
+        } else {
+            log::info!(
+                "[{ip}] notify {} has no scalar volume ({txt}); polling GET_VOLUME",
+                decoded.label
+            );
+        }
+        return ControlNotifyAction::PollVolume;
+    }
+    ControlNotifyAction::None
+}
+
+/// 处理运行期 `GET_VOLUME_ACK(0x000f)` 帧：回写 `ReceiverStats.volume_now` 并在未知载荷时打印紧凑十六进制。
+fn handle_control_get_volume_ack(
+    ip: Ipv4Addr,
+    sequence: u16,
+    payload: &[u8],
+    stats: &Mutex<ReceiverStats>,
+    volume_poll: &Mutex<VolumePollTracker>,
+    now: i64,
+) -> bool {
+    match decode_volume_ack(payload) {
+        Some(raw) => {
+            let vol = raw.min(100);
+            stats.lock().unwrap().volume_now = Some(vol);
+            log::info!("[{ip}] GET_VOLUME_ACK seq={sequence} volume_now={vol}");
+        }
+        None => {
+            log::warn!(
+                "[{ip}] GET_VOLUME_ACK seq={sequence} unrecognized payload hex={}",
+                format_compact_hex(payload, 32)
+            );
         }
     }
+    volume_poll.lock().unwrap().on_ack(now)
 }
 
 /// 处理 RTSP 运行期单条消息；返回 `false` 表示应退出 RTSP 读循环。
@@ -1165,15 +1284,17 @@ fn connect_receiver(
     let pending_ack: Arc<Mutex<Option<(u16, SyncSender<Frame>)>>> = Arc::new(Mutex::new(None));
     let last_rx_us = Arc::new(AtomicI64::new(now_us()));
     let rx_stall = Arc::new(AtomicBool::new(false));
-    let (pa, st3, rw, al, et3, lr, stall) = (
+    let (pa, st3, rw, rw_poll, al, et3, lr, stall) = (
         pending_ack.clone(),
         stats.clone(),
+        runtime.clone(),
         runtime.clone(),
         alive.clone(),
         external_takeover.clone(),
         last_rx_us.clone(),
         rx_stall.clone(),
     );
+    let volume_poll = Arc::new(Mutex::new(VolumePollTracker::default()));
     let bh3 = blackhole_until.clone();
     let ctl_mute = runtime.mute_handle();
     let heartbeat_timeout = cfg.heartbeat_timeout;
@@ -1185,7 +1306,44 @@ fn connect_receiver(
                     let mut s = st3.lock().unwrap();
                     s.state = status.state.or(s.state);
                 }
-                handle_control_notify(ip, &f.payload, &al, &et3, &st3);
+                match handle_control_notify(ip, &f.payload, &al, &et3, &st3) {
+                    ControlNotifyAction::None => {}
+                    ControlNotifyAction::VolumeUpdated(_) => {
+                        volume_poll.lock().unwrap().mark_direct_update();
+                    }
+                    ControlNotifyAction::PollVolume => {
+                        if al.load(Ordering::Relaxed)
+                            && !et3.load(Ordering::Relaxed)
+                            && volume_poll.lock().unwrap().request_poll(now_us())
+                        {
+                            if let Err(e) = rw_poll.get_volume() {
+                                volume_poll.lock().unwrap().clear_in_flight();
+                                log::warn!("[{ip}] GET_VOLUME poll failed: {e}");
+                            }
+                        }
+                    }
+                }
+                return;
+            }
+            if f.command == c::GET_VOLUME_ACK {
+                {
+                    let mut s = st3.lock().unwrap();
+                    s.state = status.state.or(s.state);
+                }
+                let need_followup = handle_control_get_volume_ack(
+                    ip,
+                    f.sequence,
+                    &f.payload,
+                    &st3,
+                    &volume_poll,
+                    now_us(),
+                );
+                if need_followup && al.load(Ordering::Relaxed) && !et3.load(Ordering::Relaxed) {
+                    if let Err(e) = rw_poll.get_volume() {
+                        volume_poll.lock().unwrap().clear_in_flight();
+                        log::warn!("[{ip}] follow-up GET_VOLUME poll failed: {e}");
+                    }
+                }
                 return;
             }
             let mut s = st3.lock().unwrap();
@@ -1831,6 +1989,18 @@ impl CastSession {
             || self.inner.receivers.lock().unwrap().iter().any(|r| r.ip == ip && r.is_taken_over())
     }
 
+    /// 返回当前存活接收端的实时音量快照（来自 `ReceiverStats.volume_now`），供高音量安全裁决与重连同步。
+    pub fn live_receiver_volumes(&self) -> std::collections::HashMap<Ipv4Addr, u8> {
+        self.inner
+            .receivers
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.alive.load(Ordering::Relaxed) && !r.is_taken_over())
+            .filter_map(|r| r.stats.lock().unwrap().volume_now.map(|v| (r.ip, v.min(100))))
+            .collect()
+    }
+
     pub fn stats(&self) -> Vec<ReceiverStats> {
         let off = self.inner.current_offset();
         let now = now_us();
@@ -2010,6 +2180,9 @@ impl SuperviseState {
             taken_over_insert(inner, ip, st);
         }
         for (ip, st) in dead {
+            if let Some(vol) = st.volume_now {
+                inner.speaker_target_volumes.lock().unwrap().insert(ip, vol.min(100));
+            }
             self.backoff.entry(ip).or_insert((now + Duration::from_secs(2), 0));
             pending_insert(inner, ip, st);
         }
@@ -4095,5 +4268,173 @@ mod tests {
 
         session.inner.stop.store(true, Ordering::Relaxed);
         s_zero.inner.stop.store(true, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn notify_volume_direct_and_unknown_fallback_with_get_volume_ack_and_coalescing() {
+        let ip: Ipv4Addr = "192.0.2.90".parse().unwrap();
+        let (session, _peer) = test_session_with_active_receiver(
+            CastConfig::default(),
+            ReceiverStats {
+                ip: ip.to_string(),
+                phase: "streaming".into(),
+                volume_now: Some(30),
+                ..Default::default()
+            },
+            true,
+            false,
+            false,
+            Some(now_us() + 400_000),
+        );
+
+        let tracker = Mutex::new(VolumePollTracker::default());
+        {
+            let rs = session.inner.receivers.lock().unwrap();
+            let r = &rs[0];
+
+            // 1) Direct u32be volume notify updates volume_now immediately without polling
+            let mut p_direct = vec![b"volume".len() as u8];
+            p_direct.extend_from_slice(b"volume");
+            p_direct.push(0x05);
+            p_direct.extend_from_slice(&48u32.to_be_bytes());
+            let act1 = handle_control_notify(ip, &p_direct, &r.alive, &r.external_takeover, &r.stats);
+            assert_eq!(act1, ControlNotifyAction::VolumeUpdated(48));
+            assert_eq!(r.stats.lock().unwrap().volume_now, Some(48));
+
+            // 2) Signal-only `sync-volume=null` triggers GET_VOLUME fallback
+            let mut p_null = vec![b"sync-volume".len() as u8];
+            p_null.extend_from_slice(b"sync-volume");
+            let act2 = handle_control_notify(ip, &p_null, &r.alive, &r.external_takeover, &r.stats);
+            assert_eq!(act2, ControlNotifyAction::PollVolume);
+            assert!(tracker.lock().unwrap().request_poll(1_000_000));
+
+            // 3) Burst unknown payload notify while first GET_VOLUME is in flight coalesces cleanly
+            let mut p_unk = vec![b"volume".len() as u8];
+            p_unk.extend_from_slice(b"volume");
+            p_unk.extend_from_slice(&[0x09, 0xde, 0xad, 0xbe, 0xef]);
+            let act3 = handle_control_notify(ip, &p_unk, &r.alive, &r.external_takeover, &r.stats);
+            assert_eq!(act3, ControlNotifyAction::PollVolume);
+            assert!(
+                !tracker.lock().unwrap().request_poll(1_050_000),
+                "in-flight GET_VOLUME must coalesce burst notifies"
+            );
+            assert!(
+                r.stats
+                    .lock()
+                    .unwrap()
+                    .notifies
+                    .iter()
+                    .any(|n| n.contains("09deadbeef")),
+                "unknown payload compact hex must be recorded for real-device diagnostics"
+            );
+
+            // 4) First GET_VOLUME_ACK updates volume_now and requests 1 follow-up GET_VOLUME for the dirty burst
+            let ack1 = [0x00, 0x00, 0x00, 0x00, 52]; // 5-byte scalar = 52
+            let need_followup = handle_control_get_volume_ack(ip, 17, &ack1, &r.stats, &tracker, 1_100_000);
+            assert_eq!(r.stats.lock().unwrap().volume_now, Some(52));
+            assert!(need_followup, "dirty burst must trigger one follow-up GET_VOLUME");
+
+            // 5) Follow-up GET_VOLUME_ACK (4-byte format) settles final volume and clears in_flight
+            let ack2 = 64u32.to_be_bytes();
+            let need_followup2 = handle_control_get_volume_ack(ip, 18, &ack2, &r.stats, &tracker, 1_150_000);
+            assert_eq!(r.stats.lock().unwrap().volume_now, Some(64));
+            assert!(!need_followup2);
+
+            // 6) Unrecognized GET_VOLUME_ACK payload leaves volume_now untouched (no panic/corrupt value)
+            let bad_ack = [0x01, 0x02];
+            let need_followup3 = handle_control_get_volume_ack(ip, 19, &bad_ack, &r.stats, &tracker, 1_200_000);
+            assert_eq!(r.stats.lock().unwrap().volume_now, Some(64));
+            assert!(!need_followup3);
+        }
+
+        // Verify stats_json backward compatibility and updated volume_now
+        let json = session.stats_json();
+        assert!(json.contains("\"volume_now\":64"), "{json}");
+        assert_eq!(session.live_receiver_volumes().get(&ip), Some(&64));
+
+        // Verify ordinary disconnect preserves externally synced volume_now for reconnect config
+        {
+            let rs = session.inner.receivers.lock().unwrap();
+            rs[0].stats.lock().unwrap().error = Some("simulated drop".into());
+        }
+        let mut sup = SuperviseState::default();
+        sup.step(&session.inner, Instant::now(), |_, _| Err(Error::Protocol("noop".into())));
+        let reconnect_cfg = session.inner.resolve_reconnect_config(ip, 0);
+        assert_eq!(reconnect_cfg.volume_after_play, Some(64));
+
+        session.inner.stop.store(true, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn runtime_control_loop_polls_get_volume_on_null_notify_and_updates_stats() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            sock.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            // Send NOTIFY `volume=null` (no value bytes)
+            let mut notify_payload = vec![b"volume".len() as u8];
+            notify_payload.extend_from_slice(b"volume");
+            Frame::new(c::NOTIFY, 1, notify_payload).write_to(&mut sock).unwrap();
+            sock.flush().unwrap();
+
+            // Expect client to send GET_VOLUME (0x000e)
+            let req = Frame::read_from(&mut sock).unwrap();
+            assert_eq!(req.command, c::GET_VOLUME);
+            assert!(req.payload.is_empty());
+
+            // Reply GET_VOLUME_ACK (0x000f) with 5-byte scalar = 77
+            Frame::new(c::GET_VOLUME_ACK, req.sequence, vec![0x00, 0x00, 0x00, 0x00, 77])
+                .write_to(&mut sock)
+                .unwrap();
+            sock.flush().unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+        });
+
+        let client_sock = TcpStream::connect(addr).unwrap();
+        client_sock.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut reader = BufReader::new(client_sock.try_clone().unwrap());
+        let mut writer = client_sock;
+
+        let stats = Arc::new(Mutex::new(ReceiverStats {
+            ip: "192.0.2.91".into(),
+            phase: "streaming".into(),
+            volume_now: Some(30),
+            ..Default::default()
+        }));
+        let alive = Arc::new(AtomicBool::new(true));
+        let external_takeover = Arc::new(AtomicBool::new(false));
+        let tracker = Mutex::new(VolumePollTracker::default());
+
+        // Frame 1: NOTIFY volume=null -> triggers GET_VOLUME
+        let f1 = Frame::read_from(&mut reader).unwrap();
+        assert_eq!(f1.command, c::NOTIFY);
+        let action = handle_control_notify(
+            "192.0.2.91".parse().unwrap(),
+            &f1.payload,
+            &alive,
+            &external_takeover,
+            &stats,
+        );
+        assert_eq!(action, ControlNotifyAction::PollVolume);
+        assert!(tracker.lock().unwrap().request_poll(now_us()));
+        Frame::empty(c::GET_VOLUME, 16).write_to(&mut writer).unwrap();
+        writer.flush().unwrap();
+
+        // Frame 2: GET_VOLUME_ACK -> updates stats.volume_now to 77
+        let f2 = Frame::read_from(&mut reader).unwrap();
+        assert_eq!(f2.command, c::GET_VOLUME_ACK);
+        let need_more = handle_control_get_volume_ack(
+            "192.0.2.91".parse().unwrap(),
+            f2.sequence,
+            &f2.payload,
+            &stats,
+            &tracker,
+            now_us(),
+        );
+        assert!(!need_more);
+        assert_eq!(stats.lock().unwrap().volume_now, Some(77));
+
+        server.join().unwrap();
     }
 }

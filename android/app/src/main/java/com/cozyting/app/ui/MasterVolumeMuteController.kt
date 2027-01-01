@@ -285,6 +285,31 @@ object SharedMasterVolumeMuteState {
         }
     }
 
+    /**
+     * 记录来自音箱侧（`stats_json.volume_now`）的外部音量反向同步结果，
+     * 保证 `MainActivity` 与 `QuickCastPanelActivity` 共享视图状态并在外部调高音量至 > 0% 时自动退出静音态。
+     */
+    fun recordExternalVolumeSync(masterVolume: Int?, updatedSpeakerVolumes: Map<String, Int>) {
+        if (masterVolume == null && updatedSpeakerVolumes.isEmpty()) return
+        synchronized(lock) {
+            var peakPositive = 0
+            masterVolume?.let { raw ->
+                val clamped = raw.coerceIn(0, 100)
+                lastMasterVolume = clamped
+                if (clamped > peakPositive) peakPositive = clamped
+            }
+            updatedSpeakerVolumes.forEach { (id, raw) ->
+                val clamped = raw.coerceIn(0, 100)
+                lastSpeakerVolumes[id] = clamped
+                if (clamped > peakPositive) peakPositive = clamped
+            }
+            if (peakPositive > 0) {
+                controller.onVolumeAdjusted(peakPositive)
+            }
+            revision += 1L
+        }
+    }
+
     fun onCastSpeakersActivated(
         speakerIds: Set<String>,
         currentMasterVolume: Int,

@@ -82,6 +82,7 @@ import com.cozyting.app.ui.MasterVolumeMuteController
 import com.cozyting.app.ui.NowPlayingCardController
 import com.cozyting.app.ui.PrefsCastSettingsStore
 import com.cozyting.app.ui.SharedMasterVolumeMuteState
+import com.cozyting.app.ui.SharedSpeakerVolumeSyncState
 import com.cozyting.app.ui.SharedUidConsentDialog
 import com.cozyting.app.ui.SilenceRecoveryBannerController
 import com.cozyting.app.ui.UiComponents
@@ -238,7 +239,9 @@ class QuickCastPanelActivity : Activity() {
     private var suppressRoute = false
     private var castRequested = false
     private var stopRequested = false
+    private var draggingMasterVolume = false
     private var draggingSpeakerVolume = false
+    private val draggingSpeakerIds = linkedSetOf<String>()
     private var pendingDeviceListRender = false
     private var pendingStart: Intent? = null
     private var pendingCompatFallbackSpeakers: Set<String>? = null
@@ -307,6 +310,7 @@ class QuickCastPanelActivity : Activity() {
             }
             refreshSilenceRecoveryBannerUi()
             val stats = runCatching { JSONObject(CastService.lastStats) }.getOrNull()
+            syncExternalSpeakerVolumesFromStats(stats)
             updateLatencyAndSubtitleIndicators(stats)
             if (::nowPlayingCard.isInitialized) {
                 nowPlayingCard.tickProgress()
@@ -394,6 +398,9 @@ class QuickCastPanelActivity : Activity() {
 
     override fun onPause() {
         volumeKeyController.cancel()
+        draggingMasterVolume = false
+        draggingSpeakerVolume = false
+        draggingSpeakerIds.clear()
         super.onPause()
     }
 
@@ -767,8 +774,11 @@ class QuickCastPanelActivity : Activity() {
                         }
                     }
                 }
-                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStartTrackingTouch(s: SeekBar?) {
+                    draggingMasterVolume = true
+                }
                 override fun onStopTrackingTouch(s: SeekBar?) {
+                    draggingMasterVolume = false
                     handleMasterVolumeReleased(progress)
                 }
             })
@@ -1957,11 +1967,13 @@ class QuickCastPanelActivity : Activity() {
                     }
                     override fun onStartTrackingTouch(s: SeekBar?) {
                         draggingSpeakerVolume = true
+                        draggingSpeakerIds.add(d.id)
                     }
                     override fun onStopTrackingTouch(s: SeekBar?) {
-                        draggingSpeakerVolume = false
+                        draggingSpeakerIds.remove(d.id)
+                        draggingSpeakerVolume = draggingSpeakerIds.isNotEmpty()
                         handleSpeakerVolumeReleased(d.id, d.name, progress)
-                        if (pendingDeviceListRender) {
+                        if (pendingDeviceListRender && !draggingSpeakerVolume) {
                             pendingDeviceListRender = false
                             renderDevices()
                         }
@@ -2024,6 +2036,7 @@ class QuickCastPanelActivity : Activity() {
                         }
                         updateMasterMuteButtonVisual(masterVolume)
                         CastService.primeConnectingReceivers(setOf(e.id))
+                        SharedSpeakerVolumeSyncState.recordLocalCommand(e.id, targetVol)
                         startService(
                             Intent(this, CastService::class.java).setAction(CastService.ACTION_ADD)
                                 .putExtra(CastService.EXTRA_IP, e.id)
@@ -2145,6 +2158,9 @@ class QuickCastPanelActivity : Activity() {
         val speakerVolumesJson = JSONObject().apply {
             speakerIds.forEach { id -> speakerVolume[id]?.let { put(id, it) } }
         }.toString()
+        SharedSpeakerVolumeSyncState.recordLocalGroupCommand(
+            speakerIds.associateWith { id -> speakerVolume[id] ?: masterVolume },
+        )
         val base = Intent(this, CastService::class.java).setAction(CastService.ACTION_START)
             .putExtra(CastService.EXTRA_IPS, ips)
             .putExtra(CastService.EXTRA_DELAY, settingsStore.delayMs)
@@ -2486,12 +2502,16 @@ class QuickCastPanelActivity : Activity() {
         }
         if (CastService.running.get() || castRequested) {
             if (sendGroupZero || targetSpeakers.isEmpty()) {
+                SharedSpeakerVolumeSyncState.recordLocalGroupCommand(
+                    routeState.selectedSpeakerIds.associateWith { clampedMaster },
+                )
                 startService(
                     Intent(this, CastService::class.java).setAction(CastService.ACTION_VOLUME)
                         .putExtra(CastService.EXTRA_VOLUME, clampedMaster)
                         .putExtra(CastService.EXTRA_VOLUME_CONFIRMED, confirmed),
                 )
             } else {
+                SharedSpeakerVolumeSyncState.recordLocalGroupCommand(targetSpeakers)
                 targetSpeakers.forEach { (id, vol) ->
                     startService(
                         Intent(this, CastService::class.java).setAction(CastService.ACTION_VOLUME)
@@ -2559,6 +2579,9 @@ class QuickCastPanelActivity : Activity() {
             settingsStore.saveSpeakerVolumes(speakerVolume)
         }
         if (CastService.running.get() || castRequested) {
+            SharedSpeakerVolumeSyncState.recordLocalGroupCommand(
+                routeState.selectedSpeakerIds.associateWith { clamped },
+            )
             startService(
                 Intent(this, CastService::class.java).setAction(CastService.ACTION_VOLUME)
                     .putExtra(CastService.EXTRA_VOLUME, clamped)
@@ -2580,6 +2603,7 @@ class QuickCastPanelActivity : Activity() {
         applySpeakerVolumeVisual(deviceId, clamped)
         updateMasterMuteButtonVisual(masterVolume)
         if (CastService.running.get() || castRequested) {
+            SharedSpeakerVolumeSyncState.recordLocalCommand(deviceId, clamped)
             startService(
                 Intent(this, CastService::class.java).setAction(CastService.ACTION_VOLUME)
                     .putExtra(CastService.EXTRA_IP, deviceId)
@@ -2653,6 +2677,71 @@ class QuickCastPanelActivity : Activity() {
             onSecondary = onConfirm,
             onDismissed = { volumeConfirmDialog = null },
         )
+    }
+
+    private fun syncExternalSpeakerVolumesFromStats(
+        stats: JSONObject?,
+        nowMs: Long = SharedSpeakerVolumeSyncState.nowMs(),
+    ): Boolean {
+        if (!::routeState.isInitialized) return false
+        val isCasting = (CastService.running.get() && !stopRequested) || castRequested
+        val result = SharedSpeakerVolumeSyncState.reconcile(
+            isCasting = isCasting,
+            selectedSpeakerIds = routeState.selectedSpeakerIds,
+            stats = stats,
+            currentMasterVolume = masterVolume,
+            currentSpeakerVolumes = speakerVolume,
+            isDraggingMaster = draggingMasterVolume || volumeKeyController.isAdjusting(),
+            draggingSpeakerIds = draggingSpeakerIds,
+            isVolumeConfirmPending = volumeConfirmDialog?.isShowing == true,
+            nowMs = nowMs,
+        )
+        if (!result.hasChanges) return false
+
+        val policy = settingsStore.volumeGuardPolicy()
+        result.updatedSpeakerVolumes.forEach { (id, vol) ->
+            speakerVolume[id] = vol
+            speakerVolumeViews[id]?.first?.progress = vol
+            applySpeakerVolumeVisual(id, vol)
+        }
+        result.newMasterVolume?.let { nextMaster ->
+            masterVolume = nextMaster
+            if (!VolumeSafetyGuard.isInHighVolumeZone(policy, nextMaster)) {
+                masterVolumeConfirmedHigh = false
+            }
+            if (::volumeBar.isInitialized) {
+                volumeBar.progress = nextMaster
+            }
+            applyMasterVolumeVisual(nextMaster)
+        }
+        SharedMasterVolumeMuteState.recordExternalVolumeSync(
+            masterVolume = result.newMasterVolume,
+            updatedSpeakerVolumes = result.updatedSpeakerVolumes,
+        )
+        lastSyncedVolumeRevision = SharedMasterVolumeMuteState.currentRevision()
+        updateMasterMuteButtonVisual(masterVolume)
+        if (!BuildConfig.IS_ACCEPTANCE) {
+            result.newMasterVolume?.let { settingsStore.saveMasterVolume(it) }
+            if (result.updatedSpeakerVolumes.isNotEmpty()) {
+                settingsStore.saveSpeakerVolumes(speakerVolume)
+            }
+        }
+        return true
+    }
+
+    internal fun syncExternalSpeakerVolumesForTest(
+        statsJson: String,
+        nowMs: Long = SharedSpeakerVolumeSyncState.nowMs(),
+    ): Boolean = syncExternalSpeakerVolumesFromStats(
+        stats = runCatching { JSONObject(statsJson) }.getOrNull(),
+        nowMs = nowMs,
+    )
+
+    internal fun setVolumeDraggingForTest(master: Boolean = false, speakerIds: Set<String> = emptySet()) {
+        draggingMasterVolume = master
+        draggingSpeakerIds.clear()
+        draggingSpeakerIds.addAll(speakerIds)
+        draggingSpeakerVolume = draggingSpeakerIds.isNotEmpty()
     }
 
     private fun updateLatencyAndSubtitleIndicators(stats: JSONObject?) {
