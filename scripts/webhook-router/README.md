@@ -11,7 +11,7 @@
 | `common.py` | 纯 Python 3 标准库公共模块：安全闸门路径裁决、Handoff 结构与路径穿越硬校验、SQLite 冷却库、GitHub App `gh` 封装、CI 等待、合并回写与兜底关单 |
 | `orca-role-helper.py` | 供三个 Orca Bot 调用的确定性 CLI（`check-pr-gate` / `dispatch-handoff` / `pr-merged-writeback`） |
 | `triage-sweep.py` | 纯标准库只读漏单巡检脚本：扫描近 N 天（默认 7 天）未获 `cozyting-triage[bot]` 评论的 Open Issue，带 6 小时仓库外 SQLite 冷却，供 Orca `--precheck` 零成本跳过空跑并补漏 |
-| `automation-watchdog.py` | 纯标准库无模型依赖失败监控脚本：巡检目标 Orca 自动化最近运行的 `dispatch_failed` / `failed` 记录，通过 `orca bot post` 通知主人并仅在投递成功后写入 `0600` 已告警账本 |
+| `automation-watchdog.py` | 纯标准库无模型依赖失败监控脚本：巡检一个或多个目标 Orca 自动化最近运行的 `dispatch_failed` / `failed` 记录，默认 `auto` 模式优先 `orca bot post --to owner` 并在未绑定外部 IM 时自动降级到原生 Orca 站内信（`orca orchestration send`），仅在投递成功后写入 `0600` 分自动化已告警账本 |
 | `systemd/` | `cozyting-automation-watchdog.service` 与 `.timer`（每 15 分钟、`Persistent=true`）用户级 systemd 模板 |
 | `gh-app-token.sh` | 为 `triage` / `developer` / `reviewer` 三个 GitHub App 签发 1 小时 Installation Token（内置阻止 `developer` 直推 `main`） |
 | `webhook.env.example` | 仓库外 `~/.config/cozyting/webhook.env` 环境变量模板 |
@@ -29,13 +29,16 @@
 
 为避免同模型配额耗尽时告警自动化本身也 `dispatch_failed`，`automation-watchdog.py` 完全不依赖任何 LLM，由本机用户级 `systemd` 定时驱动：
 
-- **工作原理**：通过 `ORCA_CLI_COMMAND`（默认 `orca`）执行 `automations runs --id <id> --limit 20 --json`（`shell=False`），筛选尚未记录在 `~/.config/cozyting/webhook-router/state/automation_watchdog_seen.json`（权限 `0600`）中的 `dispatch_failed` / `failed` 运行，拼装纯文本告警（含 run 编号、UTC 时间、subject 与错误信息）经 `bot post --to owner --bot <bot> --text-file - --json` 发送给主人，**仅在发送成功后**才原子写回已告警 run ID。
+- **工作原理**：通过 `ORCA_CLI_COMMAND`（默认 `orca`）对一个或多个目标自动化（`ORCA_WATCHDOG_AUTOMATION_IDS` 逗号分隔，向后兼容单 ID `ORCA_WATCHDOG_AUTOMATION_ID` 或重复 `--automation-id`）执行 `automations runs --id <id> --limit 20 --json`（`shell=False`），筛选尚未记录在 `~/.config/cozyting/webhook-router/state/automation_watchdog_seen.json`（权限 `0600`，按自动化 ID 分桶并向后兼容旧版 `seen_ids`）中的 `dispatch_failed` / `failed` 运行。告警模式由 `--alert-mode` / `ORCA_WATCHDOG_ALERT_MODE` 控制（默认 `auto`）：优先经 `bot post --to owner --bot <bot> --text-file - --json` 投递；若返回未绑定飞书/Telegram/iMessage Owner DM 错误，则自动降级为原生 Orca 站内信 `orchestration send --to bot:<bot> --type status --from watchdog --subject <subject> --body-file - --json`（也可显式指定 `owner-dm` 或 `orca-mail`）。**仅在投递成功后**才原子写回已告警 run ID；多自动化中任一巡检或投递失败时仍继续巡检其余自动化并持久化已成功条目，但最终返回非零退出码（Fail-Closed）。
 - **安装与启用步骤**：
   1. 在仓库外 `~/.config/cozyting/webhook.env`（权限 `600`）配置：
      ```bash
      REPO_DIR=/path/to/cozyting
-     ORCA_WATCHDOG_AUTOMATION_ID=<目标 Orca Automation ID>
+     # 支持逗号分隔监控多条自动化（也向后兼容单条 ORCA_WATCHDOG_AUTOMATION_ID）
+     ORCA_WATCHDOG_AUTOMATION_IDS=<Automation ID 1>,<Automation ID 2>
      ORCA_WATCHDOG_BOT=cozyting-bot
+     # auto（默认：优先 owner DM，未绑定时自动降级到 Orca 站内信）| owner-dm | orca-mail
+     ORCA_WATCHDOG_ALERT_MODE=auto
      ORCA_CLI_COMMAND=<稳定的已注册 orca shim 路径，如 orca 或 ~/.local/bin/orca>
      ```
      > 提示：Linux AppImage 版 Orca 每次重启都会更换 `/tmp/.mount_orca-*` 挂载路径，请优先配置稳定注册的 `orca` shim 路径而不要写死临时 `/tmp/.mount_orca-*` 路径；配套 `cozyting-automation-watchdog.service` 已移除 `PrivateTmp=true` 以确保 shim 可访问宿主机 `/tmp` 下的挂载点。

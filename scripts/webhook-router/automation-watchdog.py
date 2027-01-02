@@ -2,16 +2,20 @@
 """Non-LLM watchdog for failed Orca automation runs.
 
 Pure Python 3 standard library script (shell=False, no model/LLM dependency)
-intended to run from a `systemd --user` timer. It queries recent runs of a
-target Orca automation via `orca automations runs --id <id> --limit <n> --json`,
+intended to run from a `systemd --user` timer. It queries recent runs of one or
+more target Orca automations via `orca automations runs --id <id> --limit <n> --json`,
 detects `dispatch_failed` / `failed` runs not yet recorded in a mode-0600 JSON
 seen-file outside the repository (`~/.config/cozyting/webhook-router/state/`),
-posts a plain-text alert to the owner via `orca bot post`, and records the run
-IDs as seen ONLY after the alert post succeeds.
+delivers a plain-text alert via `orca bot post --to owner` (with automatic
+fallback to native Orca mail `orca orchestration send` when no external IM
+owner DM channel is bound in `auto` mode), and records run IDs as seen ONLY
+after alert delivery succeeds.
 
 Configuration (loaded from ~/.config/cozyting/webhook.env when present):
-  ORCA_WATCHDOG_AUTOMATION_ID  Target Orca automation ID (or --automation-id)
-  ORCA_WATCHDOG_BOT            Bot name for `orca bot post` (default: cozyting-bot)
+  ORCA_WATCHDOG_AUTOMATION_IDS Comma-separated target Orca automation IDs
+  ORCA_WATCHDOG_AUTOMATION_ID  Single target Orca automation ID (backward-compat)
+  ORCA_WATCHDOG_BOT            Bot name for alerts (default: cozyting-bot)
+  ORCA_WATCHDOG_ALERT_MODE     Alert mode: auto | owner-dm | orca-mail (default: auto)
   ORCA_CLI_COMMAND             Orca CLI executable (default: orca)
   COZYTING_STATE_DIR           External state root (default: ~/.config/cozyting/webhook-router)
 """
@@ -37,6 +41,14 @@ import common  # noqa: E402
 DEFAULT_LIMIT = 20
 DEFAULT_BOT = "cozyting-bot"
 DEFAULT_ORCA_CLI = "orca"
+DEFAULT_ALERT_MODE = "auto"
+ALERT_MODES = ("auto", "owner-dm", "orca-mail")
+DEFAULT_WATCHDOG_SENDER = "watchdog"
+ORCA_CALLER_SESSION_ENV_VARS = (
+    "ORCA_AGENT_SESSION_ID",
+    "ORCA_SESSION_ID",
+    "ORCA_TERMINAL_HANDLE",
+)
 FAILED_STATUSES = frozenset({"dispatch_failed", "failed"})
 MAX_SEEN_IDS = 500
 MAX_ERROR_CHARS = 240
@@ -48,6 +60,10 @@ EXIT_ERROR = 1
 
 class WatchdogError(RuntimeError):
     """Sanitized error raised when Orca CLI invocation or parsing fails."""
+
+
+class OwnerDmUnboundError(WatchdogError):
+    """Raised when `orca bot post --to owner` fails due to an unbound owner DM channel."""
 
 
 def make_logger() -> logging.Logger:
@@ -73,57 +89,136 @@ def resolve_default_seen_file() -> Path:
     return state_root / "state" / "automation_watchdog_seen.json"
 
 
-def load_seen_ids(path: Path) -> list[str]:
+def _dedupe_clean_strings(items: list[Any], *, max_items: int | None = None) -> list[str]:
+    deduped: list[str] = []
+    seen_set: set[str] = set()
+    for entry in items:
+        if not isinstance(entry, str):
+            continue
+        cleaned = entry.strip()
+        if cleaned and cleaned not in seen_set:
+            deduped.append(cleaned)
+            seen_set.add(cleaned)
+    if max_items is not None and len(deduped) > max_items:
+        deduped = deduped[-max_items:]
+    return deduped
+
+
+def parse_automation_ids(raw_values: list[str]) -> list[str]:
+    result: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_values:
+        for token in str(raw or "").split(","):
+            cleaned = token.strip()
+            if cleaned and cleaned not in seen:
+                result.append(cleaned)
+                seen.add(cleaned)
+    return result
+
+
+def resolve_automation_ids(cli_values: list[str] | None) -> list[str]:
+    if cli_values:
+        parsed = parse_automation_ids(cli_values)
+        if parsed:
+            return parsed
+    env_multi = os.environ.get("ORCA_WATCHDOG_AUTOMATION_IDS", "")
+    parsed = parse_automation_ids([env_multi])
+    if parsed:
+        return parsed
+    env_single = os.environ.get("ORCA_WATCHDOG_AUTOMATION_ID", "")
+    return parse_automation_ids([env_single])
+
+
+def load_seen_state(path: Path) -> tuple[list[str], dict[str, list[str]]]:
+    """Load seen-file state, preserving backward compatibility with legacy formats.
+
+    Returns `(legacy_seen_ids, seen_by_automation)`:
+      - `legacy_seen_ids`: unscoped run IDs read from legacy list or `seen_ids` field.
+      - `seen_by_automation`: per-automation run ID lists from `seen_by_automation`.
+    """
     if not path.is_file():
-        return []
+        return [], {}
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise WatchdogError("failed_to_read_seen_file") from exc
 
     if isinstance(raw, list):
-        items = raw
-    elif isinstance(raw, dict) and isinstance(raw.get("seen_ids"), list):
-        items = raw["seen_ids"]
-    else:
+        return _dedupe_clean_strings(raw), {}
+
+    if not isinstance(raw, dict):
         raise WatchdogError("invalid_seen_file_schema")
 
-    seen: list[str] = []
-    seen_set: set[str] = set()
-    for entry in items:
-        if isinstance(entry, str):
-            cleaned = entry.strip()
-            if cleaned and cleaned not in seen_set:
-                seen.append(cleaned)
-                seen_set.add(cleaned)
-    return seen
+    has_legacy = "seen_ids" in raw
+    has_scoped = "seen_by_automation" in raw
+    if not has_legacy and not has_scoped:
+        raise WatchdogError("invalid_seen_file_schema")
+
+    legacy_seen: list[str] = []
+    if has_legacy:
+        raw_legacy = raw.get("seen_ids")
+        if not isinstance(raw_legacy, list):
+            raise WatchdogError("invalid_seen_file_schema")
+        legacy_seen = _dedupe_clean_strings(raw_legacy)
+
+    seen_by_automation: dict[str, list[str]] = {}
+    if has_scoped:
+        raw_scoped = raw.get("seen_by_automation")
+        if not isinstance(raw_scoped, dict):
+            raise WatchdogError("invalid_seen_file_schema")
+        for key, value in raw_scoped.items():
+            if not isinstance(key, str) or not isinstance(value, list):
+                raise WatchdogError("invalid_seen_file_schema")
+            auto_id = key.strip()
+            if not auto_id:
+                continue
+            cleaned_ids = _dedupe_clean_strings(value)
+            if cleaned_ids:
+                seen_by_automation[auto_id] = cleaned_ids
+
+    return legacy_seen, seen_by_automation
 
 
-def save_seen_ids(
+def load_seen_ids(path: Path) -> list[str]:
+    """Backward-compatible wrapper returning unscoped legacy seen IDs."""
+    legacy_seen, _ = load_seen_state(path)
+    return legacy_seen
+
+
+def save_seen_state(
     path: Path,
-    seen_ids: list[str],
+    legacy_seen_ids: list[str],
+    seen_by_automation: dict[str, list[str]],
     *,
     now: datetime | None = None,
 ) -> None:
-    deduped: list[str] = []
-    seen_set: set[str] = set()
-    for entry in seen_ids:
-        cleaned = str(entry).strip()
-        if cleaned and cleaned not in seen_set:
-            deduped.append(cleaned)
-            seen_set.add(cleaned)
-    if len(deduped) > MAX_SEEN_IDS:
-        deduped = deduped[-MAX_SEEN_IDS:]
+    deduped_legacy = _dedupe_clean_strings(
+        [str(entry) for entry in legacy_seen_ids], max_items=MAX_SEEN_IDS
+    )
+    cleaned_scoped: dict[str, list[str]] = {}
+    for auto_id, ids in seen_by_automation.items():
+        cleaned_key = str(auto_id).strip()
+        if not cleaned_key:
+            continue
+        cleaned_list = _dedupe_clean_strings(
+            [str(entry) for entry in ids], max_items=MAX_SEEN_IDS
+        )
+        if cleaned_list:
+            cleaned_scoped[cleaned_key] = cleaned_list
 
     timestamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    payload = json.dumps(
-        {
-            "seen_ids": deduped,
-            "updated_at": timestamp.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        },
-        ensure_ascii=False,
-        indent=2,
-    ) + "\n"
+    payload = (
+        json.dumps(
+            {
+                "seen_ids": deduped_legacy,
+                "seen_by_automation": cleaned_scoped,
+                "updated_at": timestamp.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n"
+    )
 
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(f".{path.name}.tmp.{os.getpid()}")
@@ -142,6 +237,16 @@ def save_seen_ids(
         except OSError:
             pass
         raise
+
+
+def save_seen_ids(
+    path: Path,
+    seen_ids: list[str],
+    *,
+    now: datetime | None = None,
+) -> None:
+    """Backward-compatible helper saving unscoped legacy seen IDs."""
+    save_seen_state(path, seen_ids, {}, now=now)
 
 
 def format_run_time(run: dict[str, Any]) -> str:
@@ -168,6 +273,8 @@ def sanitize_single_line(raw: Any, max_len: int = MAX_ERROR_CHARS) -> str:
 def extract_unseen_failed_runs(
     runs: list[dict[str, Any]],
     seen_ids: set[str],
+    *,
+    automation_id: str | None = None,
 ) -> list[dict[str, Any]]:
     matched: list[dict[str, Any]] = []
     local_seen: set[str] = set()
@@ -195,21 +302,29 @@ def extract_unseen_failed_runs(
             and not isinstance(created_at, bool)
             else 0
         )
-        matched.append(
-            {
-                "id": run_id,
-                "run_number": run_number if sort_num > 0 else None,
-                "status": status,
-                "time": format_run_time(run),
-                "error": sanitize_single_line(run.get("error")),
-                "subject": sanitize_single_line(event.get("subject") or "n/a", 120),
-                "_sort_key": (sort_num, sort_ts, run_id),
-            }
-        )
+        entry: dict[str, Any] = {
+            "id": run_id,
+            "run_number": run_number if sort_num > 0 else None,
+            "status": status,
+            "time": format_run_time(run),
+            "error": sanitize_single_line(run.get("error")),
+            "subject": sanitize_single_line(event.get("subject") or "n/a", 120),
+            "_sort_key": (sort_num, sort_ts, run_id),
+        }
+        if automation_id is not None:
+            entry["automation_id"] = automation_id
+        matched.append(entry)
     matched.sort(key=lambda item: item["_sort_key"])
     for item in matched:
         item.pop("_sort_key", None)
     return matched
+
+
+def format_alert_subject(
+    automation_id: str, failed_runs: list[dict[str, Any]]
+) -> str:
+    safe_id = sanitize_single_line(automation_id, 64)
+    return f"[CozyTing Automation Watchdog] {len(failed_runs)} failed run(s) ({safe_id})"
 
 
 def format_alert_message(
@@ -226,6 +341,36 @@ def format_alert_message(
             f"subject: {item['subject']} | error: {item['error']}"
         )
     return "\n".join(lines)
+
+
+def is_owner_dm_unbound_error(
+    error_code: str,
+    error_message: str,
+    raw_output: str = "",
+) -> bool:
+    """Detect Orca `bot post --to owner` failure caused by an unbound owner DM channel."""
+    _ = error_code  # Reserved for future structured error codes; message carries specificity.
+    combined = " ".join(f"{error_message} {raw_output}".lower().split())
+    if not combined:
+        return False
+    has_unbound_phrase = any(
+        phrase in combined
+        for phrase in (
+            "no paired",
+            "not connected",
+            "not bound",
+            "not configured",
+            "no connected",
+            "unbound",
+        )
+    )
+    if not has_unbound_phrase:
+        return False
+    if "owner dm" in combined:
+        return True
+    return any(ch in combined for ch in ("feishu", "telegram", "imessage")) and (
+        "dm" in combined or "owner" in combined
+    )
 
 
 def fetch_automation_runs(
@@ -286,6 +431,7 @@ def post_owner_alert(
     message: str,
     logger: logging.Logger,
 ) -> None:
+    target_bot = bot_name.removeprefix("bot:")
     cmd = [
         orca_cli,
         "bot",
@@ -293,7 +439,7 @@ def post_owner_alert(
         "--to",
         "owner",
         "--bot",
-        bot_name,
+        target_bot,
         "--text-file",
         "-",
         "--json",
@@ -312,19 +458,134 @@ def post_owner_alert(
         logger.error("Failed to execute Orca CLI for bot post: %s", type(exc).__name__)
         raise WatchdogError("orca_post_exec_failed") from exc
 
-    if res.returncode != 0:
-        logger.error("Orca bot post failed (rc=%s)", res.returncode)
-        raise WatchdogError(f"orca_post_rc_{res.returncode}")
-
-    if res.stdout.strip():
+    parsed_json: Any = None
+    stdout_stripped = res.stdout.strip()
+    if stdout_stripped:
         try:
-            data = json.loads(res.stdout)
+            parsed_json = json.loads(stdout_stripped)
+        except json.JSONDecodeError:
+            parsed_json = None
+
+    error_code = ""
+    error_message = ""
+    if isinstance(parsed_json, dict) and isinstance(parsed_json.get("error"), dict):
+        error_code = str(parsed_json["error"].get("code") or "").strip()
+        error_message = str(parsed_json["error"].get("message") or "").strip()
+
+    failed_status = res.returncode != 0 or (
+        isinstance(parsed_json, dict) and parsed_json.get("ok") is False
+    )
+    if failed_status:
+        raw_fallback_text = res.stderr if isinstance(parsed_json, dict) else f"{res.stderr} {res.stdout}"
+        if is_owner_dm_unbound_error(error_code, error_message, raw_fallback_text):
+            raise OwnerDmUnboundError("orca_post_owner_dm_unbound")
+        if res.returncode != 0:
+            logger.error("Orca bot post failed (rc=%s)", res.returncode)
+            raise WatchdogError(f"orca_post_rc_{res.returncode}")
+        logger.error("Orca bot post returned ok=false")
+        raise WatchdogError("orca_post_not_ok")
+
+    if stdout_stripped and parsed_json is None:
+        logger.error("Failed to parse JSON from orca bot post")
+        raise WatchdogError("orca_post_invalid_json")
+
+
+def send_orca_mail_alert(
+    orca_cli: str,
+    bot_name: str,
+    subject: str,
+    message: str,
+    logger: logging.Logger,
+) -> None:
+    recipient = bot_name if bot_name.startswith("bot:") else f"bot:{bot_name}"
+    cmd = [
+        orca_cli,
+        "orchestration",
+        "send",
+        "--to",
+        recipient,
+        "--type",
+        "status",
+    ]
+    if not any(
+        os.environ.get(var, "").strip() for var in ORCA_CALLER_SESSION_ENV_VARS
+    ):
+        cmd.extend(["--from", DEFAULT_WATCHDOG_SENDER])
+    cmd.extend(
+        [
+            "--subject",
+            subject,
+            "--body-file",
+            "-",
+            "--json",
+        ]
+    )
+    try:
+        res = subprocess.run(
+            cmd,
+            input=message,
+            capture_output=True,
+            text=True,
+            timeout=SUBPROCESS_TIMEOUT_SECONDS,
+            shell=False,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.error(
+            "Failed to execute Orca CLI for orchestration send: %s",
+            type(exc).__name__,
+        )
+        raise WatchdogError("orca_mail_exec_failed") from exc
+
+    if res.returncode != 0:
+        logger.error("Orca orchestration send failed (rc=%s)", res.returncode)
+        raise WatchdogError(f"orca_mail_rc_{res.returncode}")
+
+    stdout_stripped = res.stdout.strip()
+    if stdout_stripped:
+        try:
+            data = json.loads(stdout_stripped)
         except json.JSONDecodeError as exc:
-            logger.error("Failed to parse JSON from orca bot post")
-            raise WatchdogError("orca_post_invalid_json") from exc
-        if isinstance(data, dict) and data.get("ok") is False:
-            logger.error("Orca bot post returned ok=false")
-            raise WatchdogError("orca_post_not_ok")
+            logger.error("Failed to parse JSON from orca orchestration send")
+            raise WatchdogError("orca_mail_invalid_json") from exc
+        if not isinstance(data, dict) or data.get("ok") is not True:
+            logger.error("Orca orchestration send returned ok!=true")
+            raise WatchdogError("orca_mail_not_ok")
+
+
+def deliver_alert(
+    orca_cli: str,
+    bot_name: str,
+    subject: str,
+    message: str,
+    alert_mode: str,
+    logger: logging.Logger,
+) -> str:
+    """Deliver alert according to alert_mode and return the channel that succeeded."""
+    if alert_mode == "owner-dm":
+        try:
+            post_owner_alert(orca_cli, bot_name, message, logger)
+        except OwnerDmUnboundError:
+            logger.error("Orca bot post failed: owner DM channel is unbound")
+            raise
+        return "owner-dm"
+
+    if alert_mode == "orca-mail":
+        send_orca_mail_alert(orca_cli, bot_name, subject, message, logger)
+        return "orca-mail"
+
+    if alert_mode == "auto":
+        try:
+            post_owner_alert(orca_cli, bot_name, message, logger)
+            return "owner-dm"
+        except OwnerDmUnboundError:
+            logger.warning(
+                "Owner DM channel is unbound; falling back to native Orca mail channel"
+            )
+            send_orca_mail_alert(orca_cli, bot_name, subject, message, logger)
+            return "orca-mail"
+
+    raise WatchdogError("invalid_alert_mode")
 
 
 def positive_int(raw: str) -> int:
@@ -340,24 +601,38 @@ def positive_int(raw: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Non-LLM watchdog for failed Orca automation runs; alerts owner via "
-            "`orca bot post` and records seen run IDs only after a successful post."
+            "Non-LLM watchdog for failed Orca automation runs; alerts via "
+            "`orca bot post --to owner` (with automatic fallback to native Orca "
+            "mail in `auto` mode) and records seen run IDs only after delivery succeeds."
         )
     )
     parser.add_argument(
         "--automation-id",
-        default="",
+        action="append",
+        default=None,
         help=(
-            "Target Orca automation ID "
-            "(default: ORCA_WATCHDOG_AUTOMATION_ID from env / webhook.env)."
+            "Target Orca automation ID (repeatable, also accepts comma-separated IDs; "
+            "default: ORCA_WATCHDOG_AUTOMATION_IDS or ORCA_WATCHDOG_AUTOMATION_ID "
+            "from env / webhook.env)."
         ),
     )
     parser.add_argument(
         "--bot",
         default="",
         help=(
-            f"Bot name passed to `orca bot post --bot` "
+            f"Target bot name for alerts "
             f"(default: ORCA_WATCHDOG_BOT or '{DEFAULT_BOT}')."
+        ),
+    )
+    parser.add_argument(
+        "--alert-mode",
+        default=None,
+        choices=ALERT_MODES,
+        help=(
+            "Alert delivery mode: 'auto' (try owner DM, fall back to native Orca "
+            "mail if owner DM is unbound), 'owner-dm' (`orca bot post --to owner` "
+            "only), or 'orca-mail' (`orca orchestration send` directly). "
+            f"(default: ORCA_WATCHDOG_ALERT_MODE or '{DEFAULT_ALERT_MODE}')."
         ),
     )
     parser.add_argument(
@@ -372,7 +647,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--limit",
         type=positive_int,
         default=DEFAULT_LIMIT,
-        help=f"Maximum recent runs to inspect (default: {DEFAULT_LIMIT}).",
+        help=f"Maximum recent runs to inspect per automation (default: {DEFAULT_LIMIT}).",
     )
     parser.add_argument(
         "--seen-file",
@@ -415,13 +690,24 @@ def run_cli(
     args = parser.parse_args(argv)
     logger = make_logger()
 
-    automation_id = (
-        args.automation_id.strip()
-        or os.environ.get("ORCA_WATCHDOG_AUTOMATION_ID", "").strip()
-    )
-    if not automation_id:
+    automation_ids = resolve_automation_ids(args.automation_id)
+    if not automation_ids:
         logger.error(
-            "Missing automation ID: pass --automation-id or set ORCA_WATCHDOG_AUTOMATION_ID"
+            "Missing automation ID: pass --automation-id or set "
+            "ORCA_WATCHDOG_AUTOMATION_IDS / ORCA_WATCHDOG_AUTOMATION_ID"
+        )
+        return EXIT_ERROR
+
+    alert_mode = (
+        (args.alert_mode or "").strip()
+        or os.environ.get("ORCA_WATCHDOG_ALERT_MODE", "").strip()
+        or DEFAULT_ALERT_MODE
+    ).lower()
+    if alert_mode not in ALERT_MODES:
+        logger.error(
+            "Invalid alert mode %r: expected one of %s",
+            alert_mode,
+            ", ".join(ALERT_MODES),
         )
         return EXIT_ERROR
 
@@ -442,77 +728,144 @@ def run_cli(
     )
 
     try:
-        seen_list = load_seen_ids(seen_path)
-        runs = fetch_automation_runs(orca_cli, automation_id, args.limit, logger)
-        unseen_failed = extract_unseen_failed_runs(runs, set(seen_list))
+        legacy_seen_ids, seen_by_automation = load_seen_state(seen_path)
+    except (WatchdogError, OSError):
+        logger.error("Failed to load seen-file state")
+        return EXIT_ERROR
 
-        if not unseen_failed:
-            print(
-                json.dumps(
+    legacy_seen_set = set(legacy_seen_ids)
+    total_alerted = 0
+    total_seeded = 0
+    all_failed_runs: list[dict[str, Any]] = []
+    dry_run_messages: list[str] = []
+    per_automation_results: list[dict[str, Any]] = []
+    had_error = False
+
+    for automation_id in automation_ids:
+        try:
+            runs = fetch_automation_runs(orca_cli, automation_id, args.limit, logger)
+            seen_for_auto = legacy_seen_set | set(
+                seen_by_automation.get(automation_id, [])
+            )
+            unseen_failed = extract_unseen_failed_runs(
+                runs, seen_for_auto, automation_id=automation_id
+            )
+
+            if not unseen_failed:
+                per_automation_results.append(
                     {
+                        "automation_id": automation_id,
                         "ok": True,
                         "alerted": 0,
                         "seeded": 0,
                         "failed_runs": [],
-                    },
-                    ensure_ascii=False,
+                    }
                 )
-            )
-            return EXIT_OK
+                continue
 
-        if args.seed:
             new_ids = [item["id"] for item in unseen_failed]
-            if not args.dry_run:
-                save_seen_ids(seen_path, seen_list + new_ids, now=now)
-            print(
-                json.dumps(
+            all_failed_runs.extend(unseen_failed)
+
+            if args.seed:
+                if not args.dry_run:
+                    updated_auto_seen = list(
+                        seen_by_automation.get(automation_id, [])
+                    ) + new_ids
+                    candidate_by_auto = dict(seen_by_automation)
+                    candidate_by_auto[automation_id] = updated_auto_seen
+                    save_seen_state(
+                        seen_path, legacy_seen_ids, candidate_by_auto, now=now
+                    )
+                    seen_by_automation[automation_id] = updated_auto_seen
+                total_seeded += len(new_ids)
+                per_automation_results.append(
                     {
+                        "automation_id": automation_id,
                         "ok": True,
                         "alerted": 0,
                         "seeded": len(new_ids),
-                        "dry_run": args.dry_run,
                         "failed_runs": unseen_failed,
-                    },
-                    ensure_ascii=False,
+                    }
                 )
-            )
-            return EXIT_OK
+                continue
 
-        alert_text = format_alert_message(automation_id, unseen_failed)
-        if args.dry_run:
-            print(
-                json.dumps(
+            alert_subject = format_alert_subject(automation_id, unseen_failed)
+            alert_text = format_alert_message(automation_id, unseen_failed)
+            if args.dry_run:
+                dry_run_messages.append(alert_text)
+                per_automation_results.append(
                     {
+                        "automation_id": automation_id,
                         "ok": True,
                         "alerted": 0,
+                        "seeded": 0,
                         "dry_run": True,
                         "message": alert_text,
                         "failed_runs": unseen_failed,
-                    },
-                    ensure_ascii=False,
+                    }
                 )
-            )
-            return EXIT_OK
+                continue
 
-        post_owner_alert(orca_cli, bot_name, alert_text, logger)
-        save_seen_ids(
-            seen_path,
-            seen_list + [item["id"] for item in unseen_failed],
-            now=now,
-        )
-    except (WatchdogError, OSError):
+            channel = deliver_alert(
+                orca_cli,
+                bot_name,
+                alert_subject,
+                alert_text,
+                alert_mode,
+                logger,
+            )
+            updated_auto_seen = list(
+                seen_by_automation.get(automation_id, [])
+            ) + new_ids
+            candidate_by_auto = dict(seen_by_automation)
+            candidate_by_auto[automation_id] = updated_auto_seen
+            save_seen_state(
+                seen_path, legacy_seen_ids, candidate_by_auto, now=now
+            )
+            seen_by_automation[automation_id] = updated_auto_seen
+            total_alerted += len(new_ids)
+            per_automation_results.append(
+                {
+                    "automation_id": automation_id,
+                    "ok": True,
+                    "alerted": len(new_ids),
+                    "seeded": 0,
+                    "channel": channel,
+                    "failed_runs": unseen_failed,
+                }
+            )
+        except (WatchdogError, OSError) as exc:
+            had_error = True
+            err_code = str(exc) if isinstance(exc, WatchdogError) else type(exc).__name__
+            logger.error(
+                "Watchdog check/delivery failed for automation %s (%s)",
+                sanitize_single_line(automation_id, 64),
+                sanitize_single_line(err_code, 64),
+            )
+            per_automation_results.append(
+                {
+                    "automation_id": automation_id,
+                    "ok": False,
+                    "error": err_code,
+                }
+            )
+
+    if had_error:
         return EXIT_ERROR
 
-    print(
-        json.dumps(
-            {
-                "ok": True,
-                "alerted": len(unseen_failed),
-                "failed_runs": unseen_failed,
-            },
-            ensure_ascii=False,
-        )
-    )
+    output: dict[str, Any] = {
+        "ok": True,
+        "alert_mode": alert_mode,
+        "alerted": total_alerted,
+        "seeded": total_seeded,
+        "failed_runs": all_failed_runs,
+        "results": per_automation_results,
+    }
+    if args.dry_run:
+        output["dry_run"] = True
+        if dry_run_messages:
+            output["message"] = "\n\n".join(dry_run_messages)
+    print(json.dumps(output, ensure_ascii=False))
     return EXIT_OK
 
 
