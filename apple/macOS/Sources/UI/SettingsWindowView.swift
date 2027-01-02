@@ -69,7 +69,7 @@ public struct SettingsWindowView: View {
     }
 
     private var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.9.17"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.9.18"
     }
 
     private var sponsorEnabled: Bool {
