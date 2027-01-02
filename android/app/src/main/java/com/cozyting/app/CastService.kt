@@ -682,8 +682,12 @@ class CastService : Service() {
         return if (::settingsStore.isInitialized) settingsStore.loadMasterVolume(defaultVol) else defaultVol
     }
 
-    private fun recomputeTrackedAverageVolume(fallback: Int = currentNotificationVolume): Int {
-        val activeIps = activeReceiverIps().ifEmpty { activeInitialIps.toSet() }
+    private fun recomputeTrackedAverageVolume(
+        fallback: Int = currentNotificationVolume,
+        ipsOverride: Set<String>? = null,
+    ): Int {
+        val activeIps = ipsOverride?.takeIf { it.isNotEmpty() }
+            ?: activeReceiverIps().ifEmpty { activeInitialIps.toSet() }
         synchronized(trackedSpeakerVolumesLock) {
             if (activeIps.isEmpty()) {
                 return trackedSpeakerVolumes.values.takeIf { it.isNotEmpty() }
@@ -695,29 +699,62 @@ class CastService : Service() {
         }
     }
 
-    private fun seedNotificationVolumes(
+    internal fun seedNotificationVolumes(
         ips: Collection<String>,
         premute: Int,
         speakerVolumesMap: Map<String, Int>,
     ) {
         val clampedPremute = premute.coerceIn(0, 100)
+        val normalizedIps = linkedSetOf<String>()
+        val seededVolumes: Map<String, Int>
         synchronized(trackedSpeakerVolumesLock) {
             trackedSpeakerVolumes.clear()
             ips.map { it.trim() }.filter { it.isNotEmpty() }.forEach { ip ->
+                normalizedIps += ip
                 trackedSpeakerVolumes[ip] = (speakerVolumesMap[ip] ?: clampedPremute).coerceIn(0, 100)
             }
             speakerVolumesMap.forEach { (ip, vol) ->
                 val clean = ip.trim()
                 if (clean.isNotEmpty()) {
+                    normalizedIps += clean
                     trackedSpeakerVolumes[clean] = vol.coerceIn(0, 100)
                 }
             }
+            seededVolumes = trackedSpeakerVolumes.toMap()
         }
-        val avg = recomputeTrackedAverageVolume(fallback = clampedPremute)
+        val avg = recomputeTrackedAverageVolume(fallback = clampedPremute, ipsOverride = normalizedIps)
         currentNotificationVolume = avg
         displayedNotificationVolume = avg
         volumeNotifDebouncePending = false
         main.removeCallbacks(debouncedVolumeNotifRunnable)
+        if (normalizedIps.isNotEmpty()) {
+            SharedMasterVolumeMuteState.onCastSpeakersActivated(
+                speakerIds = normalizedIps,
+                currentMasterVolume = avg,
+                currentSpeakerVolumes = seededVolumes,
+            )
+        }
+    }
+
+    internal fun applySpeakerAddedForNotification(ip: String, reqVol: Int) {
+        val cleanIp = ip.trim()
+        if (cleanIp.isEmpty()) return
+        addActiveReceiverIps(listOf(cleanIp))
+        val targetIps = activeReceiverIps().ifEmpty { activeInitialIps.toSet() } + cleanIp
+        activeInitialIps = targetIps.toList()
+        val addedVol = if (reqVol in 0..100) reqVol else currentNotificationVolume
+        val spkSnapshot = synchronized(trackedSpeakerVolumesLock) {
+            trackedSpeakerVolumes[cleanIp] = addedVol.coerceIn(0, 100)
+            trackedSpeakerVolumes.toMap()
+        }
+        currentNotificationVolume = recomputeTrackedAverageVolume(fallback = addedVol, ipsOverride = targetIps)
+        displayedNotificationVolume = currentNotificationVolume
+        cancelDebouncedVolumeNotificationRefresh()
+        SharedMasterVolumeMuteState.onCastSpeakersActivated(
+            speakerIds = setOf(cleanIp),
+            currentMasterVolume = currentNotificationVolume,
+            currentSpeakerVolumes = spkSnapshot,
+        )
     }
 
     private fun scheduleDebouncedVolumeNotificationRefresh() {
@@ -847,7 +884,7 @@ class CastService : Service() {
         requestTileRefresh()
     }
 
-    private fun syncNotificationVolumeFromStats(rawStats: String) {
+    internal fun syncNotificationVolumeFromStats(rawStats: String) {
         if (!running.get() || rawStats.isBlank()) return
         val statsObj = runCatching { JSONObject(rawStats) }.getOrNull() ?: return
         val activeIps = activeReceiverIps().ifEmpty { activeInitialIps.toSet() }
@@ -865,12 +902,21 @@ class CastService : Service() {
             nowMs = clockMsProvider(),
         )
         if (!result.hasChanges) return
+        val wasMuted = isNotificationEffectivelyMuted()
         synchronized(trackedSpeakerVolumesLock) {
             result.updatedSpeakerVolumes.forEach { (ip, vol) -> trackedSpeakerVolumes[ip] = vol }
         }
         val nextVol = result.newMasterVolume ?: recomputeTrackedAverageVolume()
-        if (nextVol != currentNotificationVolume) {
+        SharedMasterVolumeMuteState.recordExternalVolumeSync(
+            masterVolume = nextVol,
+            updatedSpeakerVolumes = result.updatedSpeakerVolumes,
+        )
+        val volChanged = nextVol != currentNotificationVolume
+        if (volChanged) {
             currentNotificationVolume = nextVol
+        }
+        val muteChanged = isNotificationEffectivelyMuted() != wasMuted
+        if (volChanged || muteChanged) {
             main.post { scheduleDebouncedVolumeNotificationRefresh() }
         }
     }
@@ -1080,15 +1126,7 @@ class CastService : Service() {
                     if (paused && parseCoreTakeoverPauseSignal(lastStats).isExternalTakeoverPaused) {
                         paused = false
                     }
-                    addActiveReceiverIps(listOf(ip))
-                    activeInitialIps = activeReceiverIps().toList()
-                    val addedVol = if (reqVol in 0..100) reqVol else currentNotificationVolume
-                    synchronized(trackedSpeakerVolumesLock) {
-                        trackedSpeakerVolumes[ip] = addedVol.coerceIn(0, 100)
-                    }
-                    currentNotificationVolume = recomputeTrackedAverageVolume(fallback = addedVol)
-                    displayedNotificationVolume = currentNotificationVolume
-                    cancelDebouncedVolumeNotificationRefresh()
+                    applySpeakerAddedForNotification(ip, reqVol)
                     val res = NativeBridge.queueAddReceiver(h, ip)
                     if (reqVol in 0..100) {
                         VolumeSafetyGuard.syncToNative(settingsStore.volumeGuardPolicy())
@@ -2205,7 +2243,7 @@ class CastService : Service() {
             strings = CastNotificationFormatter.CapsuleStrings.fromContext(locCtx),
         )
 
-    private fun computeNotificationSignature(
+    internal fun computeNotificationSignature(
         copy: CastNotificationFormatter.NotificationCopy,
         liveUpdatesActive: Boolean,
         shortCriticalText: String?,
@@ -2214,7 +2252,7 @@ class CastService : Service() {
         muted: Boolean,
     ): String {
         val art = if (source == "app") latestNowPlaying.artwork?.takeUnless { it.isRecycled } else null
-        val artKey = art?.let { "${it.width}x${it.height}:${it.generationId}" }.orEmpty()
+        val artKey = NowPlayingInfo.artworkSignature(art)
         return listOf(
             liveUpdatesActive,
             paused,

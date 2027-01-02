@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -28,6 +29,7 @@ import com.cozyting.app.ui.SharedSpeakerVolumeSyncState
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -696,5 +698,415 @@ class LiveUpdateNotificationTest {
         assertTrue(PrefsCastSettingsStore(app).liveUpdateCapsuleEnabled)
 
         controller36.pause().stop().destroy()
+    }
+
+    @Test
+    fun nowPlayingTrackerRefresh_skipsRedundantPublishWhenUnchanged_andPublishesOnRealChange() {
+        val controller = Robolectric.buildService(CastService::class.java).create()
+        val service = controller.get()
+        val mediaSession = MediaSession(service, "test-refresh-dedup")
+        val art1 = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(0xFF224466.toInt())
+            setPixel(10, 10, 0xFF88AACC.toInt())
+        }
+        val art2Identical = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(0xFF224466.toInt())
+            setPixel(10, 10, 0xFF88AACC.toInt())
+            // Force another mutation round-trip so generationId differs from art1
+            setPixel(0, 0, 0xFF224466.toInt())
+        }
+        val art3Different = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(0xFF993322.toInt())
+        }
+        try {
+            val mediaController = MediaController(service, mediaSession.sessionToken)
+            val shadowController = shadowOf(mediaController)
+            shadowController.setMetadata(
+                MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, "Midnight City")
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, "M83")
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, 240_000L)
+                    .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art1)
+                    .build(),
+            )
+            shadowController.setPlaybackState(
+                PlaybackState.Builder()
+                    .setState(PlaybackState.STATE_PLAYING, 10_000L, 1.0f)
+                    .build(),
+            )
+            val updates = mutableListOf<NowPlayingInfo>()
+
+            val tracker = NowPlayingTracker(
+                context = service,
+                onUpdate = { updates += it },
+                publishMetadata = true,
+                ignoreSameStateProgressUpdates = true,
+            ).apply {
+                packageNameOverrideForTest = { "com.example.music" }
+                activeSessionsProviderForTest = { listOf(mediaController) }
+            }
+
+            CastService.running.set(true)
+            CastService.targetPackage = "com.example.music"
+
+            tracker.start()
+            assertEquals("Initial start must publish once", 1, updates.size)
+            assertEquals("Midnight City", updates.last().title)
+            assertEquals(true, updates.last().isPlaying)
+
+            // Repeated polling refresh() with unchanged session/state/metadata must skip publish()
+            tracker.refresh()
+            tracker.refresh()
+            assertEquals("Unchanged refresh() must skip redundant publish()", 1, updates.size)
+
+            // Simulate progress tick + Binder-deserialized new Bitmap instance with identical pixels
+            shadowController.setPlaybackState(
+                PlaybackState.Builder()
+                    .setState(PlaybackState.STATE_PLAYING, 20_000L, 1.0f)
+                    .build(),
+            )
+            shadowController.setMetadata(
+                MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, "Midnight City")
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, "M83")
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, 240_000L)
+                    .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art2Identical)
+                    .build(),
+            )
+            tracker.refresh()
+            assertEquals(
+                "refresh() with same playing state and pixel-identical re-deserialized artwork must skip publish()",
+                1,
+                updates.size,
+            )
+
+            // Playback state change (PLAYING -> PAUSED) MUST publish on refresh()
+            shadowController.setPlaybackState(
+                PlaybackState.Builder()
+                    .setState(PlaybackState.STATE_PAUSED, 20_000L, 0.0f)
+                    .build(),
+            )
+            tracker.refresh()
+            assertEquals(2, updates.size)
+            assertEquals(false, updates.last().isPlaying)
+
+            // Real metadata/artwork change MUST publish on refresh()
+            shadowController.setMetadata(
+                MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, "Outro")
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, "M83")
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, 245_000L)
+                    .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art3Different)
+                    .build(),
+            )
+            tracker.refresh()
+            assertEquals(3, updates.size)
+            assertEquals("Outro", updates.last().title)
+
+            // stop() resets fingerprint so subsequent start() publishes cleanly
+            tracker.stop()
+            tracker.start()
+            assertEquals(4, updates.size)
+
+            tracker.stop()
+        } finally {
+            art1.recycle()
+            art2Identical.recycle()
+            art3Different.recycle()
+            mediaSession.release()
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun computeNotificationSignature_ignoresBitmapGenerationId_andSkipsRepeatedNotifyForIdenticalArtwork() {
+        val app = RuntimeEnvironment.getApplication()
+        AppLocaleManager.saveSelectedLanguage(app, AppLanguage.ZH_CN)
+
+        val controller = Robolectric.buildService(CastService::class.java).create()
+        val service = controller.get()
+        service.liveUpdateSdkIntOverrideForTest = 36
+        val appliedShortTexts = mutableListOf<String>()
+        service.shortCriticalTextApplierForTest = { _, text -> appliedShortTexts += text }
+
+        val art1 = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(0xFF336699.toInt())
+            setPixel(12, 24, 0xFFEEDD33.toInt())
+        }
+        val art2 = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(0xFF336699.toInt())
+            setPixel(12, 24, 0xFFEEDD33.toInt())
+            // Mutate and restore a pixel (bumps Skia generationId on real Android while keeping pixels identical)
+            setPixel(0, 0, 0xFF112233.toInt())
+            setPixel(0, 0, 0xFF336699.toInt())
+        }
+        val artDifferent = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(0xFFAA3322.toInt())
+        }
+
+        try {
+            assertTrue("Test precondition: art1 and art2 must be distinct instances", art1 !== art2)
+            assertTrue("Test precondition: art1 and art2 must have identical pixel contents", art1.sameAs(art2))
+            assertEquals(
+                "Deterministic artworkSignature must match for two distinct pixel-identical Bitmaps",
+                NowPlayingInfo.artworkSignature(art1),
+                NowPlayingInfo.artworkSignature(art2),
+            )
+            assertNotEquals(
+                "Deterministic artworkSignature must differ when pixel contents change",
+                NowPlayingInfo.artworkSignature(art1),
+                NowPlayingInfo.artworkSignature(artDifferent),
+            )
+
+            CastService.running.set(true)
+            CastService.source = "app"
+            CastService.paused = false
+            CastService.targetPackage = "com.example.music"
+            CastService.targetLabel = "示例音乐"
+            CastService.setActiveReceiverIps(listOf("192.0.2.10"))
+            CastService.lastStats = """{"receivers":[{"ip":"192.0.2.10","ui_state":"streaming","state":2}]}"""
+            service.setNotificationVolumeForTest(35)
+
+            val copy = CastNotificationFormatter.NotificationCopy(
+                title = "Night Drive · Synthwave Band",
+                collapsedText = "正在投送 · 1 台音箱",
+                expandedText = null,
+            )
+
+            service.setLatestNowPlayingForTest(
+                NowPlayingInfo(
+                    title = "Night Drive",
+                    artist = "Synthwave Band",
+                    durationMs = 210_000L,
+                    positionMs = 15_000L,
+                    isPlaying = true,
+                    artwork = art1,
+                    sourcePackage = "com.example.music",
+                    available = true,
+                    placeholderReasonZh = "",
+                ),
+            )
+            val sig1 = service.computeNotificationSignature(
+                copy = copy,
+                liveUpdatesActive = true,
+                shortCriticalText = "35%",
+                hasControllableMedia = true,
+                mediaPlaying = true,
+                muted = false,
+            )
+            service.updateNotification(force = true)
+            assertEquals("Initial notify must post once", 1, appliedShortTexts.size)
+
+            // Distinct Bitmap with identical pixels + different generationId -> identical signature & NO notify()
+            service.setLatestNowPlayingForTest(
+                NowPlayingInfo(
+                    title = "Night Drive",
+                    artist = "Synthwave Band",
+                    durationMs = 210_000L,
+                    positionMs = 25_000L,
+                    isPlaying = true,
+                    artwork = art2,
+                    sourcePackage = "com.example.music",
+                    available = true,
+                    placeholderReasonZh = "",
+                ),
+            )
+            val sig2 = service.computeNotificationSignature(
+                copy = copy,
+                liveUpdatesActive = true,
+                shortCriticalText = "35%",
+                hasControllableMedia = true,
+                mediaPlaying = true,
+                muted = false,
+            )
+            assertEquals(
+                "Identical artwork across Binder deserializations must produce the same signature",
+                sig1,
+                sig2,
+            )
+            service.updateNotification(force = false)
+            assertEquals(
+                "Identical artwork with different generationId must NOT re-trigger NotificationManager.notify()",
+                1,
+                appliedShortTexts.size,
+            )
+
+            // Same dimensions but genuinely different artwork pixels -> new signature & triggers notify()
+            service.setLatestNowPlayingForTest(
+                NowPlayingInfo(
+                    title = "Night Drive",
+                    artist = "Synthwave Band",
+                    durationMs = 210_000L,
+                    positionMs = 30_000L,
+                    isPlaying = true,
+                    artwork = artDifferent,
+                    sourcePackage = "com.example.music",
+                    available = true,
+                    placeholderReasonZh = "",
+                ),
+            )
+            val sig3 = service.computeNotificationSignature(
+                copy = copy,
+                liveUpdatesActive = true,
+                shortCriticalText = "35%",
+                hasControllableMedia = true,
+                mediaPlaying = true,
+                muted = false,
+            )
+            assertNotEquals("Different artwork pixel content must change notification signature", sig1, sig3)
+            service.updateNotification(force = false)
+            assertEquals(
+                "Changed artwork pixel content must trigger a notification update",
+                2,
+                appliedShortTexts.size,
+            )
+        } finally {
+            art1.recycle()
+            art2.recycle()
+            artDifferent.recycle()
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun externalVolumeSyncFromStats_syncsSharedMuteState_clearsStuckMutedCapsule_andRefreshesSnapshot() {
+        val app = RuntimeEnvironment.getApplication()
+        AppLocaleManager.saveSelectedLanguage(app, AppLanguage.ZH_CN)
+        val settings = PrefsCastSettingsStore(app)
+
+        val controller = Robolectric.buildService(CastService::class.java).create()
+        val service = controller.get()
+        var nowMs = 10_000L
+        service.clockMsProvider = { nowMs }
+        service.liveUpdateSdkIntOverrideForTest = 36
+        service.volumeNotifDebounceMsForTest = 500L
+        var capturedShortText: String? = null
+        service.shortCriticalTextApplierForTest = { _, text -> capturedShortText = text }
+
+        CastService.running.set(true)
+        CastService.source = "app"
+        CastService.targetPackage = "com.example.music"
+        CastService.targetLabel = "示例音乐"
+        CastService.setActiveReceiverIps(listOf("192.0.2.10"))
+        CastService.lastStats = """{"receivers":[{"ip":"192.0.2.10","ui_state":"streaming","state":2,"volume_now":40}]}"""
+        service.setSessionTrackerForTest(null)
+        service.seedNotificationVolumes(listOf("192.0.2.10"), premute = 40, speakerVolumesMap = emptyMap())
+        service.updateNotification(force = true)
+        assertEquals("40%", capturedShortText)
+
+        // 1) User mutes via notification action -> SharedMasterVolumeMuteState enters muted state
+        service.onStartCommand(Intent(service, CastService::class.java).setAction(CastService.ACTION_TOGGLE_MUTE), 0, 1)
+        val nm = shadowOf(service.getSystemService(NotificationManager::class.java))
+        assertTrue(SharedMasterVolumeMuteState.snapshot().muteState.muted)
+        assertEquals(0, SharedMasterVolumeMuteState.snapshot().masterVolume)
+        assertEquals("静音", capturedShortText)
+        assertEquals("取消静音", nm.getNotification(CastService.NOTIF_ID).actions[0].title.toString())
+
+        // 2) Speaker volume is externally raised to 45% via voice/hardware buttons after grace window
+        nowMs += 3_000L
+        val externalStats = """{"receivers":[{"ip":"192.0.2.10","ui_state":"streaming","state":2,"volume_now":45}]}"""
+        CastService.lastStats = externalStats
+        service.syncNotificationVolumeFromStats(externalStats)
+
+        // SharedMasterVolumeMuteState must be updated immediately and exit stale muted state
+        val afterSync = SharedMasterVolumeMuteState.snapshot()
+        assertFalse("External volume increase must clear SharedMasterVolumeMuteState.muted", afterSync.muteState.muted)
+        assertNull("External volume increase must clear stale mute snapshot", afterSync.muteState.snapshot)
+        assertEquals(45, afterSync.masterVolume)
+        assertEquals(45, afterSync.speakerVolumes["192.0.2.10"])
+
+        // After debounce window, Live Updates capsule and mute button reflect 45% unmuted state
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))
+        assertEquals("45%", capturedShortText)
+        assertEquals("静音", nm.getNotification(CastService.NOTIF_ID).actions[0].title.toString())
+
+        // 3) Tapping Mute -> Unmute now snapshots the fresh 45% (NOT stale 40% or 0%)
+        service.onStartCommand(Intent(service, CastService::class.java).setAction(CastService.ACTION_TOGGLE_MUTE), 0, 2)
+        assertEquals("静音", capturedShortText)
+        assertEquals(45, SharedMasterVolumeMuteState.snapshot().muteState.snapshot?.masterVolume)
+
+        service.onStartCommand(Intent(service, CastService::class.java).setAction(CastService.ACTION_TOGGLE_MUTE), 0, 3)
+        assertEquals("45%", capturedShortText)
+        assertEquals(45, settings.loadMasterVolume(0))
+
+        controller.destroy()
+    }
+
+    @Test
+    fun seedNotificationVolumes_andSpeakerAddedWithNonZeroVolume_clearStaleSharedMuteState() {
+        val app = RuntimeEnvironment.getApplication()
+        AppLocaleManager.saveSelectedLanguage(app, AppLanguage.ZH_CN)
+
+        val controller = Robolectric.buildService(CastService::class.java).create()
+        val service = controller.get()
+        service.liveUpdateSdkIntOverrideForTest = 36
+        var capturedShortText: String? = null
+        service.shortCriticalTextApplierForTest = { _, text -> capturedShortText = text }
+
+        CastService.running.set(true)
+        CastService.source = "app"
+        CastService.targetPackage = "com.example.music"
+        CastService.targetLabel = "示例音乐"
+        CastService.setActiveReceiverIps(listOf("192.0.2.10"))
+        CastService.lastStats = """{"receivers":[{"ip":"192.0.2.10","ui_state":"streaming","state":2}]}"""
+        service.setSessionTrackerForTest(null)
+
+        // Put shared mute state into stale muted state
+        SharedMasterVolumeMuteState.toggle(
+            currentMasterVolume = 40,
+            selectedSpeakerIds = setOf("192.0.2.10"),
+            currentSpeakerVolumes = mapOf("192.0.2.10" to 40),
+            policy = com.cozyting.app.ui.VolumeSafetyGuard.Policy(),
+        )
+        assertTrue(SharedMasterVolumeMuteState.snapshot().muteState.muted)
+
+        // 1) Seeding with 0% preserves muted state
+        service.seedNotificationVolumes(listOf("192.0.2.10"), premute = 0, speakerVolumesMap = emptyMap())
+        assertTrue(
+            "Seeding with 0% must preserve muted state",
+            SharedMasterVolumeMuteState.snapshot().muteState.muted,
+        )
+
+        // 2) Seeding with non-zero volume calls onCastSpeakersActivated and clears stale muted state
+        service.seedNotificationVolumes(listOf("192.0.2.10"), premute = 35, speakerVolumesMap = emptyMap())
+        assertFalse(
+            "Seeding with non-zero volume must clear stale muted state",
+            SharedMasterVolumeMuteState.snapshot().muteState.muted,
+        )
+        assertNull(SharedMasterVolumeMuteState.snapshot().muteState.snapshot)
+        service.updateNotification(force = true)
+        assertEquals("35%", capturedShortText)
+
+        // 3) Mute active speaker again, then simulate ACTION_ADD with 0% vs non-zero volume
+        service.onStartCommand(Intent(service, CastService::class.java).setAction(CastService.ACTION_TOGGLE_MUTE), 0, 1)
+        assertTrue(SharedMasterVolumeMuteState.snapshot().muteState.muted)
+        assertEquals("静音", capturedShortText)
+
+        // Adding a speaker at 0% keeps muted state intact
+        service.applySpeakerAddedForNotification("192.0.2.11", 0)
+        assertTrue(
+            "Adding a speaker with 0% volume must keep muted state",
+            SharedMasterVolumeMuteState.snapshot().muteState.muted,
+        )
+
+        // Adding/activating a speaker with non-zero volume clears muted state & updates capsule
+        service.applySpeakerAddedForNotification("192.0.2.11", 50)
+        assertFalse(
+            "Adding a speaker with non-zero volume must clear stale muted state",
+            SharedMasterVolumeMuteState.snapshot().muteState.muted,
+        )
+        assertNull(SharedMasterVolumeMuteState.snapshot().muteState.snapshot)
+        CastService.lastStats = """
+            {"receivers":[
+                {"ip":"192.0.2.10","ui_state":"streaming","state":2},
+                {"ip":"192.0.2.11","ui_state":"streaming","state":2}
+            ]}
+        """.trimIndent()
+        service.updateNotification(force = true)
+        assertEquals("2台·25%", capturedShortText)
+        val nm = shadowOf(service.getSystemService(NotificationManager::class.java))
+        assertEquals("静音", nm.getNotification(CastService.NOTIF_ID).actions[0].title.toString())
+
+        controller.destroy()
     }
 }
