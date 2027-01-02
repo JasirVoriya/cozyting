@@ -58,17 +58,23 @@ import com.cozyting.app.cast.CastReceiverAggregate
 import com.cozyting.app.cast.CastStopDiagnostics
 import com.cozyting.app.cast.LocalOutputMute
 import com.cozyting.app.cast.MediaProjectionLifecycleGuard
+import com.cozyting.app.cast.NowPlayingInfo
 import com.cozyting.app.cast.NowPlayingTracker
 import com.cozyting.app.cast.PrefsDiscoveredDeviceStore
 import com.cozyting.app.compat.AcceptanceAudioDefaults
 import com.cozyting.app.compat.BluetoothAudioDeviceCompat
 import com.cozyting.app.compat.CaptureSelectionLayers
+import com.cozyting.app.compat.LiveUpdateNotificationCompat
 import com.cozyting.app.compat.QuickSettingsTileCompat
 import com.cozyting.app.ui.AppLocaleManager
+import com.cozyting.app.ui.MasterVolumeMuteController
 import com.cozyting.app.ui.PostDisconnectPlaybackAction
 import com.cozyting.app.ui.PrefsCastSettingsStore
+import com.cozyting.app.ui.SharedMasterVolumeMuteState
 import com.cozyting.app.ui.SharedSpeakerVolumeSyncState
+import com.cozyting.app.ui.SpeakerVolumeSyncController
 import com.cozyting.app.ui.VolumeSafetyGuard
+import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -101,6 +107,11 @@ class CastService : Service() {
         const val ACTION_SWITCH_SOURCE = "com.cozyting.app.SWITCH_SOURCE"
         const val ACTION_SET_DELAY = "com.cozyting.app.SET_DELAY"
         const val ACTION_DISABLE_LOCAL_MUTE = "com.cozyting.app.DISABLE_LOCAL_MUTE"
+        const val ACTION_MEDIA_PREVIOUS = "com.cozyting.app.MEDIA_PREVIOUS"
+        const val ACTION_MEDIA_PLAY_PAUSE = "com.cozyting.app.MEDIA_PLAY_PAUSE"
+        const val ACTION_MEDIA_NEXT = "com.cozyting.app.MEDIA_NEXT"
+        const val ACTION_TOGGLE_MUTE = "com.cozyting.app.TOGGLE_MUTE"
+        const val ACTION_REFRESH_NOTIFICATION = "com.cozyting.app.REFRESH_NOTIFICATION"
         const val EXTRA_IPS = "ips"
         const val EXTRA_IP = "ip"
         const val EXTRA_SOURCE = "source" // "silent" | "app"
@@ -132,9 +143,11 @@ class CastService : Service() {
         const val STOP_SOURCE_AUTOMATION = CastStopDiagnostics.SOURCE_AUTOMATION
         const val STOP_SOURCE_UNSPECIFIED = CastStopDiagnostics.SOURCE_UNSPECIFIED
         internal const val CHANNEL = "cast"
+        internal const val LIVE_CHANNEL = "cast_live"
         internal const val ALERT_CHANNEL = "cast_alerts"
         internal const val NOTIF_ID = 1
         internal const val ALERT_NOTIF_ID = 2
+        internal const val VOLUME_NOTIF_DEBOUNCE_MS = 500L
         private const val MAX_RECENT_EVENTS = 80
         private const val MAX_OPS_LOG_BYTES = 64 * 1024L
         private val eventsLock = Any()
@@ -592,6 +605,9 @@ class CastService : Service() {
     internal var seamlessPrecheckSdkIntOverrideForTest: Int? = null
     internal var wirelessPairedOverrideForTest: (() -> Boolean)? = null
     internal var shizukuStatusOverrideForTest: (() -> ShizukuAuthClient.StatusSnapshot)? = null
+    internal var liveUpdateSdkIntOverrideForTest: Int? = null
+    internal var shortCriticalTextApplierForTest: ((Notification.Builder, String) -> Unit)? = null
+    internal var volumeNotifDebounceMsForTest: Long = VOLUME_NOTIF_DEBOUNCE_MS
     internal enum class DisconnectPolicyMode {
         NONE,
         MANUAL,
@@ -630,6 +646,234 @@ class CastService : Service() {
     private lateinit var deviceStore: PrefsDiscoveredDeviceStore
     @Volatile private var activeInitialIps: List<String> = emptyList()
     @Volatile private var lastNotificationSignature: String = ""
+    @Volatile private var latestNowPlaying: NowPlayingInfo = NowPlayingInfo.unavailable("")
+    @Volatile private var currentNotificationVolume: Int = 35
+    @Volatile private var displayedNotificationVolume: Int = 35
+    @Volatile private var volumeNotifDebouncePending: Boolean = false
+    private val trackedSpeakerVolumesLock = Any()
+    private val trackedSpeakerVolumes = linkedMapOf<String, Int>()
+    private val notifVolumeSyncController = SpeakerVolumeSyncController()
+    private val debouncedVolumeNotifRunnable = Runnable {
+        volumeNotifDebouncePending = false
+        if (!running.get()) return@Runnable
+        displayedNotificationVolume = currentNotificationVolume
+        updateNotification(force = false)
+    }
+
+    internal fun setLatestNowPlayingForTest(info: NowPlayingInfo) {
+        latestNowPlaying = info
+    }
+
+    internal fun setNotificationVolumeForTest(volume: Int) {
+        val clamped = volume.coerceIn(0, 100)
+        currentNotificationVolume = clamped
+        displayedNotificationVolume = clamped
+        volumeNotifDebouncePending = false
+    }
+
+    private fun currentLiveUpdateSdkInt(): Int =
+        liveUpdateSdkIntOverrideForTest ?: Build.VERSION.SDK_INT
+
+    private fun isLiveUpdateCapsuleEnabled(): Boolean =
+        if (::settingsStore.isInitialized) settingsStore.liveUpdateCapsuleEnabled else true
+
+    private fun currentDefaultMasterVolume(): Int {
+        val defaultVol = AcceptanceAudioDefaults.speakerPremutePercent(BuildConfig.IS_ACCEPTANCE)
+        return if (::settingsStore.isInitialized) settingsStore.loadMasterVolume(defaultVol) else defaultVol
+    }
+
+    private fun recomputeTrackedAverageVolume(fallback: Int = currentNotificationVolume): Int {
+        val activeIps = activeReceiverIps().ifEmpty { activeInitialIps.toSet() }
+        synchronized(trackedSpeakerVolumesLock) {
+            if (activeIps.isEmpty()) {
+                return trackedSpeakerVolumes.values.takeIf { it.isNotEmpty() }
+                    ?.let { vals -> (vals.sum().toDouble() / vals.size.toDouble()).roundToInt().coerceIn(0, 100) }
+                    ?: fallback.coerceIn(0, 100)
+            }
+            val vals = activeIps.map { ip -> (trackedSpeakerVolumes[ip] ?: fallback).coerceIn(0, 100) }
+            return (vals.sum().toDouble() / vals.size.toDouble()).roundToInt().coerceIn(0, 100)
+        }
+    }
+
+    private fun seedNotificationVolumes(
+        ips: Collection<String>,
+        premute: Int,
+        speakerVolumesMap: Map<String, Int>,
+    ) {
+        val clampedPremute = premute.coerceIn(0, 100)
+        synchronized(trackedSpeakerVolumesLock) {
+            trackedSpeakerVolumes.clear()
+            ips.map { it.trim() }.filter { it.isNotEmpty() }.forEach { ip ->
+                trackedSpeakerVolumes[ip] = (speakerVolumesMap[ip] ?: clampedPremute).coerceIn(0, 100)
+            }
+            speakerVolumesMap.forEach { (ip, vol) ->
+                val clean = ip.trim()
+                if (clean.isNotEmpty()) {
+                    trackedSpeakerVolumes[clean] = vol.coerceIn(0, 100)
+                }
+            }
+        }
+        val avg = recomputeTrackedAverageVolume(fallback = clampedPremute)
+        currentNotificationVolume = avg
+        displayedNotificationVolume = avg
+        volumeNotifDebouncePending = false
+        main.removeCallbacks(debouncedVolumeNotifRunnable)
+    }
+
+    private fun scheduleDebouncedVolumeNotificationRefresh() {
+        if (!running.get()) return
+        main.removeCallbacks(debouncedVolumeNotifRunnable)
+        volumeNotifDebouncePending = true
+        main.postDelayed(debouncedVolumeNotifRunnable, volumeNotifDebounceMsForTest.coerceAtLeast(0L))
+    }
+
+    private fun cancelDebouncedVolumeNotificationRefresh() {
+        volumeNotifDebouncePending = false
+        main.removeCallbacks(debouncedVolumeNotifRunnable)
+    }
+
+    private fun onNotificationNowPlayingUpdated(info: NowPlayingInfo) {
+        latestNowPlaying = info
+        if (!running.get()) return
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            updateNotification(force = false)
+        } else {
+            main.post {
+                if (running.get()) updateNotification(force = false)
+            }
+        }
+    }
+
+    private fun hasControllableMediaSession(): Boolean =
+        source == "app" && (sessionTracker?.hasControllableSession() == true)
+
+    private fun isNotificationMediaPlaying(): Boolean =
+        sessionTracker?.currentPlaybackIsPlaying() ?: (latestNowPlaying.isPlaying == true)
+
+    private fun isNotificationEffectivelyMuted(): Boolean {
+        val activeIps = activeReceiverIps().ifEmpty { activeInitialIps.toSet() }
+        val spkVols = synchronized(trackedSpeakerVolumesLock) { trackedSpeakerVolumes.toMap() }
+        return SharedMasterVolumeMuteState.isEffectivelyMuted(
+            currentMasterVolume = displayedNotificationVolume,
+            selectedSpeakerIds = activeIps,
+            currentSpeakerVolumes = spkVols,
+        )
+    }
+
+    private fun handleNotificationMuteToggle(h: Long) {
+        val activeIps = activeReceiverIps().ifEmpty { activeInitialIps.toSet() }
+        val policy = if (::settingsStore.isInitialized) settingsStore.volumeGuardPolicy() else VolumeSafetyGuard.Policy()
+        val sharedSnap = SharedMasterVolumeMuteState.snapshot()
+        val spkVols = synchronized(trackedSpeakerVolumesLock) {
+            if (trackedSpeakerVolumes.isNotEmpty()) {
+                trackedSpeakerVolumes.toMap()
+            } else {
+                sharedSnap.speakerVolumes.ifEmpty {
+                    if (::settingsStore.isInitialized) settingsStore.loadSpeakerVolumes() else emptyMap()
+                }
+            }
+        }
+        val currentMaster = sharedSnap.masterVolume ?: currentNotificationVolume
+        val action = SharedMasterVolumeMuteState.toggle(
+            currentMasterVolume = currentMaster,
+            selectedSpeakerIds = activeIps,
+            currentSpeakerVolumes = spkVols,
+            policy = policy,
+        )
+        val targetMaster: Int
+        val targetSpeakers: Map<String, Int>
+        val sendGroupZero: Boolean
+        when (action) {
+            is MasterVolumeMuteController.ToggleAction.ApplyMute -> {
+                targetMaster = action.targetMasterVolume
+                targetSpeakers = action.targetSpeakerVolumes
+                sendGroupZero = true
+            }
+            is MasterVolumeMuteController.ToggleAction.ApplyUnmute -> {
+                targetMaster = action.targetMasterVolume
+                targetSpeakers = action.targetSpeakerVolumes
+                sendGroupZero = false
+            }
+            is MasterVolumeMuteController.ToggleAction.RequireConfirmUnmute -> {
+                // 通知栏无弹窗上下文，绝不静默绕过高音量安全上限：安全钳制到上限值
+                val safeVol = action.safeLimit.coerceIn(1, 100)
+                val safeSpeakers = activeIps.associateWith { id ->
+                    (action.targetSpeakerVolumes[id] ?: safeVol).coerceAtMost(safeVol)
+                }
+                SharedMasterVolumeMuteState.recordMasterVolumeCommit(safeVol, safeSpeakers)
+                targetMaster = safeVol
+                targetSpeakers = safeSpeakers
+                sendGroupZero = false
+            }
+        }
+
+        cancelDebouncedVolumeNotificationRefresh()
+        synchronized(trackedSpeakerVolumesLock) {
+            if (targetSpeakers.isNotEmpty()) {
+                targetSpeakers.forEach { (ip, vol) -> trackedSpeakerVolumes[ip] = vol.coerceIn(0, 100) }
+            } else {
+                activeIps.forEach { ip -> trackedSpeakerVolumes[ip] = targetMaster.coerceIn(0, 100) }
+            }
+        }
+        currentNotificationVolume = targetMaster.coerceIn(0, 100)
+        displayedNotificationVolume = currentNotificationVolume
+
+        if (::settingsStore.isInitialized && !BuildConfig.IS_ACCEPTANCE) {
+            settingsStore.saveMasterVolume(currentNotificationVolume)
+            if (targetSpeakers.isNotEmpty()) {
+                val merged = LinkedHashMap(settingsStore.loadSpeakerVolumes())
+                merged.putAll(targetSpeakers)
+                settingsStore.saveSpeakerVolumes(merged)
+            }
+        }
+
+        val nowMs = clockMsProvider()
+        val syncTargets = if (targetSpeakers.isNotEmpty()) targetSpeakers else activeIps.associateWith { currentNotificationVolume }
+        SharedSpeakerVolumeSyncState.recordLocalGroupCommand(syncTargets)
+        notifVolumeSyncController.recordLocalGroupCommand(syncTargets, nowMs)
+
+        if (h != 0L) {
+            VolumeSafetyGuard.syncToNative(policy)
+            if (sendGroupZero || targetSpeakers.isEmpty()) {
+                NativeBridge.queueSetVolumeChecked(h, "", currentNotificationVolume, false)
+            } else {
+                targetSpeakers.forEach { (ip, vol) ->
+                    NativeBridge.queueSetVolumeChecked(h, ip, vol.coerceIn(0, 100), false)
+                }
+            }
+        }
+        event(if (currentNotificationVolume == 0) "通知栏一键静音" else "通知栏取消静音（音量 $currentNotificationVolume%）")
+        updateNotification(force = true)
+        requestTileRefresh()
+    }
+
+    private fun syncNotificationVolumeFromStats(rawStats: String) {
+        if (!running.get() || rawStats.isBlank()) return
+        val statsObj = runCatching { JSONObject(rawStats) }.getOrNull() ?: return
+        val activeIps = activeReceiverIps().ifEmpty { activeInitialIps.toSet() }
+        if (activeIps.isEmpty()) return
+        val spkSnapshot = synchronized(trackedSpeakerVolumesLock) { trackedSpeakerVolumes.toMap() }
+        val result = notifVolumeSyncController.reconcile(
+            isCasting = true,
+            selectedSpeakerIds = activeIps,
+            samples = SpeakerVolumeSyncController.parseReceiverSamples(statsObj),
+            currentMasterVolume = currentNotificationVolume,
+            currentSpeakerVolumes = spkSnapshot,
+            isDraggingMaster = false,
+            draggingSpeakerIds = emptySet(),
+            isVolumeConfirmPending = false,
+            nowMs = clockMsProvider(),
+        )
+        if (!result.hasChanges) return
+        synchronized(trackedSpeakerVolumesLock) {
+            result.updatedSpeakerVolumes.forEach { (ip, vol) -> trackedSpeakerVolumes[ip] = vol }
+        }
+        val nextVol = result.newMasterVolume ?: recomputeTrackedAverageVolume()
+        if (nextVol != currentNotificationVolume) {
+            currentNotificationVolume = nextVol
+            main.post { scheduleDebouncedVolumeNotificationRefresh() }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -720,18 +964,79 @@ class CastService : Service() {
                 val v = intent.getIntExtra(EXTRA_VOLUME, 0).coerceIn(0, 100)
                 val confirmed = intent.getBooleanExtra(EXTRA_VOLUME_CONFIRMED, false)
                 val ip = intent.getStringExtra(EXTRA_IP).orEmpty().trim()
-                if (h != 0L && running.get()) {
-                    VolumeSafetyGuard.syncToNative(settingsStore.volumeGuardPolicy())
+                if (running.get()) {
+                    val activeIps = activeReceiverIps().ifEmpty { activeInitialIps.toSet() }
+                    val nowMs = clockMsProvider()
                     if (ip.isNotEmpty()) {
+                        synchronized(trackedSpeakerVolumesLock) {
+                            trackedSpeakerVolumes[ip] = v
+                        }
+                        currentNotificationVolume = recomputeTrackedAverageVolume(fallback = v)
                         SharedSpeakerVolumeSyncState.recordLocalCommand(ip, v)
+                        notifVolumeSyncController.recordLocalCommand(ip, v, nowMs)
                     } else {
-                        SharedSpeakerVolumeSyncState.recordLocalGroupCommand(
-                            activeReceiverIps().associateWith { v },
-                        )
+                        val targets = activeIps.associateWith { v }
+                        synchronized(trackedSpeakerVolumesLock) {
+                            activeIps.forEach { spkIp -> trackedSpeakerVolumes[spkIp] = v }
+                        }
+                        currentNotificationVolume = v
+                        SharedSpeakerVolumeSyncState.recordLocalGroupCommand(targets)
+                        notifVolumeSyncController.recordLocalGroupCommand(targets, nowMs)
                     }
-                    val res = NativeBridge.queueSetVolumeChecked(h, ip, v, confirmed)
-                    event("协调音量(${ip.ifEmpty { "全组" }}, $v, confirmed=$confirmed): $res")
-                    QuickSettingsTileCompat.requestListeningState(this)
+                    if (h != 0L) {
+                        VolumeSafetyGuard.syncToNative(settingsStore.volumeGuardPolicy())
+                        val res = NativeBridge.queueSetVolumeChecked(h, ip, v, confirmed)
+                        event("协调音量(${ip.ifEmpty { "全组" }}, $v, confirmed=$confirmed): $res")
+                    }
+                    scheduleDebouncedVolumeNotificationRefresh()
+                    requestTileRefresh()
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_MEDIA_PREVIOUS -> {
+                if (running.get() && source == "app") {
+                    val dispatched = sessionTracker?.skipPrevious() == true
+                    AppLog.i(TAG, "NOTIF_ACTION action=media_previous dispatched=$dispatched")
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_MEDIA_PLAY_PAUSE -> {
+                if (running.get() && source == "app") {
+                    val wasPlaying = sessionTracker?.currentPlaybackIsPlaying() == true
+                    val dispatched = sessionTracker?.playPause() == true
+                    AppLog.i(TAG, "NOTIF_ACTION action=media_play_pause wasPlaying=$wasPlaying dispatched=$dispatched")
+                    if (paused && !wasPlaying && h != 0L) {
+                        bg("notif-resume") {
+                            externalTakeoverPauseGuard.onManualResumeOrReconnect()
+                            encoder?.clearPending()
+                            lifecycleTelemetry.resetCaptureTiming()
+                            event("恢复: " + NativeBridge.resume(h))
+                            paused = false
+                            main.post {
+                                updateNotification(force = true)
+                                requestTileRefresh()
+                            }
+                        }
+                    }
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_MEDIA_NEXT -> {
+                if (running.get() && source == "app") {
+                    val dispatched = sessionTracker?.skipNext() == true
+                    AppLog.i(TAG, "NOTIF_ACTION action=media_next dispatched=$dispatched")
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_TOGGLE_MUTE -> {
+                if (running.get()) {
+                    handleNotificationMuteToggle(h)
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_REFRESH_NOTIFICATION -> {
+                if (running.get()) {
+                    updateNotification(force = true)
                 }
                 return START_NOT_STICKY
             }
@@ -777,10 +1082,18 @@ class CastService : Service() {
                     }
                     addActiveReceiverIps(listOf(ip))
                     activeInitialIps = activeReceiverIps().toList()
+                    val addedVol = if (reqVol in 0..100) reqVol else currentNotificationVolume
+                    synchronized(trackedSpeakerVolumesLock) {
+                        trackedSpeakerVolumes[ip] = addedVol.coerceIn(0, 100)
+                    }
+                    currentNotificationVolume = recomputeTrackedAverageVolume(fallback = addedVol)
+                    displayedNotificationVolume = currentNotificationVolume
+                    cancelDebouncedVolumeNotificationRefresh()
                     val res = NativeBridge.queueAddReceiver(h, ip)
                     if (reqVol in 0..100) {
                         VolumeSafetyGuard.syncToNative(settingsStore.volumeGuardPolicy())
                         SharedSpeakerVolumeSyncState.recordLocalCommand(ip, reqVol)
+                        notifVolumeSyncController.recordLocalCommand(ip, reqVol, clockMsProvider())
                         NativeBridge.queueSetVolumeChecked(h, ip, reqVol, confirmed)
                     }
                     lastStats = NativeBridge.stats(h)
@@ -794,8 +1107,15 @@ class CastService : Service() {
                 val ip = intent.getStringExtra(EXTRA_IP).orEmpty().trim()
                 if (ip.isNotEmpty() && h != 0L) {
                     SharedSpeakerVolumeSyncState.clearSpeaker(ip)
+                    notifVolumeSyncController.clearSpeaker(ip)
+                    synchronized(trackedSpeakerVolumesLock) {
+                        trackedSpeakerVolumes.remove(ip)
+                    }
                     removeActiveReceiverIp(ip)
                     activeInitialIps = activeReceiverIps().toList()
+                    currentNotificationVolume = recomputeTrackedAverageVolume()
+                    displayedNotificationVolume = currentNotificationVolume
+                    cancelDebouncedVolumeNotificationRefresh()
                     NativeBridge.queueRemoveReceiver(h, ip)
                     lastStats = NativeBridge.stats(h)
                     event("协调移除 $ip")
@@ -892,6 +1212,12 @@ class CastService : Service() {
         if (!running.get()) {
             activeInitialIps = initialIps
             setActiveReceiverIps(initialIps)
+            val earlyVol = if (intent?.hasExtra(EXTRA_PREMUTE) == true) {
+                intent.getIntExtra(EXTRA_PREMUTE, currentDefaultMasterVolume())
+            } else {
+                currentDefaultMasterVolume()
+            }
+            seedNotificationVolumes(initialIps, earlyVol, emptyMap())
             if (source == "app" && activeScopeMode == CaptureScopeMode.SINGLE_APP) {
                 val earlyPkg = intent?.getStringExtra(EXTRA_TARGET_PACKAGE).orEmpty().trim()
                 val earlyLabel = intent?.getStringExtra(EXTRA_TARGET_LABEL).orEmpty().trim()
@@ -1018,6 +1344,7 @@ class CastService : Service() {
         }
         val ref = intent?.getStringExtra(EXTRA_REF).orEmpty()
         val secs = intent?.getIntExtra(EXTRA_SECS, 0) ?: 0
+        seedNotificationVolumes(initialIps, premute, speakerVolumesMap)
         val sessionHandle = NativeBridge.create(source == "silent")
         handle = sessionHandle
         bg("cast-start") {
@@ -1167,6 +1494,9 @@ class CastService : Service() {
         allReceiversErrorAutoStopLatched.set(false)
         bluetoothAutoSwitchLatched.set(false)
         lastTileAggregateKey = ""
+        latestNowPlaying = NowPlayingInfo.unavailable("")
+        notifVolumeSyncController.reset()
+        cancelDebouncedVolumeNotificationRefresh()
         silenceTracker.reset()
         silenceRecoveryPolicy.reset()
         lifecycleTelemetry.reset()
@@ -1798,6 +2128,7 @@ class CastService : Service() {
                     lastStats = rawStats
                     syncExternalTakeoverPauseFromStats(rawStats)
                     syncTileStateFromStats(rawStats)
+                    syncNotificationVolumeFromStats(rawStats)
                     AppLog.i(TAG, "STATS pushed=$pushed dropped=$dropped " + lastStats)
                     if (evaluateAllReceiversErrorFromStats(rawStats)) {
                         return@bg
@@ -1848,6 +2179,7 @@ class CastService : Service() {
 
     private fun formatNotificationCopy(): CastNotificationFormatter.NotificationCopy {
         val locCtx = com.cozyting.app.ui.AppLocaleManager.localizedContext(this)
+        val np = latestNowPlaying
         return CastNotificationFormatter.format(
             source = source,
             scopeMode = activeScopeMode,
@@ -1858,16 +2190,64 @@ class CastService : Service() {
             fallbackIps = activeInitialIps,
             deviceNamesByIp = cachedDeviceNamesByIp(),
             strings = CastNotificationFormatter.Strings.fromContext(locCtx),
+            trackTitle = if (source == "app" && np.available) np.title else null,
+            trackArtist = if (source == "app" && np.available) np.artist else null,
         )
     }
 
-    private fun buildNotification(copy: CastNotificationFormatter.NotificationCopy = formatNotificationCopy()): Notification {
+    private fun formatCapsuleShortText(locCtx: Context, muted: Boolean): String =
+        CastNotificationFormatter.formatCapsuleText(
+            paused = paused,
+            statsJson = lastStats,
+            fallbackIps = activeInitialIps,
+            volumePercent = displayedNotificationVolume,
+            isMuted = muted,
+            strings = CastNotificationFormatter.CapsuleStrings.fromContext(locCtx),
+        )
+
+    private fun computeNotificationSignature(
+        copy: CastNotificationFormatter.NotificationCopy,
+        liveUpdatesActive: Boolean,
+        shortCriticalText: String?,
+        hasControllableMedia: Boolean,
+        mediaPlaying: Boolean,
+        muted: Boolean,
+    ): String {
+        val art = if (source == "app") latestNowPlaying.artwork?.takeUnless { it.isRecycled } else null
+        val artKey = art?.let { "${it.width}x${it.height}:${it.generationId}" }.orEmpty()
+        return listOf(
+            liveUpdatesActive,
+            paused,
+            copy.title,
+            copy.collapsedText,
+            copy.expandedText.orEmpty(),
+            activeSilenceHint,
+            if (liveUpdatesActive) shortCriticalText.orEmpty() else "",
+            hasControllableMedia,
+            if (hasControllableMedia) mediaPlaying else muted,
+            artKey,
+        ).joinToString("|")
+    }
+
+    internal fun buildNotification(copy: CastNotificationFormatter.NotificationCopy = formatNotificationCopy()): Notification {
         val locCtx = com.cozyting.app.ui.AppLocaleManager.localizedContext(this)
-        val pi = { action: String, code: Int ->
+        val sdkInt = currentLiveUpdateSdkInt()
+        val liveUpdatesActive = LiveUpdateNotificationCompat.shouldUseLiveUpdates(
+            userEnabled = isLiveUpdateCapsuleEnabled(),
+            sdkInt = sdkInt,
+        )
+        val channelId = if (liveUpdatesActive) LIVE_CHANNEL else CHANNEL
+        val hasMediaControls = hasControllableMediaSession()
+        val mediaPlaying = if (hasMediaControls) isNotificationMediaPlaying() else false
+        val muted = isNotificationEffectivelyMuted()
+        val shortCriticalText = if (liveUpdatesActive) formatCapsuleShortText(locCtx, muted) else null
+
+        val servicePi = { action: String, code: Int ->
             PendingIntent.getService(
-                this, code,
+                this,
+                code,
                 Intent(this, CastService::class.java).setAction(action),
-                PendingIntent.FLAG_IMMUTABLE,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
         }
         val stopPi = PendingIntent.getService(
@@ -1878,15 +2258,10 @@ class CastService : Service() {
                 .putExtra(EXTRA_STOP_SOURCE, STOP_SOURCE_NOTIFICATION),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        // 直接以 Activity PendingIntent 拉起透明悬浮控制卡（绝不经 BroadcastReceiver / Service 跳板，规避 Android 12+ 限制）
         val openQuickPanel = PendingIntent.getActivity(
             this,
             9,
-            QuickCastPanelActivity.createLaunchIntent(this),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val openDevicesAction = PendingIntent.getActivity(
-            this,
-            3,
             QuickCastPanelActivity.createLaunchIntent(this),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -1897,39 +2272,99 @@ class CastService : Service() {
             hint.isNotBlank() -> "$hint\n${copy.collapsedText}"
             else -> copy.expandedText
         }
-        val builder = Notification.Builder(this, CHANNEL)
+        val builder = Notification.Builder(this, channelId)
             .setContentTitle(copy.title)
             .setContentText(collapsedContent)
             .setSmallIcon(if (paused) android.R.drawable.ic_media_pause else R.drawable.ic_stat_miplay)
             .setContentIntent(openQuickPanel)
-            .addAction(
-                Notification.Action.Builder(
-                    null,
-                    locCtx.getString(R.string.cast_action_devices_volume),
-                    openDevicesAction,
-                ).build(),
-            )
-            .addAction(
-                Notification.Action.Builder(
-                    null,
-                    if (paused) locCtx.getString(R.string.cast_action_resume) else locCtx.getString(R.string.cast_action_pause),
-                    pi(if (paused) ACTION_RESUME else ACTION_PAUSE, 2),
-                ).build(),
-            )
-            .addAction(Notification.Action.Builder(null, locCtx.getString(R.string.cast_action_stop), stopPi).build())
             .setOnlyAlertOnce(true)
             .setOngoing(true)
+
+        val art = if (source == "app") latestNowPlaying.artwork?.takeUnless { it.isRecycled } else null
+        if (art != null) {
+            builder.setLargeIcon(art)
+        }
         if (!expandedContent.isNullOrBlank()) {
             builder.setStyle(Notification.BigTextStyle().bigText(expandedContent))
+        }
+
+        // 展开态底部快捷操作（严格不超过 3 个按钮）：
+        // - 存在可控制活跃媒体会话：上一首 / 播放或暂停 / 下一首（复用 NowPlayingTracker + MediaControlDispatchPolicy）
+        // - 无可控制媒体会话：静音或取消静音 / 停止
+        if (hasMediaControls) {
+            builder.addAction(
+                Notification.Action.Builder(
+                    null,
+                    locCtx.getString(R.string.cast_action_prev),
+                    servicePi(ACTION_MEDIA_PREVIOUS, 11),
+                ).build(),
+            )
+            builder.addAction(
+                Notification.Action.Builder(
+                    null,
+                    locCtx.getString(if (mediaPlaying) R.string.cast_action_pause else R.string.cast_action_play),
+                    servicePi(ACTION_MEDIA_PLAY_PAUSE, 12),
+                ).build(),
+            )
+            builder.addAction(
+                Notification.Action.Builder(
+                    null,
+                    locCtx.getString(R.string.cast_action_next),
+                    servicePi(ACTION_MEDIA_NEXT, 13),
+                ).build(),
+            )
+        } else {
+            builder.addAction(
+                Notification.Action.Builder(
+                    null,
+                    locCtx.getString(if (muted) R.string.cast_action_unmute else R.string.cast_action_mute),
+                    servicePi(ACTION_TOGGLE_MUTE, 14),
+                ).build(),
+            )
+            builder.addAction(
+                Notification.Action.Builder(
+                    null,
+                    locCtx.getString(R.string.cast_action_stop),
+                    stopPi,
+                ).build(),
+            )
+        }
+
+        if (liveUpdatesActive) {
+            LiveUpdateNotificationCompat.applyLiveUpdate(
+                builder = builder,
+                enabled = true,
+                shortCriticalText = shortCriticalText,
+                sdkInt = sdkInt,
+                shortCriticalTextApplier = shortCriticalTextApplierForTest,
+            )
         }
         return builder.build()
     }
 
-    private fun updateNotification(force: Boolean = true) {
+    internal fun updateNotification(force: Boolean = true) {
         if (!running.get()) return
+        val locCtx = com.cozyting.app.ui.AppLocaleManager.localizedContext(this)
+        val sdkInt = currentLiveUpdateSdkInt()
+        val liveUpdatesActive = LiveUpdateNotificationCompat.shouldUseLiveUpdates(
+            userEnabled = isLiveUpdateCapsuleEnabled(),
+            sdkInt = sdkInt,
+        )
         val copy = formatNotificationCopy()
-        val signature = "${paused}|${copy.title}|${copy.collapsedText}|${copy.expandedText.orEmpty()}|${activeSilenceHint}"
+        val hasMediaControls = hasControllableMediaSession()
+        val mediaPlaying = if (hasMediaControls) isNotificationMediaPlaying() else false
+        val muted = isNotificationEffectivelyMuted()
+        val shortCriticalText = if (liveUpdatesActive) formatCapsuleShortText(locCtx, muted) else null
+        val signature = computeNotificationSignature(
+            copy = copy,
+            liveUpdatesActive = liveUpdatesActive,
+            shortCriticalText = shortCriticalText,
+            hasControllableMedia = hasMediaControls,
+            mediaPlaying = mediaPlaying,
+            muted = muted,
+        )
         if (!force && signature == lastNotificationSignature) return
+        ensureNotificationChannels(locCtx, sdkInt)
         lastNotificationSignature = signature
         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(copy))
     }
@@ -1972,9 +2407,10 @@ class CastService : Service() {
         }
         sessionTracker = NowPlayingTracker(
             context = this,
-            onUpdate = {},
+            onUpdate = { info -> onNotificationNowPlayingUpdated(info) },
             onSessionsChanged = { sessions -> onActiveSessionsChanged(sessions) },
-            publishMetadata = false,
+            publishMetadata = true,
+            ignoreSameStateProgressUpdates = true,
         ).also { it.start() }
     }
 
@@ -1982,6 +2418,7 @@ class CastService : Service() {
         autoSourceMonitorActive = false
         sessionTracker?.stop()
         sessionTracker = null
+        latestNowPlaying = NowPlayingInfo.unavailable("")
         activeAudioUidSelector.reset()
         blockedUntilNewPlaySeq = emptyMap()
         initialBlockedPackage = null
@@ -2515,10 +2952,12 @@ class CastService : Service() {
         lastStats = ""
         activeInitialIps = emptyList()
         clearActiveReceiverIps()
+        synchronized(trackedSpeakerVolumesLock) { trackedSpeakerVolumes.clear() }
         lastNotificationSignature = ""
         unregisterLifecycleTelemetryReceiver()
         unregisterBluetoothHeadphoneCallback()
         releaseLocks()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         runCatching { getSystemService(NotificationManager::class.java).cancel(NOTIF_ID) }
         QuickSettingsTileCompat.requestListeningState(this)
         stopSelf()
@@ -2603,6 +3042,7 @@ class CastService : Service() {
         lastStats = ""
         activeInitialIps = emptyList()
         clearActiveReceiverIps()
+        synchronized(trackedSpeakerVolumesLock) { trackedSpeakerVolumes.clear() }
         lastNotificationSignature = ""
         if (h != 0L) {
             Thread {
@@ -2617,7 +3057,8 @@ class CastService : Service() {
         unregisterLifecycleTelemetryReceiver()
         unregisterBluetoothHeadphoneCallback()
         releaseLocks()
-        // 通知可被用户关掉后仍可通过 App 停止；这里主动取消 ongoing
+        // 停止投送时立即撤销前台常驻通知与状态栏实时胶囊
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         runCatching { getSystemService(NotificationManager::class.java).cancel(NOTIF_ID) }
         requestTileRefresh()
         main.post { targetChangeListener?.invoke() }
@@ -2684,7 +3125,10 @@ class CastService : Service() {
         runCatching { unregisterReceiver(lifecycleReceiver) }
     }
 
-    internal fun ensureNotificationChannels(locCtx: Context = AppLocaleManager.localizedContext(this)) {
+    internal fun ensureNotificationChannels(
+        locCtx: Context = AppLocaleManager.localizedContext(this),
+        sdkInt: Int = currentLiveUpdateSdkInt(),
+    ) {
         val nm = getSystemService(NotificationManager::class.java) ?: return
         nm.createNotificationChannel(
             NotificationChannel(
@@ -2693,6 +3137,15 @@ class CastService : Service() {
                 NotificationManager.IMPORTANCE_LOW,
             ),
         )
+        if (LiveUpdateNotificationCompat.isSupported(sdkInt)) {
+            nm.createNotificationChannel(
+                LiveUpdateNotificationCompat.createSilentLiveChannel(
+                    channelId = LIVE_CHANNEL,
+                    name = locCtx.getString(R.string.cast_live_channel_name),
+                    description = locCtx.getString(R.string.cast_live_channel_desc),
+                ),
+            )
+        }
         val alertChannel = NotificationChannel(
             ALERT_CHANNEL,
             locCtx.getString(R.string.cast_alert_channel_name),
@@ -2729,8 +3182,9 @@ class CastService : Service() {
 
     private fun startForegroundCompat() {
         val locCtx = com.cozyting.app.ui.AppLocaleManager.localizedContext(this)
+        val sdkInt = currentLiveUpdateSdkInt()
         val nm = getSystemService(NotificationManager::class.java)
-        ensureNotificationChannels(locCtx)
+        ensureNotificationChannels(locCtx, sdkInt)
         runCatching { nm.cancel(ALERT_NOTIF_ID) }
         val type = if (projectionType) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
@@ -2738,7 +3192,22 @@ class CastService : Service() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
         }
         val copy = formatNotificationCopy()
-        lastNotificationSignature = "${paused}|${copy.title}|${copy.collapsedText}|${copy.expandedText.orEmpty()}|${activeSilenceHint}"
+        val liveUpdatesActive = LiveUpdateNotificationCompat.shouldUseLiveUpdates(
+            userEnabled = isLiveUpdateCapsuleEnabled(),
+            sdkInt = sdkInt,
+        )
+        val hasMediaControls = hasControllableMediaSession()
+        val mediaPlaying = if (hasMediaControls) isNotificationMediaPlaying() else false
+        val muted = isNotificationEffectivelyMuted()
+        val shortCriticalText = if (liveUpdatesActive) formatCapsuleShortText(locCtx, muted) else null
+        lastNotificationSignature = computeNotificationSignature(
+            copy = copy,
+            liveUpdatesActive = liveUpdatesActive,
+            shortCriticalText = shortCriticalText,
+            hasControllableMedia = hasMediaControls,
+            mediaPlaying = mediaPlaying,
+            muted = muted,
+        )
         startForeground(NOTIF_ID, buildNotification(copy), type)
         requestTileRefresh()
     }

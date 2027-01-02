@@ -41,6 +41,7 @@ import com.cozyting.app.cast.CastProtocol
 import com.cozyting.app.cast.CastRouteSelection
 import com.cozyting.app.cast.PrefsDiscoveredDeviceStore
 import com.cozyting.app.compat.CaptureSelectionLayers
+import com.cozyting.app.compat.LiveUpdateNotificationCompat
 import com.cozyting.app.compat.LocaleCompat
 import com.cozyting.app.compat.OemKeepAliveHelper
 import com.cozyting.app.compat.QuickSettingsTileCompat
@@ -78,6 +79,8 @@ class SettingsActivity : Activity() {
         const val EXTRA_DEVICES_CHANGED = "devices_changed"
         internal const val TAG_OEM_KEEPALIVE_SECTION = "oem_keepalive_section"
         internal const val TAG_OEM_KEEPALIVE_OPEN_BTN = "oem_keepalive_open_btn"
+        internal const val TAG_LIVE_UPDATE_CAPSULE_SWITCH = "settings_live_update_capsule_switch"
+        internal var liveUpdateSdkIntOverrideForTest: Int? = null
         private const val REQ_LOCAL_PROBE = 44
         private const val REQ_FEEDBACK_IMAGES = 45
     }
@@ -510,6 +513,27 @@ class SettingsActivity : Activity() {
         castCard.addView(spacer(8))
         castCard.addView(buildOemKeepAliveGuideCard())
         castCard.addView(spacer(8))
+        if (LiveUpdateNotificationCompat.isSupported(liveUpdateSdkIntOverrideForTest ?: Build.VERSION.SDK_INT)) {
+            val liveCapsuleRow = UiComponents.switchRow(
+                context = this,
+                palette = palette,
+                title = getString(R.string.settings_live_capsule_title),
+                subtitle = getString(R.string.settings_live_capsule_sub),
+                initialChecked = settingsStore.liveUpdateCapsuleEnabled,
+            ) { checked ->
+                settingsStore.liveUpdateCapsuleEnabled = checked
+                if (CastService.running.get()) {
+                    startService(
+                        Intent(this, CastService::class.java)
+                            .setAction(CastService.ACTION_REFRESH_NOTIFICATION),
+                    )
+                }
+            }.apply {
+                tag = TAG_LIVE_UPDATE_CAPSULE_SWITCH
+            }
+            castCard.addView(liveCapsuleRow)
+            castCard.addView(spacer(8))
+        }
         castCard.addView(buildQuickTileRow())
         root.addView(castCard)
 

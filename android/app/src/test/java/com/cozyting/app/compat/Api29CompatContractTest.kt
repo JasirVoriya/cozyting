@@ -120,4 +120,15 @@ class Api29CompatContractTest {
         val f = com.cozyting.app.CastService::class.java.getDeclaredField("localMute")
         assertFalse(java.lang.reflect.Modifier.isFinal(f.modifiers))
     }
+
+    @Test
+    fun liveUpdateCompat_gatesApi36AndStaysIsolatedFromApi29() {
+        assertEquals(36, LiveUpdateNotificationCompat.MIN_LIVE_UPDATE_SDK)
+        assertFalse(LiveUpdateNotificationCompat.isSupported(29))
+        assertFalse(LiveUpdateNotificationCompat.isSupported(35))
+        assertTrue(LiveUpdateNotificationCompat.isSupported(36))
+        assertFalse(LiveUpdateNotificationCompat.shouldUseLiveUpdates(userEnabled = true, sdkInt = 35))
+        assertFalse(LiveUpdateNotificationCompat.shouldUseLiveUpdates(userEnabled = false, sdkInt = 36))
+        assertTrue(LiveUpdateNotificationCompat.shouldUseLiveUpdates(userEnabled = true, sdkInt = 36))
+    }
 }

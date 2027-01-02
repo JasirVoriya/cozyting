@@ -606,6 +606,8 @@
 
     <!-- Cast Service & Foreground Notification -->
     <string name="cast_channel_name">窝爱听 · 投送状态</string>
+    <string name="cast_live_channel_name">窝爱听 · 状态栏实时胶囊</string>
+    <string name="cast_live_channel_desc">投送时在顶部状态栏显示音量与设备数，点击直达悬浮控制卡（静默不响铃、不震动）</string>
     <string name="cast_alert_channel_name">窝爱听 · 异常提醒</string>
     <string name="cast_alert_channel_desc">所有音箱连接异常触发自动停投时弹出横幅提醒（可在此单独关闭）</string>
     <string name="cast_alert_disconnect_title">音箱连接异常，已停止投送</string>
@@ -615,9 +617,20 @@
     <string name="cast_alert_disconnect_single_local">%1$s 已断开，已切回本机播放 · 点击快速重连</string>
     <string name="cast_alert_disconnect_multi_local">%1$d 台音箱已断开，已切回本机播放 · 点击快速重连</string>
     <string name="cast_alert_disconnect_generic_local">音箱连接异常，已切回本机播放 · 点击快速重连</string>
+    <string name="cast_action_prev">上一首</string>
+    <string name="cast_action_play">播放</string>
     <string name="cast_action_pause">暂停</string>
+    <string name="cast_action_next">下一首</string>
     <string name="cast_action_resume">恢复</string>
+    <string name="cast_action_mute">静音</string>
+    <string name="cast_action_unmute">取消静音</string>
     <string name="cast_action_stop">停止</string>
+    <string name="cast_capsule_paused">已暂停</string>
+    <string name="cast_capsule_connecting">连接中</string>
+    <string name="cast_capsule_reconnecting">重连中</string>
+    <string name="cast_capsule_muted_single">静音</string>
+    <string name="cast_capsule_muted_multi">%1$d台·静音</string>
+    <string name="cast_capsule_multi_volume">%1$d台·%2$d%%</string>
     <string name="cast_notif_silent_paused">已暂停 · 静音测试</string>
     <string name="cast_notif_silent_connecting">正在连接 · 静音测试</string>
     <string name="cast_notif_silent_playing">静音测试中</string>
@@ -746,6 +759,8 @@
     <string name="quick_panel_source_title">投送音源</string>
     <string name="quick_panel_source_choose">选择音源 App</string>
     <string name="quick_panel_source_global_badge">全局媒体</string>
+    <string name="settings_live_capsule_title">状态栏实时胶囊</string>
+    <string name="settings_live_capsule_sub">投送时在顶部状态栏显示实时状态胶囊，点击直达悬浮控制卡；关闭后恢复普通通知</string>
     <string name="settings_qs_tile_title">控制中心快捷磁贴</string>
     <string name="settings_qs_tile_sub">从系统控制中心点击弹悬浮卡，长按直达首页</string>
     <string name="settings_qs_tile_add_btn">一键添加</string>

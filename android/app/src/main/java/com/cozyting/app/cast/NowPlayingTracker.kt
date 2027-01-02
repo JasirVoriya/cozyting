@@ -29,6 +29,7 @@ class NowPlayingTracker(
     private val onUpdate: (NowPlayingInfo) -> Unit,
     private val onSessionsChanged: (List<ActiveMediaSessionSelector.SessionSnapshot>) -> Unit = {},
     private val publishMetadata: Boolean = true,
+    private val ignoreSameStateProgressUpdates: Boolean = !publishMetadata,
 ) {
     private class ObservedController(
         val token: MediaSession.Token,
@@ -172,30 +173,36 @@ class NowPlayingTracker(
         return observed.values.firstOrNull { it.tokenKey == chosen.tokenKey }?.controller
     }
 
+    fun hasControllableSession(): Boolean = controller != null
+
+    fun currentPlaybackIsPlaying(): Boolean = isPlayingState(controller?.let { resolvePlaybackState(it) })
+
     fun playPause(): Boolean {
         val c = controller ?: return false
-        val st = c.playbackState?.state
+        val st = resolvePlaybackState(c)
         val action = MediaControlDispatchPolicy.resolvePlayPauseAction(st)
         dispatchControl(c, action, initialPlaybackState = st)
         return true
     }
 
-    fun skipNext() {
-        val c = controller ?: return
+    fun skipNext(): Boolean {
+        val c = controller ?: return false
         dispatchControl(
             target = c,
             action = MediaControlDispatchPolicy.ControlAction.SKIP_NEXT,
-            initialPlaybackState = c.playbackState?.state,
+            initialPlaybackState = resolvePlaybackState(c),
         )
+        return true
     }
 
-    fun skipPrevious() {
-        val c = controller ?: return
+    fun skipPrevious(): Boolean {
+        val c = controller ?: return false
         dispatchControl(
             target = c,
             action = MediaControlDispatchPolicy.ControlAction.SKIP_PREVIOUS,
-            initialPlaybackState = c.playbackState?.state,
+            initialPlaybackState = resolvePlaybackState(c),
         )
+        return true
     }
 
     fun seekTo(posMs: Long) {
@@ -399,8 +406,8 @@ class NowPlayingTracker(
                             cancelPendingPlayPauseFallback()
                         }
                         val nowPlaying = isPlayingState(state?.state)
-                        if (!publishMetadata && entry.wasPlaying == nowPlaying) {
-                            // 后台纯会话监听模式：忽略同一播放态下的定期进度刷新
+                        if (ignoreSameStateProgressUpdates && entry.wasPlaying == nowPlaying) {
+                            // 后台或低频通知模式：忽略同一播放态下的定期进度刷新
                             return
                         }
                         if (!entry.wasPlaying && nowPlaying) {

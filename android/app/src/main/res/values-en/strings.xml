@@ -606,6 +606,8 @@
 
     <!-- Cast Service & Foreground Notification -->
     <string name="cast_channel_name">CozyTing · Casting Status</string>
+    <string name="cast_live_channel_name">CozyTing · Live Status Capsule</string>
+    <string name="cast_live_channel_desc">Shows speaker count and volume in the status bar while casting, silently without sound or vibration</string>
     <string name="cast_alert_channel_name">CozyTing · Disconnect Alerts</string>
     <string name="cast_alert_channel_desc">Heads-up alert when casting stops after all speakers disconnect (can be muted independently)</string>
     <string name="cast_alert_disconnect_title">Speaker disconnected · Casting stopped</string>
@@ -615,9 +617,20 @@
     <string name="cast_alert_disconnect_single_local">%1$s disconnected. Switched back to device playback · Tap to reconnect</string>
     <string name="cast_alert_disconnect_multi_local">%1$d speakers disconnected. Switched back to device playback · Tap to reconnect</string>
     <string name="cast_alert_disconnect_generic_local">Speaker connection lost. Switched back to device playback · Tap to reconnect</string>
+    <string name="cast_action_prev">Previous</string>
+    <string name="cast_action_play">Play</string>
     <string name="cast_action_pause">Pause</string>
+    <string name="cast_action_next">Next</string>
     <string name="cast_action_resume">Resume</string>
+    <string name="cast_action_mute">Mute</string>
+    <string name="cast_action_unmute">Unmute</string>
     <string name="cast_action_stop">Stop</string>
+    <string name="cast_capsule_paused">Paused</string>
+    <string name="cast_capsule_connecting">Connect</string>
+    <string name="cast_capsule_reconnecting">Retry…</string>
+    <string name="cast_capsule_muted_single">Muted</string>
+    <string name="cast_capsule_muted_multi">%1$d·Mute</string>
+    <string name="cast_capsule_multi_volume">%1$d·%2$d%%</string>
     <string name="cast_notif_silent_paused">Paused · Silent Test</string>
     <string name="cast_notif_silent_connecting">Connecting · Silent Test</string>
     <string name="cast_notif_silent_playing">Silent Test Active</string>
@@ -746,6 +759,8 @@
     <string name="quick_panel_source_title">Audio source</string>
     <string name="quick_panel_source_choose">Choose audio app</string>
     <string name="quick_panel_source_global_badge">Global media</string>
+    <string name="settings_live_capsule_title">Status bar live capsule</string>
+    <string name="settings_live_capsule_sub">Show a compact status pill in the status bar while casting and tap to open the floating panel; turn off to use a standard notification</string>
     <string name="settings_qs_tile_title">Quick Settings tile</string>
     <string name="settings_qs_tile_sub">Tap from Quick Settings for floating controls; long-press to open home</string>
     <string name="settings_qs_tile_add_btn">Add tile</string>
