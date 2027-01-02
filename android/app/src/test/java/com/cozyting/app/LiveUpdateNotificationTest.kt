@@ -530,14 +530,14 @@ class LiveUpdateNotificationTest {
         assertEquals(2, mutedNotif.actions.size)
         assertEquals("取消静音", mutedNotif.actions[0].title.toString())
         assertEquals("静音", capturedShortText)
-        assertEquals(0, settings.loadMasterVolume(40))
+        assertNotificationMuteVolumeState(settings, expectedVolume = 0, unsetFallback = 40)
 
         // Tap Unmute -> restores 40%, action returns to "静音", capsule returns to "40%"
         service.onStartCommand(Intent(service, CastService::class.java).setAction(CastService.ACTION_TOGGLE_MUTE), 0, 2)
         val unmutedNotif = nm.getNotification(CastService.NOTIF_ID)
         assertEquals("静音", unmutedNotif.actions[0].title.toString())
         assertEquals("40%", capturedShortText)
-        assertEquals(40, settings.loadMasterVolume(0))
+        assertNotificationMuteVolumeState(settings, expectedVolume = 40, unsetFallback = 0)
 
         // High-volume safety: muting from 80% then unmuting from background notification clamps to safeLimit (60%)
         service.setNotificationVolumeForTest(80)
@@ -546,7 +546,7 @@ class LiveUpdateNotificationTest {
         assertEquals("静音", capturedShortText)
         service.onStartCommand(Intent(service, CastService::class.java).setAction(CastService.ACTION_TOGGLE_MUTE), 0, 4)
         assertEquals("60%", capturedShortText)
-        assertEquals(60, settings.loadMasterVolume(0))
+        assertNotificationMuteVolumeState(settings, expectedVolume = 60, unsetFallback = 0)
 
         controller.destroy()
     }
@@ -1027,7 +1027,7 @@ class LiveUpdateNotificationTest {
 
         service.onStartCommand(Intent(service, CastService::class.java).setAction(CastService.ACTION_TOGGLE_MUTE), 0, 3)
         assertEquals("45%", capturedShortText)
-        assertEquals(45, settings.loadMasterVolume(0))
+        assertNotificationMuteVolumeState(settings, expectedVolume = 45, unsetFallback = 0)
 
         controller.destroy()
     }
@@ -1108,5 +1108,31 @@ class LiveUpdateNotificationTest {
         assertEquals("静音", nm.getNotification(CastService.NOTIF_ID).actions[0].title.toString())
 
         controller.destroy()
+    }
+
+    /**
+     * In-memory shared volume state always reflects mute/unmute across all flavors.
+     * SharedPreferences persistence is enabled only for the standard flavor; acceptance builds
+     * intentionally skip volume persistence so quiet 0% acceptance defaults never leak across runs.
+     */
+    private fun assertNotificationMuteVolumeState(
+        settings: PrefsCastSettingsStore,
+        expectedVolume: Int,
+        unsetFallback: Int,
+    ) {
+        assertEquals(expectedVolume, SharedMasterVolumeMuteState.snapshot().masterVolume)
+        if (BuildConfig.IS_ACCEPTANCE) {
+            assertEquals(
+                "Acceptance flavor must not persist master volume to SharedPreferences",
+                unsetFallback,
+                settings.loadMasterVolume(unsetFallback),
+            )
+            assertTrue(
+                "Acceptance flavor must not persist speaker volumes to SharedPreferences",
+                settings.loadSpeakerVolumes().isEmpty(),
+            )
+        } else {
+            assertEquals(expectedVolume, settings.loadMasterVolume(unsetFallback))
+        }
     }
 }
