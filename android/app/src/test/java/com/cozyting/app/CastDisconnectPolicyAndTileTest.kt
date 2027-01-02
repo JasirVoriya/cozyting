@@ -41,6 +41,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
+import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -91,6 +93,7 @@ class CastDisconnectPolicyAndTileTest {
     }
 
     private fun resetState() {
+        CastService.resetLocalContinuityGuardForTest()
         CastService.running.set(false)
         CastService.handle = 0L
         CastService.paused = false
@@ -808,7 +811,7 @@ class CastDisconnectPolicyAndTileTest {
         assertFalse(service.handleAudioDevicesAddedForBluetoothAutoSwitch(ignoredDevices))
         assertTrue(CastService.running.get())
 
-        // 3) Newly connected Bluetooth A2DP headphones -> stops cast, releases mute, NEVER pauses, NO disconnect alert
+        // 3) Newly connected Bluetooth A2DP headphones -> debounced (~350ms), then stops cast, releases mute, NEVER pauses, NO disconnect alert
         val newlyConnectedA2dp = BluetoothAudioDeviceCompat.AudioDeviceSnapshot(
             id = 201,
             type = AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
@@ -817,7 +820,17 @@ class CastDisconnectPolicyAndTileTest {
         assertTrue(service.handleAudioDevicesAddedForBluetoothAutoSwitch(listOf(newlyConnectedA2dp)))
         shadowOf(Looper.getMainLooper()).idle()
 
-        assertFalse("CastService must stop when new BT media headphones connect", CastService.running.get())
+        // Within debounce window (< 350ms), cast must NOT tear down immediately (avoids A2DP/AVRCP collision)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
+        assertTrue("CastService must stay running during BT route-stabilization debounce", CastService.running.get())
+        assertEquals(0, fakeBackend.stopCount.get())
+
+        // After debounce window elapses, auto-switch executes cleanly
+        shadowOf(Looper.getMainLooper()).idleFor(
+            Duration.ofMillis(CastService.BLUETOOTH_AUTOSWITCH_DEBOUNCE_MS),
+        )
+
+        assertFalse("CastService must stop after BT stabilization debounce", CastService.running.get())
         assertEquals("Capture backend must stop immediately to release loopback/local mute", 1, fakeBackend.stopCount.get())
         assertEquals("BT auto-switch MUST override PAUSE_PLAYBACK and NEVER pause playback", 0, pauseCalls)
         assertTrue("QS tile refresh must be requested on BT auto-switch stop", tileRefreshes >= 1)
@@ -826,6 +839,75 @@ class CastDisconnectPolicyAndTileTest {
 
         val nm = shadowOf(service.getSystemService(NotificationManager::class.java))
         assertNull("BT auto-switch must NEVER post abnormal disconnect alert", nm.getNotification(CastService.ALERT_NOTIF_ID))
+
+        val opsText = File(service.applicationContext.filesDir, "cast_ops.log").readText()
+        assertTrue(
+            "stopCast disconnect policy decision summary must be written to cast_ops.log",
+            opsText.contains("POST_DISCONNECT_POLICY") && opsText.contains("mode=bluetooth_autoswitch"),
+        )
+
+        controller.destroy()
+    }
+
+    @Test
+    fun castService_bluetoothAutoSwitch_cancelsDebounceOnDisconnectOrManualStopAndAllowsReconnect() {
+        val app = RuntimeEnvironment.getApplication()
+        val store = PrefsCastSettingsStore(app)
+        store.autoSwitchOnBluetoothHeadphones = true
+
+        val controller = Robolectric.buildService(CastService::class.java).create()
+        val service = controller.get()
+        val fakeBackend = CountingCaptureBackend()
+
+        CastService.running.set(true)
+        CastService.source = "app"
+        CastService.activeScopeMode = CaptureScopeMode.SINGLE_APP
+        CastService.targetPackage = "com.example.radio"
+        service.resetSessionCounters()
+        service.setCaptureBackendForTest(fakeBackend, uid = 10042, keepLocalOutput = false)
+        service.seedBluetoothAutoSwitchDevices(emptyList())
+
+        val btHeadphones = BluetoothAudioDeviceCompat.AudioDeviceSnapshot(
+            id = 401,
+            type = AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            isSink = true,
+        )
+
+        // 1) Connect then disconnect within debounce window -> cancelled, cast keeps running
+        assertTrue(service.handleAudioDevicesAddedForBluetoothAutoSwitch(listOf(btHeadphones)))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(150))
+        service.handleAudioDevicesRemovedForBluetoothAutoSwitch(listOf(btHeadphones))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(CastService.BLUETOOTH_AUTOSWITCH_DEBOUNCE_MS + 100L))
+        assertTrue("Cast must remain running when BT disconnects within debounce window", CastService.running.get())
+        assertEquals(0, fakeBackend.stopCount.get())
+
+        // 2) Reconnect later in the same session -> debounce completes and stops cast cleanly
+        assertTrue(service.handleAudioDevicesAddedForBluetoothAutoSwitch(listOf(btHeadphones)))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(CastService.BLUETOOTH_AUTOSWITCH_DEBOUNCE_MS))
+        assertFalse("Reconnect after cancelled debounce must trigger auto-switch", CastService.running.get())
+        assertEquals(1, fakeBackend.stopCount.get())
+
+        // 3) Manual stop within debounce window -> pending BT runnable is cancelled cleanly (no extra stop)
+        CastService.running.set(true)
+        service.resetSessionCounters()
+        service.setCaptureBackendForTest(fakeBackend, uid = 10042, keepLocalOutput = false)
+        service.seedBluetoothAutoSwitchDevices(emptyList())
+        assertTrue(service.handleAudioDevicesAddedForBluetoothAutoSwitch(listOf(btHeadphones)))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        service.stopCast(
+            trigger = "action_stop:main_ui",
+            policyMode = CastService.DisconnectPolicyMode.MANUAL,
+        )
+        assertFalse(CastService.running.get())
+        assertEquals(2, fakeBackend.stopCount.get())
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(CastService.BLUETOOTH_AUTOSWITCH_DEBOUNCE_MS + 100L))
+        assertEquals("Cancelled BT debounce must not re-stop after manual stop", 2, fakeBackend.stopCount.get())
+
+        val opsText = File(service.applicationContext.filesDir, "cast_ops.log").readText()
+        assertTrue(
+            "Manual stopCast policy summary must be recorded in cast_ops.log",
+            opsText.contains("POST_DISCONNECT_POLICY trigger=action_stop:main_ui mode=manual"),
+        )
 
         controller.destroy()
     }

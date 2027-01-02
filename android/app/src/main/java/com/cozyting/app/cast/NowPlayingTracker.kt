@@ -11,6 +11,7 @@ import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.KeyEvent
 import com.cozyting.app.compat.Media3ServiceCompat
 import com.cozyting.app.diag.AppLog
@@ -180,6 +181,101 @@ class NowPlayingTracker(
         return true
     }
 
+    /**
+     * 查询当前是否确认目标音源处于播放态（PLAYING / BUFFERING）。
+     * - 指定 [preferredPackage]（单 App 模式）时严格仅匹配该包，绝不误匹配其他正在播放的 App；
+     * - [preferredPackage] 为空（全局媒体模式）时匹配最近进入播放态的活跃非自身会话；
+     * - 实时读取控制器当前 `PlaybackState` 避免命中陈旧缓存。
+     */
+    fun findPlayingTargetSession(preferredPackage: String = ""): ActiveMediaSessionSelector.SessionSnapshot? {
+        if (observed.isEmpty()) {
+            refresh()
+        }
+        val targetPkg = preferredPackage.trim()
+        val selfPkg = context.packageName
+        val playingEntries = observed.values
+            .filter { entry ->
+                val pkg = resolvePackageName(entry.controller)
+                if (pkg.isBlank() || pkg == selfPkg) return@filter false
+                if (targetPkg.isNotEmpty() && pkg != targetPkg) return@filter false
+                isPlayingState(resolvePlaybackState(entry.controller))
+            }
+            .sortedWith(
+                compareByDescending<ObservedController> { it.lastBecamePlayingSeq }
+                    .thenBy { it.listOrderIndex },
+            )
+        val chosen = playingEntries.firstOrNull() ?: return null
+        return ActiveMediaSessionSelector.SessionSnapshot(
+            tokenKey = chosen.tokenKey,
+            packageName = resolvePackageName(chosen.controller),
+            isPlaying = true,
+            lastBecamePlayingSeq = chosen.lastBecamePlayingSeq,
+            listOrderIndex = chosen.listOrderIndex,
+        )
+    }
+
+    /**
+     * 查询指定目标音源当前实时播放态：
+     * - 优先按 [targetTokenKey] 精确匹配同一会话；
+     * - 回退按 [targetPackage] 匹配时，若该包任一会话处于播放态则优先返回播放态，避免被同包陈旧暂停会话误判。
+     */
+    fun findTargetSessionPlaybackState(
+        targetPackage: String,
+        targetTokenKey: String = "",
+    ): Int? {
+        val entry = selectObservedEntryForTarget(targetPackage, targetTokenKey) ?: return null
+        return resolvePlaybackState(entry.controller)
+    }
+
+    /**
+     * 向已暂停/已停止的目标音源发送一次显式 `PLAY` 指令（绝不调用 `playPause` 翻转）：
+     * - 仅当目标会话当前实时状态确为 `STATE_PAUSED` 或 `STATE_STOPPED` 时执行；
+     * - 若目标会话已在播放、缓冲、连接或未知态，或无匹配会话，安全返回 `false`。
+     */
+    fun playPausedSession(
+        targetPackage: String,
+        targetTokenKey: String = "",
+    ): Boolean {
+        val pkg = targetPackage.trim()
+        if (pkg.isEmpty() || pkg == context.packageName) return false
+        if (observed.isEmpty()) {
+            refresh()
+        }
+        val entry = selectObservedEntryForTarget(pkg, targetTokenKey) ?: return false
+        val target = entry.controller
+        val st = resolvePlaybackState(target)
+        if (!isPausedOrStoppedState(st)) {
+            return false
+        }
+        dispatchControl(
+            target = target,
+            action = MediaControlDispatchPolicy.ControlAction.PLAY,
+            initialPlaybackState = st,
+        )
+        return true
+    }
+
+    private fun selectObservedEntryForTarget(
+        targetPackage: String,
+        targetTokenKey: String = "",
+    ): ObservedController? {
+        val pkg = targetPackage.trim()
+        if (pkg.isEmpty() || pkg == context.packageName) return null
+        val candidates = observed.values
+            .filter { resolvePackageName(it.controller) == pkg }
+            .sortedBy { it.listOrderIndex }
+        if (candidates.isEmpty()) return null
+        if (targetTokenKey.isNotBlank()) {
+            candidates.firstOrNull { it.tokenKey == targetTokenKey }?.let { return it }
+        }
+        candidates.firstOrNull { isPlayingState(resolvePlaybackState(it.controller)) }?.let { return it }
+        candidates.firstOrNull { isPausedOrStoppedState(resolvePlaybackState(it.controller)) }?.let { return it }
+        return candidates.first()
+    }
+
+    private fun isPausedOrStoppedState(state: Int?): Boolean =
+        state == PlaybackState.STATE_PAUSED || state == PlaybackState.STATE_STOPPED
+
     private fun selectControllerToPause(preferredPackage: String): MediaController? {
         val snapshots = buildSnapshots()
         val chosen = ActiveMediaSessionSelector.selectPlayingSessionToPause(
@@ -340,7 +436,7 @@ class NowPlayingTracker(
             }
             val activeController = targetEntry?.controller
             val currentTokenKey = targetEntry?.tokenKey
-            val currentState = activeController?.playbackState?.state
+            val currentState = activeController?.let { resolvePlaybackState(it) }
             if (!MediaControlDispatchPolicy.shouldFireDelayedPlayPauseFallback(
                     pending = currentPending,
                     activeGeneration = pendingFallbackGeneration,
@@ -584,5 +680,18 @@ class NowPlayingTracker(
     companion object {
         private const val TAG = "NowPlaying"
         private const val MAX_MEDIA3_CACHE_SIZE = 64
+
+        fun isNotificationListenerEnabled(context: Context): Boolean {
+            val appCtx = context.applicationContext ?: context
+            return runCatching {
+                val enabled = Settings.Secure.getString(
+                    appCtx.contentResolver,
+                    "enabled_notification_listeners",
+                ).orEmpty()
+                enabled.split(':').any { entry ->
+                    entry.trim().startsWith("${appCtx.packageName}/")
+                }
+            }.getOrDefault(false)
+        }
     }
 }

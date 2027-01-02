@@ -57,6 +57,7 @@ import com.cozyting.app.cast.CastNotificationFormatter
 import com.cozyting.app.cast.CastReceiverAggregate
 import com.cozyting.app.cast.CastStopDiagnostics
 import com.cozyting.app.cast.LocalOutputMute
+import com.cozyting.app.cast.LocalPlaybackContinuityGuard
 import com.cozyting.app.cast.MediaProjectionLifecycleGuard
 import com.cozyting.app.cast.NowPlayingInfo
 import com.cozyting.app.cast.NowPlayingTracker
@@ -148,6 +149,7 @@ class CastService : Service() {
         internal const val NOTIF_ID = 1
         internal const val ALERT_NOTIF_ID = 2
         internal const val VOLUME_NOTIF_DEBOUNCE_MS = 500L
+        internal const val BLUETOOTH_AUTOSWITCH_DEBOUNCE_MS = 350L
         private const val MAX_RECENT_EVENTS = 80
         private const val MAX_OPS_LOG_BYTES = 64 * 1024L
         private val eventsLock = Any()
@@ -179,6 +181,15 @@ class CastService : Service() {
         @Volatile var localMuteStatus: LocalOutputMute.Status = LocalOutputMute.Status.IDLE
         @Volatile var localMuteStatusResId: Int = R.string.cast_mute_status_idle
         val running = AtomicBoolean(false)
+        internal var localContinuityGuard: LocalPlaybackContinuityGuard = createDefaultLocalContinuityGuard()
+
+        internal fun createDefaultLocalContinuityGuard(): LocalPlaybackContinuityGuard =
+            LocalPlaybackContinuityGuard(isCastRunning = { running.get() })
+
+        internal fun resetLocalContinuityGuardForTest() {
+            localContinuityGuard.cancel("test_reset")
+            localContinuityGuard = createDefaultLocalContinuityGuard()
+        }
 
         fun localizedLocalMuteStatus(context: Context): String {
             val res = localMuteStatusResId
@@ -608,6 +619,8 @@ class CastService : Service() {
     internal var liveUpdateSdkIntOverrideForTest: Int? = null
     internal var shortCriticalTextApplierForTest: ((Notification.Builder, String) -> Unit)? = null
     internal var volumeNotifDebounceMsForTest: Long = VOLUME_NOTIF_DEBOUNCE_MS
+    internal var bluetoothAutoSwitchDebounceMsForTest: Long = BLUETOOTH_AUTOSWITCH_DEBOUNCE_MS
+    internal var notificationListenerEnabledOverrideForTest: (() -> Boolean)? = null
     internal enum class DisconnectPolicyMode {
         NONE,
         MANUAL,
@@ -617,6 +630,9 @@ class CastService : Service() {
 
     private val allReceiversErrorAutoStopLatched = AtomicBoolean(false)
     private val bluetoothAutoSwitchLatched = AtomicBoolean(false)
+    private val pendingBluetoothDevices = linkedMapOf<Int, BluetoothAudioDeviceCompat.AudioDeviceSnapshot>()
+    private var pendingBluetoothAutoSwitchRunnable: Runnable? = null
+    private var pendingBluetoothAutoSwitchGeneration: Long = 0L
     internal val bluetoothAutoSwitchTracker = BluetoothAudioDeviceCompat.AutoSwitchTracker()
     @Volatile private var bluetoothAudioCallbackRegistered = false
     private val bluetoothAudioDeviceCallback = object : AudioDeviceCallback() {
@@ -1269,6 +1285,7 @@ class CastService : Service() {
         // Android 14+：先进入对应类型的 FGS，再 getMediaProjection（无感模式仅用 mediaPlayback）
         startForegroundCompat()
 
+        localContinuityGuard.cancel("new_cast_started")
         if (running.getAndSet(true)) {
             if (initialIps.isNotEmpty() && h != 0L) {
                 externalTakeoverPauseGuard.onManualResumeOrReconnect()
@@ -1531,6 +1548,7 @@ class CastService : Service() {
         externalTakeoverPauseGuard.reset()
         allReceiversErrorAutoStopLatched.set(false)
         bluetoothAutoSwitchLatched.set(false)
+        cancelPendingBluetoothAutoSwitch("session_reset")
         lastTileAggregateKey = ""
         latestNowPlaying = NowPlayingInfo.unavailable("")
         notifVolumeSyncController.reset()
@@ -2067,42 +2085,86 @@ class CastService : Service() {
         devices: List<BluetoothAudioDeviceCompat.AudioDeviceSnapshot>,
     ) {
         bluetoothAutoSwitchTracker.onDevicesRemoved(devices)
+        val removedIds = devices.mapTo(hashSetOf()) { it.id }
+        if (removedIds.isNotEmpty() && pendingBluetoothDevices.keys.removeAll(removedIds)) {
+            if (pendingBluetoothDevices.isEmpty() && pendingBluetoothAutoSwitchRunnable != null) {
+                cancelPendingBluetoothAutoSwitch("device_removed")
+            }
+        }
+    }
+
+    private fun cancelPendingBluetoothAutoSwitch(reason: String) {
+        pendingBluetoothAutoSwitchGeneration++
+        val hadPending = pendingBluetoothAutoSwitchRunnable != null || pendingBluetoothDevices.isNotEmpty()
+        pendingBluetoothAutoSwitchRunnable?.let { main.removeCallbacks(it) }
+        pendingBluetoothAutoSwitchRunnable = null
+        pendingBluetoothDevices.clear()
+        if (hadPending) {
+            AppLog.i(TAG, "BT_HEADPHONE_AUTOSWITCH_CANCELLED reason=$reason")
+        }
     }
 
     /**
      * 处理 `AudioManager.AudioDeviceCallback.onAudioDevicesAdded`：
      * - 严格忽略起投前存量设备与非蓝牙媒体输出设备（SCO/有线/USB/输入源）；
-     * - 仅在活跃投送中且用户开启开关时自动停投、释放本机静音/环回、强制继续在蓝牙耳机播放（覆盖断连暂停偏好），
+     * - 仅在活跃投送中且用户开启开关时启动可取消短防抖（默认 350ms），避开系统 A2DP 活跃设备切换与 AVRCP 握手竞态；
+     * - 若防抖窗口内蓝牙断开、投送已停止或开关关闭则自动取消；窗口稳定后自动停投、释放本机静音/环回并强制继续在蓝牙耳机播放，
      *   且绝不触发异常断连提醒横幅或静音恢复告警。
      */
     internal fun handleAudioDevicesAddedForBluetoothAutoSwitch(
         devices: List<BluetoothAudioDeviceCompat.AudioDeviceSnapshot>,
     ): Boolean {
+        if (bluetoothAutoSwitchLatched.get()) return false
         val triggered = bluetoothAutoSwitchTracker.onDevicesAdded(
             devices = devices,
             isCasting = running.get(),
             toggleEnabled = isBluetoothAutoSwitchEnabled(),
         ) ?: return false
         if (!running.get()) return false
-        if (!bluetoothAutoSwitchLatched.compareAndSet(false, true)) return false
 
-        silenceTracker.reset()
-        silenceRecoveryPolicy.reset()
-        activeSilenceHint = ""
-        silenceHintMessage = ""
-        silenceRecoveryState = SilenceRecoverySnapshot()
-        AutoConnectSessionGuard.onManualLocalPlaybackStop()
+        pendingBluetoothDevices[triggered.id] = triggered
+        val delayMs = bluetoothAutoSwitchDebounceMsForTest.coerceAtLeast(0L)
+        val myGen = ++pendingBluetoothAutoSwitchGeneration
+        pendingBluetoothAutoSwitchRunnable?.let { main.removeCallbacks(it) }
+        val runnable = Runnable {
+            if (pendingBluetoothAutoSwitchGeneration != myGen) return@Runnable
+            pendingBluetoothAutoSwitchRunnable = null
+            val activeDevice = pendingBluetoothDevices.values.lastOrNull()
+            pendingBluetoothDevices.clear()
+            if (activeDevice == null || !running.get()) {
+                AppLog.i(TAG, "BT_HEADPHONE_AUTOSWITCH_CANCELLED reason=not_running")
+                return@Runnable
+            }
+            if (!isBluetoothAutoSwitchEnabled()) {
+                AppLog.i(TAG, "BT_HEADPHONE_AUTOSWITCH_CANCELLED reason=toggle_disabled")
+                return@Runnable
+            }
+            if (!bluetoothAutoSwitchLatched.compareAndSet(false, true)) return@Runnable
 
-        event("检测到新连接蓝牙耳机（type=${triggered.type}），已自动停止投送并切回蓝牙耳机播放")
+            silenceTracker.reset()
+            silenceRecoveryPolicy.reset()
+            activeSilenceHint = ""
+            silenceHintMessage = ""
+            silenceRecoveryState = SilenceRecoverySnapshot()
+            AutoConnectSessionGuard.onManualLocalPlaybackStop()
+
+            event("检测到新连接蓝牙耳机（type=${activeDevice.type}），已自动停止投送并切回蓝牙耳机播放")
+            AppLog.i(
+                TAG,
+                "BT_HEADPHONE_AUTOSWITCH_STOP deviceId=${activeDevice.id} deviceType=${activeDevice.type} debounceMs=$delayMs",
+            )
+            stopCast(
+                trigger = CastStopDiagnostics.TRIGGER_BLUETOOTH_HEADPHONES_CONNECTED,
+                policyMode = DisconnectPolicyMode.BLUETOOTH_AUTOSWITCH,
+            )
+            stopSelf()
+        }
+        pendingBluetoothAutoSwitchRunnable = runnable
+        main.postDelayed(runnable, delayMs)
         AppLog.i(
             TAG,
-            "BT_HEADPHONE_AUTOSWITCH_STOP deviceId=${triggered.id} deviceType=${triggered.type}",
+            "BT_HEADPHONE_AUTOSWITCH_SCHEDULED deviceId=${triggered.id} deviceType=${triggered.type} debounceMs=$delayMs",
         )
-        stopCast(
-            trigger = CastStopDiagnostics.TRIGGER_BLUETOOTH_HEADPHONES_CONNECTED,
-            policyMode = DisconnectPolicyMode.BLUETOOTH_AUTOSWITCH,
-        )
-        stopSelf()
         return true
     }
 
@@ -2126,6 +2188,7 @@ class CastService : Service() {
     }
 
     internal fun unregisterBluetoothHeadphoneCallback() {
+        cancelPendingBluetoothAutoSwitch("callback_unregistered")
         if (!bluetoothAudioCallbackRegistered) return
         bluetoothAudioCallbackRegistered = false
         val am = runCatching { getSystemService(AudioManager::class.java) }.getOrNull()
@@ -2133,6 +2196,29 @@ class CastService : Service() {
             runCatching { am.unregisterAudioDeviceCallback(bluetoothAudioDeviceCallback) }
         }
         bluetoothAutoSwitchTracker.reset()
+    }
+
+    private fun isNotificationListenerPermissionGranted(): Boolean =
+        notificationListenerEnabledOverrideForTest?.invoke()
+            ?: NowPlayingTracker.isNotificationListenerEnabled(applicationContext)
+
+    private fun findPlayingTargetSessionBeforeStop(
+        preferredPackage: String,
+    ): ActiveMediaSessionSelector.SessionSnapshot? {
+        val existing = sessionTracker
+        if (existing != null) {
+            return runCatching { existing.findPlayingTargetSession(preferredPackage) }.getOrNull()
+        }
+        val transient = NowPlayingTracker(
+            context = applicationContext,
+            onUpdate = {},
+            publishMetadata = false,
+        )
+        return try {
+            runCatching { transient.findPlayingTargetSession(preferredPackage) }.getOrNull()
+        } finally {
+            runCatching { transient.stop() }
+        }
     }
 
     private fun dispatchPauseToActiveAudioSource(preferredPackage: String): Boolean {
@@ -3007,16 +3093,27 @@ class CastService : Service() {
         policyMode: DisconnectPolicyMode = DisconnectPolicyMode.NONE,
     ) {
         if (!running.getAndSet(false)) return
+        cancelPendingBluetoothAutoSwitch("cast_stopped")
         projectionLifecycleGuard.beginIntentionalStop()
         event(CastStopDiagnostics.stopCleanupEvent(trigger))
+        var continuityTarget: ActiveMediaSessionSelector.SessionSnapshot? = null
         if (source == "app") {
             when (policyMode) {
                 DisconnectPolicyMode.NONE -> Unit
                 DisconnectPolicyMode.BLUETOOTH_AUTOSWITCH -> {
-                    AppLog.i(
-                        TAG,
-                        "POST_DISCONNECT_POLICY trigger=$trigger mode=bluetooth_autoswitch action=force_resume_local",
-                    )
+                    val preferredPkg = if (activeScopeMode == CaptureScopeMode.SINGLE_APP) targetPackage else ""
+                    val notifListenerGranted = isNotificationListenerPermissionGranted()
+                    continuityTarget = if (notifListenerGranted) {
+                        findPlayingTargetSessionBeforeStop(preferredPkg)
+                    } else {
+                        null
+                    }
+                    val policySummary = "POST_DISCONNECT_POLICY trigger=$trigger mode=bluetooth_autoswitch " +
+                        "action=force_resume_local preferredPkg=${preferredPkg.ifBlank { "-" }} " +
+                        "notifListener=$notifListenerGranted playingBeforeStop=${continuityTarget != null} " +
+                        "continuityGuard=${continuityTarget != null}"
+                    AppLog.i(TAG, policySummary)
+                    event(policySummary)
                 }
                 DisconnectPolicyMode.MANUAL,
                 DisconnectPolicyMode.ABNORMAL,
@@ -3029,17 +3126,29 @@ class CastService : Service() {
                     if (policy == PostDisconnectPlaybackAction.PAUSE_PLAYBACK) {
                         val preferredPkg = if (activeScopeMode == CaptureScopeMode.SINGLE_APP) targetPackage else ""
                         val sent = dispatchPauseToActiveAudioSource(preferredPkg)
-                        AppLog.i(
-                            TAG,
-                            "POST_DISCONNECT_POLICY trigger=$trigger mode=${policyMode.name.lowercase()} " +
-                                "policy=${policy.id} preferredPkg=${preferredPkg.ifBlank { "-" }} mediaSessionPaused=$sent",
-                        )
+                        val policySummary = "POST_DISCONNECT_POLICY trigger=$trigger mode=${policyMode.name.lowercase()} " +
+                            "policy=${policy.id} preferredPkg=${preferredPkg.ifBlank { "-" }} mediaSessionPaused=$sent"
+                        AppLog.i(TAG, policySummary)
+                        event(policySummary)
+                    } else if (policyMode == DisconnectPolicyMode.MANUAL) {
+                        val preferredPkg = if (activeScopeMode == CaptureScopeMode.SINGLE_APP) targetPackage else ""
+                        val notifListenerGranted = isNotificationListenerPermissionGranted()
+                        continuityTarget = if (notifListenerGranted) {
+                            findPlayingTargetSessionBeforeStop(preferredPkg)
+                        } else {
+                            null
+                        }
+                        val policySummary = "POST_DISCONNECT_POLICY trigger=$trigger mode=manual " +
+                            "policy=${policy.id} action=resume_local preferredPkg=${preferredPkg.ifBlank { "-" }} " +
+                            "notifListener=$notifListenerGranted playingBeforeStop=${continuityTarget != null} " +
+                            "continuityGuard=${continuityTarget != null}"
+                        AppLog.i(TAG, policySummary)
+                        event(policySummary)
                     } else {
-                        AppLog.i(
-                            TAG,
-                            "POST_DISCONNECT_POLICY trigger=$trigger mode=${policyMode.name.lowercase()} " +
-                                "policy=${policy.id} action=resume_local",
-                        )
+                        val policySummary = "POST_DISCONNECT_POLICY trigger=$trigger mode=abnormal " +
+                            "policy=${policy.id} action=resume_local continuityGuard=false"
+                        AppLog.i(TAG, policySummary)
+                        event(policySummary)
                     }
                 }
             }
@@ -3072,6 +3181,16 @@ class CastService : Service() {
                 runCatching { proj.unregisterCallback(cb) }
             }
             runCatching { proj?.stop() }
+        }
+        if (continuityTarget != null) {
+            localContinuityGuard.arm(
+                context = applicationContext,
+                targetPackage = continuityTarget.packageName,
+                targetTokenKey = continuityTarget.tokenKey,
+                trigger = trigger,
+            )
+        } else {
+            localContinuityGuard.cancel("stop_without_continuity_guard")
         }
         val h = handle
         handle = 0L
