@@ -82,7 +82,7 @@
    - **高音量保护与安全音量上限（Android & iOS 双端对齐）**：提供「高音量保护」总开关（默认开启）与展开态「安全音量上限」步进滑块（默认 `60%`，范围 `30%–90%`，步进 `5%`），持久化至本地偏好并实时同步至 L1 Rust `cozyting_set_volume_guard_policy`。
    - **自动识别正在播放的音源总开关**（Android，默认开启，仅从常用音源中已授权自动识别的 App 选取：无感单 App 投送中支持按连续发声自动热切以覆盖无 `MediaSession` 视频 App，兼容模式与待机仅支持 `MediaSession`）、**打开时自动连接上次音箱开关（Android & macOS 双端对齐 · 严格默认关闭）**（持久化键 `auto_connect_last_speakers`，默认 `false`，老用户升级零意外自动开投；关闭时完全保持现有手动「恢复上次」体验不变；开启后仅在同时满足以下全部安全条件时自动恢复上次音箱：① 当前处于待机未投送且未连接中；② 上次音箱组合存在可恢复目标，冷启动缓存为空时允许延后至首次发现扫描完成后触发一次；③ 已有有效音源——Android 含无感全局媒体/测试静音，macOS 要求目标音源 App 正在运行或测试静音；④ 无需额外系统授权弹窗——Android 兼容模式需要 `MediaProjection` 录屏授权弹窗或无感模式未配对/Shizuku 未授权时一律静默跳过，绝不强弹系统框；⑤ 严格防误重连与防循环：用户主动点击「本机播放」或通过通知栏停投后抑制自动重连，直至用户再次手动起投或应用冷启动；从设置页、音源选择页、关于页、日志页等内部子页面返回时绝不触发；每次新待机进入会话最多尝试 1 次，失败不循环重试）、**断连后音源行为拆分（Android & macOS 双端对齐）**：将原单一断连后行为拆分为两项独立两段式设置 `[暂停播放 | 切回本机播放]`，并对老版本单一键 `post_disconnect_playback_action` 做无损向下兼容回退（仅当新键未持久化时沿用旧键，全新安装按新默认值生效）：① **手动断开连接后**（持久化键 `manual_disconnect_playback_action`，默认「切回本机播放」`resume_local`）——主界面、悬浮控制卡或通知栏主动停投遵循该设置（内部静音恢复重连 `EXTRA_SKIP_POST_DISCONNECT_PAUSE` 仍跳过暂停）；② **连接异常自动停投后**（持久化键 `abnormal_disconnect_playback_action`，默认「暂停播放」`pause_playback`）——全部活跃音箱断连熔断自动收口遵循该设置，向当前活跃且正在播放的音源下发一次显式暂停指令（绝不误触播放/翻转且无活跃会话时静默跳过），防止夜间或公共场合切回手机/Mac 扬声器外放；选「切回本机播放」时仅停止投送并释放本机静音/环回捕获，让扬声器或已连接的蓝牙耳机直接继续出声；iOS 端同步保留偏好模型，受沙箱限制无法强停第三方 App 媒体会话时仅释放自身捕获会话。
    - **连上蓝牙耳机时自动切回本机（持久化键 `auto_switch_on_bluetooth_headphones`，Android 已落地 · 严格默认关闭 `false`）**：① **Android 零权限实现**：通过 `AudioManager.registerAudioDeviceCallback` 监听音频输出设备变更，**不修改 `AndroidManifest.xml`、不申请 `BLUETOOTH_CONNECT` 运行时权限**；仅在活跃投送中且开关开启时生效，严格匹配新接入的蓝牙媒体输出 Sink（`TYPE_BLUETOOTH_A2DP`、`TYPE_HEARING_AID`、API 31+ `TYPE_BLE_HEADSET` / `TYPE_BLE_SPEAKER` 且 `isSink == true`），严格忽略起投前已连接的存量设备与注册首次全量回调（设备断开移除后允许后续重新佩戴时再次触发），并明确排除仅通话通道 `TYPE_BLUETOOTH_SCO`（如智能手表）及有线/USB 耳机；触发自动切回时立即停止投送并释放本机静音/无感环回、**强制覆盖常规断连的「暂停播放」偏好（绝不下发 `PAUSE`）**让音源无缝继续在蓝牙耳机中播放，同步刷新通知与快捷磁贴、抑制自动重连并绝不触发异常断连提醒或 `SILENCE_RECOVERY` 告警；② **Apple（macOS / iOS）跨端边界**：`CozyTingCoreKit` `PreferencesStore` 同步持久化对齐键 `auto_switch_on_bluetooth_headphones`（默认 `false`）；macOS 设置页暂不暴露空壳开关（后续通过 Core Audio `kAudioHardwarePropertyDevices` + `kAudioDeviceTransportTypeBluetooth` / `BluetoothLE` 输出流变更对齐），iOS 端规划在 iOS 壳落地时通过 `AVAudioSession.routeChangeNotification` 对齐。
-   - **系统权限入口（Android）**：通知使用权实时状态与直达入口（Android）、电池优化豁免实时状态与直达入口（Android）。
+   - **系统权限与状态栏实时胶囊入口（Android）**：通知使用权实时状态与直达入口（Android）、电池优化豁免实时状态与直达入口（Android）；Android 16（API 36+）额外展示「状态栏实时胶囊」开关（默认开启，可一键关闭以恢复普通前台通知；Android 10–15 自动隐藏）。
 3. **连接与调试（默认折叠）**：手动添加音箱 IP、音源模式分段选择（选定 App / 测试静音）、播放延迟（ms）输入框与同行右侧「生效」主按钮（支持 50–5000ms 及留空/0 自动；投送中点击直接调用 L1 `cozyting_engine_set_playback_delay` / `NativeBridge.setPlaybackDelay` 清缓冲并热重锚广播 `TIME_OFFSET` 即时生效，无需断连重连，待机时保存并在下次连接生效；Android 与未来 iOS 共用同一交互与 L1 能力）、房间参考模式分段选择、认证模式分段选择、验收变体本地探针。
 4. **关于与更新（Android & iOS 双端对齐 · 方案 C 单入口 + 独立二级页）**：
    - **设置首页单入口**：问题反馈置顶之后，放置一行清爽入口 `关于窝爱听 / About CozyTing`（副标题展示当前检查状态或新版本提示；有新版本时右侧亮主题蓝圆点 + `vX.Y.Z` 实心胶囊 + `›`，无新版本时右侧仅显示低调当前版本号 `vX.Y.Z` + `›`）；列表风格与「高级与调试」一致。
@@ -119,16 +119,27 @@
 - 统一画布 `24×24`，描边图标统一 `stroke-width="1.85"`、`stroke-linecap="round"`、`stroke-linejoin="round"`。
 - Android 转为 `res/drawable/ic_ui_*.xml`（通过 `tint` 跟随 `UiPalette` 着色）；iOS 导入 Asset Catalog 并设为 `Template Image`。
 
-## 5. 系统常驻通知文案规范（Android 前台服务 · 方案 2）
+## 5. 系统常驻通知与状态栏实时胶囊规范（Android 前台服务 · 方案 1 / Android 16 原生 Live Updates）
 
-- **标题**：直指运行状态与音源名，避免暴露「无感/选定 App/配置延迟/E2E估」等工程术语：
-  - 正常投送：`正在投送 · <音源名>`（全局媒体为 `正在投送 · 全局媒体`，静音测试为 `静音测试中`）
+- **标题与专辑封面**：直指正在播放曲目或运行状态与音源名，避免暴露「无感/选定 App/配置延迟/E2E估」等工程术语；存在有效专辑封面时通过 `setLargeIcon` 展示：
+  - 正常投送且读取到曲目：`曲名 · 歌手`（无歌手时仅 `曲名`）；无曲目元数据时回退 `正在投送 · <音源名>`（全局媒体为 `正在投送 · 全局媒体`，静音测试为 `静音测试中`）
   - 连接中：`正在连接 · <音源名>`
   - 已暂停：`已暂停投送 · <音源名>`
 - **收起态正文（严格单行定长，不随设备数增长）**：
   - **1 台设备**：直接显示真实设备名并附带点击提示（如 `客厅音箱 · 点击打开控制卡`；异常时先显状态如 `客厅音箱 · 重连中 · 点击打开控制卡`；无缓存名时回退完整 IP）。
   - **≥ 2 台设备**：统一简洁纯计数并附带点击提示（正常：`N 台设备同步播放 · 点击打开控制卡`；全部连接中：`正在连接 N 台设备 · 点击打开控制卡`；已暂停：`N 台设备 · 点击打开控制卡`；存在多项并发异常如重连+断开时优先保留完整异常计数避免截断）。
-- **下拉展开态（`BigTextStyle`）**：≥ 2 台设备时列出具体音箱明细（`• 设备名 · 状态`），异常设备置顶排序，最多展示前 5 台，超出末尾折叠为 `…等共 N 台设备`；操作按钮保留 `设备与音量`（直达 `QuickCastPanelActivity` 悬浮控制卡）、`暂停/恢复` 与 `停止`，且点击通知正文同样拉起悬浮控制卡。常驻前台通知渠道名称统一为 `窝爱听 · 投送状态`（保持 `IMPORTANCE_LOW` 静默特性）。
+- **Android 16（API 36+）原生状态栏实时胶囊（Live Updates）与平滑降级**：
+  - 声明非运行时权限 `android.permission.POST_PROMOTED_NOTIFICATIONS`；所有高版本 API 隔离于 `compat/LiveUpdateNotificationCompat`，保障 `minSdk = 29` 与 `NewApi = 0`。
+  - 严格遵守 Android 16 Live Updates 规范：`setOngoing(true)` + `setOnlyAlertOnce(true)`，严禁使用 `RemoteViews`（`setCustomContentView` 等）或 `setColorized(true)`；新增独立静默 `IMPORTANCE_DEFAULT` 通知渠道 `cast_live`（关闭铃声、震动、呼吸灯与角标，不破坏既有 `cast` `IMPORTANCE_LOW` 渠道），并附加 `EXTRA_REQUEST_PROMOTED_ONGOING` 与超简短三语胶囊文案（如单箱 `35%`、多箱 `2台·35%` / `2·35%`、静音 `静音` / `Muted` / `ミュート`、暂停 `已暂停` / `Paused` / `一時停止`）。
+  - **设置页一键开关**：Android 16+ 在设置页「投送与系统权限」卡片提供「状态栏实时胶囊」开关（默认开启），关闭后立即回落至普通 `cast`（`IMPORTANCE_LOW`）常驻通知；Android 10–15（API 29–35）自动平滑降级为普通前台通知且不展示该开关。
+  - **低频事件驱动刷新与停投即撤**：仅在开投、停投、音箱列表/状态变化、曲目元数据或播放态变化、以及防抖（`500ms`）音量变化时刷新通知，严禁按秒因播放进度刷新以免与 ROM 音乐岛冲突；停止投送时立即取消防抖任务并调用 `stopForeground(STOP_FOREGROUND_REMOVE)` + `cancel` 秒撤胶囊与通知。
+- **点击通知直达透明悬浮控制卡（零跳板）**：
+  - 通知正文 `setContentIntent` 直接使用 `PendingIntent.getActivity(...)` 拉起透明浮层 `QuickCastPanelActivity`（严禁经 `BroadcastReceiver` 或 `Service` 跳板以规避 Android 12+ 通知跳板拦截），用户停留在原 App 画面之上完成切箱/调音，悬浮卡右上角保留轻入口直达完整主界面 `MainActivity`。
+- **下拉展开态与快捷操作栏（严格 ≤ 3 个按钮）**：
+  - 正文展开（`BigTextStyle`）：≥ 2 台设备时列出具体音箱明细（`• 设备名 · 状态`），异常设备置顶排序，最多展示前 5 台，超出末尾折叠为 `…等共 N 台设备`。
+  - 底部快捷按钮按活跃媒体会话动态适配且绝不超过 3 个：
+    - **存在可控制活跃媒体会话时**：`上一首` / `暂停或播放` / `下一首`，复用 `NowPlayingTracker` + `MediaControlDispatchPolicy` 播控管线（完整兼容 Media3 播放器）；
+    - **无可控制活跃媒体会话时**（如未授通知使用权或静音测试）：优雅降级为 `静音或取消静音`（复用共享静音与高音量保护上限策略）/ `停止`。
 - **全员连接异常自动停投收口与独立高优先级提醒通知渠道（Android & macOS 语义对齐）**：
   - 当投送会话中全部活跃接收端均进入重连熔断 `error`（如 Wi-Fi 断开或夜间超时完成 3 次重连熔断；严格排除 `#168` 已处理的 `external_takeover` 接管场景以及仍有其他音箱正常播送/连接/重连中的部分异常场景）时，客户端自动结束本次无效投送并立即释放本机静音 / Shizuku 单 App 环回 / macOS Process Tap 静音，同时抑制误报 `SILENCE_RECOVERY`，确保手机扬声器、蓝牙耳机或 Mac 音频永不被静默截留，并按用户「连接异常自动停投后」偏好（默认暂停播放，可切换为切回本机播放）执行收口动作（手动断开连接遵循独立的「手动断开连接后」偏好，默认切回本机播放；若由「连上蓝牙耳机自动切回」触发停投则强制继续播放且绝不发送异常断连横幅）。
   - **Android 独立异常提醒渠道**：新增独立 `IMPORTANCE_HIGH` 通知渠道 `cast_alerts`（三语名称与说明：`窝爱听 · 异常提醒` / `CozyTing · Disconnect Alerts` / `CozyTing · 切断アラート`，用户可在系统通知设置中单独关闭而不影响常驻状态通知）。仅在全员连接异常触发自动停投收口时发送一次可划掉提醒横幅（手动停止投送绝不弹窗打扰），简明摘要断连音箱与已执行的收口动作（已释放静音并暂停播放 vs 已切回本机播放），点击直达 `QuickCastPanelActivity` 悬浮控制卡便于一键重连；重新开投时自动清理历史提醒。
@@ -156,7 +167,7 @@
 
 - **Android 端入口与生命周期（API 29–36 全兼容）**：
   - **控制中心快捷磁贴（`CastTileService`）**：复用与新版品牌图标（F2 深夜亮灯小屋 + 垂尾小猫 + 音符）同源的 `24dp` 纯白 `evenOdd` 真镂空单色矢量 `ic_stat_miplay`（同步用于状态栏常驻通知小图标与悬浮控制卡跳转圆钮）；消费 `CastService.lastStats` 实时聚合接收端状态（并在 `CastService` 检测到聚合状态跃迁时主动调用 `QuickSettingsTileCompat.requestListeningState` 刷新磁贴）：空闲或全员异常自动收口后为 `STATE_INACTIVE`（暗显，副标题 `点击选择音箱`）；投送中为 `STATE_ACTIVE`（正常 `%d 台 · %d%%`、已暂停 `%d 台 · 已暂停`、重连中 `%d 台 · 重连中`、部分异常 `%d 台 · %d 台异常`）；若服务尚未完成停投而全部接收端已处于 `error`，强制切为 `STATE_INACTIVE` 并显示 `连接异常` 副标题，不再与正常投送混淆（小米 HyperOS 等 1×1 圆形磁贴同步以图标亮/暗反显区分）。点击通过 `compat/QuickSettingsTileCompat.startActivityAndCollapse`（API 34+ 自动走 `PendingIntent` 重载，锁屏经 `unlockAndRun` 解锁后触发）收起系统栏并弹出透明悬浮控制卡，不拉起主界面；`MainActivity` 注册 `android.service.quicksettings.action.QS_TILE_PREFERENCES`，**长按磁贴直达 App 首页**（不再兜底跳转系统应用信息页）。
-  - **通知栏直达入口（`CastService`）**：投送中常驻通知正文与首枚按钮 `设备与音量` 均直达同一悬浮控制卡。
+  - **通知栏直达入口（`CastService`）**：投送中常驻通知（及 Android 16 状态栏实时胶囊）点击正文直接以 Activity `PendingIntent` 拉起同一悬浮控制卡，零跳板且保持底层 App 画面不切换；展开态底部按是否存在活跃可控制媒体会话分别展示 `上一首 / 暂停或播放 / 下一首` 或 `静音 / 停止`（≤ 3 按钮）。
   - **状态感知与首页/设置页双入口引导**：`CastTileService` 在 `onTileAdded` / `onStartListening` / `onTileRemoved` 与 `requestAddTileService` 回调中自动同步 `qsTileAdded` 状态；首页 `MainActivity` 输出设备卡片底部在「未添加且未手动关闭」时展示一条紧凑可关闭的 Style B 轻引导条（API 33+ 一键调起系统添加确认，API 29–32 弹出 3 步引导并支持试弹悬浮卡），添加成功或点击 `×` 后自动隐藏不再打扰；设置页「控制中心快捷磁贴」同步展示 `已添加` / `一键添加` 状态徽标。
 - **悬浮控制卡视觉与复用结构（`QuickCastPanelActivity`）**：
   - 独立透明任务栈（`Theme.CozyTing.QuickPanel`、`taskAffinity=""`、`excludeFromRecents="true"`），左右外边距保持单侧 **`24dp`**（`screenW - 48dp` 且最大宽 `360dp`、小屏保底 `280dp`），确保在各尺寸手机屏幕上保持舒展的居中悬浮呼吸感；关闭主题自带黑幕（`backgroundDimEnabled=false`）避免双重压暗：Android 12+（API 31+）启用 `FLAG_BLUR_BEHIND` 窗口背景毛玻璃模糊配合轻透遮罩与磨砂玻璃卡面（深色 ~58% 透黑 / 浅色 ~70% 透白 + 细玻璃描边），API 29–30 自动提高不透明度回退以保障无模糊时的文字对比度；点击空白遮罩或返回键直接关闭并留在原音乐 App。

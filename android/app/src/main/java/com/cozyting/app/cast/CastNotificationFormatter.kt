@@ -185,6 +185,64 @@ object CastNotificationFormatter {
         return DisconnectAlertCopy(title = strings.title, body = body)
     }
 
+    data class CapsuleStrings(
+        val paused: String,
+        val connecting: String,
+        val reconnecting: String,
+        val mutedSingle: String,
+        val mutedMulti: (Int) -> String,
+        val multiVolume: (Int, Int) -> String,
+    ) {
+        companion object {
+            val DEFAULT_ZH = CapsuleStrings(
+                paused = "已暂停",
+                connecting = "连接中",
+                reconnecting = "重连中",
+                mutedSingle = "静音",
+                mutedMulti = { "${it}台·静音" },
+                multiVolume = { count, vol -> "${count}台·${vol}%" },
+            )
+
+            fun fromContext(context: Context): CapsuleStrings = CapsuleStrings(
+                paused = context.getString(R.string.cast_capsule_paused),
+                connecting = context.getString(R.string.cast_capsule_connecting),
+                reconnecting = context.getString(R.string.cast_capsule_reconnecting),
+                mutedSingle = context.getString(R.string.cast_capsule_muted_single),
+                mutedMulti = { count -> context.getString(R.string.cast_capsule_muted_multi, count) },
+                multiVolume = { count, vol -> context.getString(R.string.cast_capsule_multi_volume, count, vol) },
+            )
+        }
+    }
+
+    /**
+     * 格式化 Android 16 状态栏实时胶囊超简短文本（如 `35%` / `2台·35%` / `静音` / `已暂停`），
+     * 严控字数以适配顶部胶囊空间，不暴露工程术语。
+     */
+    fun formatCapsuleText(
+        paused: Boolean,
+        statsJson: String,
+        fallbackIps: List<String> = emptyList(),
+        volumePercent: Int,
+        isMuted: Boolean = false,
+        strings: CapsuleStrings = CapsuleStrings.DEFAULT_ZH,
+    ): String {
+        val receivers = parseReceivers(statsJson, fallbackIps, emptyMap(), paused)
+        val count = receivers.size.coerceAtLeast(1)
+        val allConnecting = receivers.isNotEmpty() && receivers.all { it.status == ReceiverStatus.CONNECTING }
+        val anyReconnecting = receivers.any { it.status == ReceiverStatus.RECONNECTING }
+        val clampedVol = volumePercent.coerceIn(0, 100)
+        val effectiveMuted = isMuted || clampedVol == 0
+        return when {
+            paused -> strings.paused
+            allConnecting -> strings.connecting
+            anyReconnecting -> strings.reconnecting
+            effectiveMuted && count >= 2 -> strings.mutedMulti(count)
+            effectiveMuted -> strings.mutedSingle
+            count >= 2 -> strings.multiVolume(count, clampedVol)
+            else -> "${clampedVol}%"
+        }
+    }
+
     fun format(
         source: String,
         scopeMode: CaptureScopeMode,
@@ -195,6 +253,8 @@ object CastNotificationFormatter {
         fallbackIps: List<String> = emptyList(),
         deviceNamesByIp: Map<String, String> = emptyMap(),
         strings: Strings = Strings.DEFAULT_ZH,
+        trackTitle: String? = null,
+        trackArtist: String? = null,
     ): NotificationCopy {
         val receivers = parseReceivers(statsJson, fallbackIps, deviceNamesByIp, paused)
         val allConnecting = receivers.isNotEmpty() && receivers.all { it.status == ReceiverStatus.CONNECTING }
@@ -207,6 +267,8 @@ object CastNotificationFormatter {
             paused = paused,
             allConnecting = allConnecting,
             strings = strings,
+            trackTitle = trackTitle,
+            trackArtist = trackArtist,
         )
         val collapsed = formatCollapsed(receivers, paused, allConnecting, strings)
         val expanded = formatExpanded(receivers, strings)
@@ -225,6 +287,8 @@ object CastNotificationFormatter {
         paused: Boolean,
         allConnecting: Boolean,
         strings: Strings,
+        trackTitle: String? = null,
+        trackArtist: String? = null,
     ): String {
         if (source != "app") {
             return when {
@@ -232,6 +296,11 @@ object CastNotificationFormatter {
                 allConnecting -> strings.silentConnecting
                 else -> strings.silentPlaying
             }
+        }
+        val cleanTrack = trackTitle?.trim().orEmpty()
+        if (!paused && !allConnecting && cleanTrack.isNotEmpty()) {
+            val cleanArtist = trackArtist?.trim().orEmpty()
+            return if (cleanArtist.isNotEmpty()) "$cleanTrack · $cleanArtist" else cleanTrack
         }
         val sourceName = when {
             scopeMode == CaptureScopeMode.GLOBAL_MEDIA -> strings.globalMedia

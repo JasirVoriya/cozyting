@@ -29,6 +29,7 @@ class NowPlayingTracker(
     private val onUpdate: (NowPlayingInfo) -> Unit,
     private val onSessionsChanged: (List<ActiveMediaSessionSelector.SessionSnapshot>) -> Unit = {},
     private val publishMetadata: Boolean = true,
+    private val ignoreSameStateProgressUpdates: Boolean = !publishMetadata,
 ) {
     private class ObservedController(
         val token: MediaSession.Token,
@@ -40,6 +41,18 @@ class NowPlayingTracker(
         var listOrderIndex: Int,
     )
 
+    private data class PublishedFingerprint(
+        val tokenKey: String?,
+        val playbackState: Int?,
+        val isPlaying: Boolean?,
+        val title: String?,
+        val artist: String?,
+        val durationMs: Long?,
+        val positionMs: Long?,
+        val artworkSignature: String,
+        val sourcePackage: String?,
+    )
+
     private val main = Handler(Looper.getMainLooper())
     private val msm = context.getSystemService(MediaSessionManager::class.java)
     private val observed = linkedMapOf<MediaSession.Token, ObservedController>()
@@ -49,6 +62,7 @@ class NowPlayingTracker(
     private var listenerRegistered = false
     private var seqCounter = 0L
     private var lastEmittedSnapshots: List<ActiveMediaSessionSelector.SessionSnapshot>? = null
+    private var lastPublishedFingerprint: PublishedFingerprint? = null
     private var pendingFallbackGeneration = 0L
     private var pendingPlayPauseFallback: MediaControlDispatchPolicy.PendingPlayPauseFallback? = null
     private var pendingPlayPauseFallbackRunnable: Runnable? = null
@@ -57,6 +71,7 @@ class NowPlayingTracker(
     internal var dispatchMediaButtonOverrideForTest: ((MediaController, Int) -> Boolean)? = null
     internal var packageNameOverrideForTest: ((MediaController) -> String)? = null
     internal var playbackStateOverrideForTest: ((MediaController) -> Int?)? = null
+    internal var activeSessionsProviderForTest: (() -> List<MediaController>?)? = null
 
     private fun resolvePackageName(target: MediaController): String =
         packageNameOverrideForTest?.invoke(target) ?: target.packageName.orEmpty()
@@ -65,7 +80,7 @@ class NowPlayingTracker(
         playbackStateOverrideForTest?.invoke(target) ?: target.playbackState?.state
 
     private val sessionsListener =
-        MediaSessionManager.OnActiveSessionsChangedListener { refreshControllers(it) }
+        MediaSessionManager.OnActiveSessionsChangedListener { refreshControllers(it, skipPublishIfUnchanged = true) }
 
     private val listenerConnectedCallback: () -> Unit = {
         main.post { refresh() }
@@ -76,7 +91,8 @@ class NowPlayingTracker(
         val cn = ComponentName(context, NowPlayingNotificationListener::class.java)
         ensureSessionListenerRegistered(cn)
         runCatching {
-            refreshControllers(msm?.getActiveSessions(cn))
+            val sessions = activeSessionsProviderForTest?.invoke() ?: msm?.getActiveSessions(cn)
+            refreshControllers(sessions, skipPublishIfUnchanged = false)
         }.onFailure {
             AppLog.i(TAG, "MediaSession 不可用: ${it.message}")
             listenerRegistered = false
@@ -110,6 +126,7 @@ class NowPlayingTracker(
         controller = null
         initialized = false
         lastEmittedSnapshots = null
+        lastPublishedFingerprint = null
     }
 
     /** 回到前台、刚授予通知使用权返回或低频兜底校验时主动补注册监听器并拉取活跃会话。 */
@@ -117,7 +134,8 @@ class NowPlayingTracker(
         val cn = ComponentName(context, NowPlayingNotificationListener::class.java)
         ensureSessionListenerRegistered(cn)
         runCatching {
-            refreshControllers(msm?.getActiveSessions(cn))
+            val sessions = activeSessionsProviderForTest?.invoke() ?: msm?.getActiveSessions(cn)
+            refreshControllers(sessions, skipPublishIfUnchanged = true)
         }.onFailure {
             listenerRegistered = false
         }
@@ -172,30 +190,36 @@ class NowPlayingTracker(
         return observed.values.firstOrNull { it.tokenKey == chosen.tokenKey }?.controller
     }
 
+    fun hasControllableSession(): Boolean = controller != null
+
+    fun currentPlaybackIsPlaying(): Boolean = isPlayingState(controller?.let { resolvePlaybackState(it) })
+
     fun playPause(): Boolean {
         val c = controller ?: return false
-        val st = c.playbackState?.state
+        val st = resolvePlaybackState(c)
         val action = MediaControlDispatchPolicy.resolvePlayPauseAction(st)
         dispatchControl(c, action, initialPlaybackState = st)
         return true
     }
 
-    fun skipNext() {
-        val c = controller ?: return
+    fun skipNext(): Boolean {
+        val c = controller ?: return false
         dispatchControl(
             target = c,
             action = MediaControlDispatchPolicy.ControlAction.SKIP_NEXT,
-            initialPlaybackState = c.playbackState?.state,
+            initialPlaybackState = resolvePlaybackState(c),
         )
+        return true
     }
 
-    fun skipPrevious() {
-        val c = controller ?: return
+    fun skipPrevious(): Boolean {
+        val c = controller ?: return false
         dispatchControl(
             target = c,
             action = MediaControlDispatchPolicy.ControlAction.SKIP_PREVIOUS,
-            initialPlaybackState = c.playbackState?.state,
+            initialPlaybackState = resolvePlaybackState(c),
         )
+        return true
     }
 
     fun seekTo(posMs: Long) {
@@ -348,7 +372,10 @@ class NowPlayingTracker(
     private fun isPlayingState(state: Int?): Boolean =
         MediaControlDispatchPolicy.isPlayingPlaybackState(state)
 
-    private fun refreshControllers(list: List<MediaController>?) {
+    private fun refreshControllers(
+        list: List<MediaController>?,
+        skipPublishIfUnchanged: Boolean = false,
+    ) {
         val incoming = list.orEmpty()
         val incomingTokens = incoming.mapTo(linkedSetOf()) { it.sessionToken }
 
@@ -399,8 +426,8 @@ class NowPlayingTracker(
                             cancelPendingPlayPauseFallback()
                         }
                         val nowPlaying = isPlayingState(state?.state)
-                        if (!publishMetadata && entry.wasPlaying == nowPlaying) {
-                            // 后台纯会话监听模式：忽略同一播放态下的定期进度刷新
+                        if (ignoreSameStateProgressUpdates && entry.wasPlaying == nowPlaying) {
+                            // 后台或低频通知模式：忽略同一播放态下的定期进度刷新
                             return
                         }
                         if (!entry.wasPlaying && nowPlaying) {
@@ -440,7 +467,7 @@ class NowPlayingTracker(
             }
         }
         initialized = true
-        reselectAndEmit()
+        reselectAndEmit(skipPublishIfUnchanged = skipPublishIfUnchanged)
     }
 
     private fun buildSnapshots(): List<ActiveMediaSessionSelector.SessionSnapshot> =
@@ -456,7 +483,7 @@ class NowPlayingTracker(
                 )
             }
 
-    private fun reselectAndEmit() {
+    private fun reselectAndEmit(skipPublishIfUnchanged: Boolean = false) {
         val snapshots = buildSnapshots()
         if (publishMetadata) {
             val preferredPkg = com.cozyting.app.CastService.targetPackage
@@ -474,7 +501,7 @@ class NowPlayingTracker(
             if (pendingPlayPauseFallback != null && pendingPlayPauseFallback?.tokenKey != activeTokenKey) {
                 cancelPendingPlayPauseFallback()
             }
-            publish()
+            publish(skipIfUnchanged = skipPublishIfUnchanged)
         }
         emitSessionsIfChanged(snapshots)
     }
@@ -485,9 +512,22 @@ class NowPlayingTracker(
         onSessionsChanged(snapshots)
     }
 
-    private fun publish() {
+    private fun publish(skipIfUnchanged: Boolean = false) {
         val c = controller
         if (c == null) {
+            val fp = PublishedFingerprint(
+                tokenKey = null,
+                playbackState = null,
+                isPlaying = null,
+                title = null,
+                artist = null,
+                durationMs = null,
+                positionMs = null,
+                artworkSignature = "",
+                sourcePackage = null,
+            )
+            if (skipIfUnchanged && fp == lastPublishedFingerprint) return
+            lastPublishedFingerprint = fp
             onUpdate(
                 NowPlayingInfo.unavailable("未取得正在播放（请在系统设置中开启通知使用权）"),
             )
@@ -495,6 +535,7 @@ class NowPlayingTracker(
         }
         val md = c.metadata
         val st = c.playbackState
+        val stateCode = resolvePlaybackState(c)
         val art: Bitmap? = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             ?: md?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
@@ -505,11 +546,26 @@ class NowPlayingTracker(
             ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
         val dur = md?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.takeIf { it > 0 }
         val pos = st?.position?.takeIf { it >= 0 }
-        val playing = when (st?.state) {
+        val playing = when (stateCode) {
             PlaybackState.STATE_PLAYING, PlaybackState.STATE_BUFFERING -> true
             PlaybackState.STATE_PAUSED, PlaybackState.STATE_STOPPED -> false
             else -> null
         }
+        val sourcePkg = packageNameOverrideForTest?.invoke(c) ?: c.packageName
+        val tokenKey = observed[c.sessionToken]?.tokenKey
+        val fp = PublishedFingerprint(
+            tokenKey = tokenKey,
+            playbackState = stateCode,
+            isPlaying = playing,
+            title = title,
+            artist = artist,
+            durationMs = dur,
+            positionMs = if (ignoreSameStateProgressUpdates) null else pos,
+            artworkSignature = NowPlayingInfo.artworkSignature(art),
+            sourcePackage = sourcePkg,
+        )
+        if (skipIfUnchanged && fp == lastPublishedFingerprint) return
+        lastPublishedFingerprint = fp
         onUpdate(
             NowPlayingInfo(
                 title = title,
@@ -518,7 +574,7 @@ class NowPlayingTracker(
                 positionMs = pos,
                 isPlaying = playing,
                 artwork = art,
-                sourcePackage = c.packageName,
+                sourcePackage = sourcePkg,
                 available = title != null || artist != null || art != null,
                 placeholderReasonZh = if (title == null) "会话无标题字段" else "",
             ),

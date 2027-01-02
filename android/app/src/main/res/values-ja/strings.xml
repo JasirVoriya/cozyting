@@ -606,6 +606,8 @@
 
     <!-- Cast Service & Foreground Notification -->
     <string name="cast_channel_name">CozyTing · キャスト状態</string>
+    <string name="cast_live_channel_name">CozyTing · ステータスバーカプセル</string>
+    <string name="cast_live_channel_desc">キャスト中にステータスバーへ台数と音量を表示します（無音・バイブなし）</string>
     <string name="cast_alert_channel_name">CozyTing · 切断アラート</string>
     <string name="cast_alert_channel_desc">全スピーカーの接続エラーで自動停止した際に通知バナーで知らせます（個別にオフ可能）</string>
     <string name="cast_alert_disconnect_title">スピーカー接続エラー · キャストを停止しました</string>
@@ -615,9 +617,20 @@
     <string name="cast_alert_disconnect_single_local">%1$s が切断されました。本機再生に戻しました · タップで再接続</string>
     <string name="cast_alert_disconnect_multi_local">%1$d 台のスピーカーが切断されました。本機再生に戻しました · タップで再接続</string>
     <string name="cast_alert_disconnect_generic_local">スピーカーとの接続が切れました。本機再生に戻しました · タップで再接続</string>
+    <string name="cast_action_prev">前の曲</string>
+    <string name="cast_action_play">再生</string>
     <string name="cast_action_pause">一時停止</string>
+    <string name="cast_action_next">次の曲</string>
     <string name="cast_action_resume">再開</string>
+    <string name="cast_action_mute">ミュート</string>
+    <string name="cast_action_unmute">ミュート解除</string>
     <string name="cast_action_stop">停止</string>
+    <string name="cast_capsule_paused">一時停止</string>
+    <string name="cast_capsule_connecting">接続中</string>
+    <string name="cast_capsule_reconnecting">再接続</string>
+    <string name="cast_capsule_muted_single">ミュート</string>
+    <string name="cast_capsule_muted_multi">%1$d台·消音</string>
+    <string name="cast_capsule_multi_volume">%1$d台·%2$d%%</string>
     <string name="cast_notif_silent_paused">一時停止 · 無音テスト</string>
     <string name="cast_notif_silent_connecting">接続中 · 無音テスト</string>
     <string name="cast_notif_silent_playing">無音テスト中</string>
@@ -746,6 +759,8 @@
     <string name="quick_panel_source_title">音源アプリ</string>
     <string name="quick_panel_source_choose">音源アプリを選択</string>
     <string name="quick_panel_source_global_badge">全体メディア</string>
+    <string name="settings_live_capsule_title">ステータスバーのライブカプセル</string>
+    <string name="settings_live_capsule_sub">キャスト中にステータスバーへライブカプセルを表示し、タップで操作パネルを開きます。オフにすると通常通知に戻ります</string>
     <string name="settings_qs_tile_title">クイック設定タイル</string>
     <string name="settings_qs_tile_sub">タップでフローティングカード、長押しでホームを直接開く</string>
     <string name="settings_qs_tile_add_btn">ワンタップ追加</string>

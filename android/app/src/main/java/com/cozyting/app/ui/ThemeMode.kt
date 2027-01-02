@@ -119,6 +119,11 @@ class PrefsCastSettingsStore(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_SWITCH_ON_BLUETOOTH_HEADPHONES, false)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_SWITCH_ON_BLUETOOTH_HEADPHONES, value).apply()
 
+    /** Android 16+ 状态栏实时胶囊（默认开启，可一键关闭以恢复普通通知）。 */
+    var liveUpdateCapsuleEnabled: Boolean
+        get() = prefs.getBoolean(KEY_LIVE_UPDATE_CAPSULE_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_LIVE_UPDATE_CAPSULE_ENABLED, value).apply()
+
     /** 是否开启高音量保护（默认开启：从安全区跨过上限时弹窗二次确认）。 */
     var volumeGuardEnabled: Boolean
         get() = prefs.getBoolean(KEY_VOLUME_GUARD_ENABLED, true)
@@ -320,6 +325,7 @@ class PrefsCastSettingsStore(context: Context) {
         internal const val KEY_MANUAL_DISCONNECT_PLAYBACK_ACTION = "manual_disconnect_playback_action"
         internal const val KEY_ABNORMAL_DISCONNECT_PLAYBACK_ACTION = "abnormal_disconnect_playback_action"
         internal const val KEY_AUTO_SWITCH_ON_BLUETOOTH_HEADPHONES = "auto_switch_on_bluetooth_headphones"
+        internal const val KEY_LIVE_UPDATE_CAPSULE_ENABLED = "live_update_capsule_enabled"
         private const val KEY_VOLUME_GUARD_ENABLED = "volume_guard_enabled"
         private const val KEY_VOLUME_GUARD_SAFE_LIMIT = "volume_guard_safe_limit"
         private const val KEY_SHOW_ALL = "show_all_discovered"
