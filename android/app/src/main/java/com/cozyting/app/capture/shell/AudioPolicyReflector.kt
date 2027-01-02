@@ -37,7 +37,11 @@ object AudioPolicyReflector {
         val muteHandling: AudioCaptureBackend.LocalMuteHandling,
         val statusLine: String,
         val diag: ShellCaptureProtocol.CaptureDiagMeta = ShellCaptureProtocol.CaptureDiagMeta(),
-        private val onRelease: () -> Unit,
+        private val onUnregisterPolicy: () -> Unit = {},
+        private val onClearFocusBridge: () -> Unit = {},
+        private val onQuitPolicyThread: () -> Unit = {},
+        private val stopRecordAction: () -> Unit = { record.stop() },
+        private val releaseRecordAction: () -> Unit = { record.release() },
     ) {
         @Volatile private var released = false
 
@@ -51,10 +55,35 @@ object AudioPolicyReflector {
         fun release() {
             if (released) return
             released = true
-            runCatching { record.stop() }
-            runCatching { record.release() }
-            runCatching { onRelease() }
+            releaseCaptureResources(
+                unregisterPolicy = onUnregisterPolicy,
+                stopRecord = stopRecordAction,
+                releaseRecord = releaseRecordAction,
+                clearFocusBridge = onClearFocusBridge,
+                quitPolicyThread = onQuitPolicyThread,
+            )
         }
+    }
+
+    /**
+     * 严格释放顺序：
+     * 1. 先 `unregisterAudioPolicy`：确保系统先撤销 `AudioMix` 环回路由与外部焦点策略，让音源 `AudioTrack`
+     *    平滑切回本机/蓝牙输出，且期间 `REMOTE_SUBMIX` 消费端与焦点桥仍有效；
+     * 2. 再停止并释放 `AudioRecord` 消费端；
+     * 3. 最后清空 `focusBridge` 并安全退出 `policyThread`。
+     */
+    internal fun releaseCaptureResources(
+        unregisterPolicy: () -> Unit,
+        stopRecord: () -> Unit,
+        releaseRecord: () -> Unit,
+        clearFocusBridge: () -> Unit,
+        quitPolicyThread: () -> Unit,
+    ) {
+        runCatching { unregisterPolicy() }
+        runCatching { stopRecord() }
+        runCatching { releaseRecord() }
+        runCatching { clearFocusBridge() }
+        runCatching { quitPolicyThread() }
     }
 
     internal fun redactRegAddr(raw: String?): String {
@@ -276,18 +305,18 @@ object AudioPolicyReflector {
                         "无法为 AudioMix 创建 AudioRecord"
                     },
                 ).also {
-                    focusBridge?.clear()
-                    policyThread?.quitSafely()
-                    policyThread = null
                     unregisterQuietly(audioManager, finalPolicy)
+                    runCatching { focusBridge?.clear() }
+                    runCatching { policyThread?.quitSafely() }
+                    policyThread = null
                 }
 
             if (record.state != AudioRecord.STATE_INITIALIZED) {
-                runCatching { record.release() }
-                focusBridge?.clear()
-                policyThread?.quitSafely()
-                policyThread = null
                 unregisterQuietly(audioManager, finalPolicy)
+                runCatching { record.release() }
+                runCatching { focusBridge?.clear() }
+                runCatching { policyThread?.quitSafely() }
+                policyThread = null
                 return OpenResult.Error("AudioPolicy 创建的 AudioRecord 未初始化（state=${record.state}）")
             }
 
@@ -328,17 +357,15 @@ object AudioPolicyReflector {
                     muteHandling = muteHandling,
                     statusLine = status,
                     diag = diag,
-                    onRelease = {
-                        releaseBridge?.clear()
-                        unregisterQuietly(audioManager, finalPolicy)
-                        releaseThread?.quitSafely()
-                    },
+                    onUnregisterPolicy = { unregisterQuietly(audioManager, finalPolicy) },
+                    onClearFocusBridge = { releaseBridge?.clear() },
+                    onQuitPolicyThread = { releaseThread?.quitSafely() },
                 ),
             )
         } catch (t: Throwable) {
-            focusBridge?.clear()
             registeredPolicy?.let { unregisterQuietly(audioManager, it) }
-            policyThread?.quitSafely()
+            runCatching { focusBridge?.clear() }
+            runCatching { policyThread?.quitSafely() }
             val root = t.cause ?: t
             OpenResult.Error("AudioPolicy 隐藏 API 反射启动失败：${root.javaClass.simpleName}: ${root.message}")
         }
@@ -478,7 +505,6 @@ object AudioPolicyReflector {
                     muteHandling = AudioCaptureBackend.LocalMuteHandling.SYSTEM_ROUTE_LOOPBACK,
                     statusLine = "无感全局媒体捕获已启动（REMOTE_SUBMIX）",
                     diag = diag,
-                    onRelease = {},
                 ),
             )
         } catch (t: Throwable) {

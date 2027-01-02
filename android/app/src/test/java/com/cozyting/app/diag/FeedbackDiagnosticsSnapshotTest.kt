@@ -20,6 +20,7 @@ import com.cozyting.app.compat.NotificationPermissionCompat
 import com.cozyting.app.ui.AppLanguage
 import com.cozyting.app.ui.AppLocaleManager
 import com.cozyting.app.ui.FeedbackDialogController
+import com.cozyting.app.ui.PostDisconnectPlaybackAction
 import com.cozyting.app.ui.PrefsCastSettingsStore
 import com.cozyting.app.ui.ThemeMode
 import org.junit.After
@@ -100,6 +101,10 @@ class FeedbackDiagnosticsSnapshotTest {
         settings.showAllDiscovered = true
         settings.themeMode = ThemeMode.DARK
         settings.autoDetectAudioSource = false
+        settings.manualDisconnectPlaybackAction = PostDisconnectPlaybackAction.RESUME_LOCAL
+        settings.abnormalDisconnectPlaybackAction = PostDisconnectPlaybackAction.PAUSE_PLAYBACK
+        settings.autoSwitchOnBluetoothHeadphones = true
+        settings.liveUpdateCapsuleEnabled = false
         AppLocaleManager.saveSelectedLanguage(app, AppLanguage.EN)
 
         PrefsTargetAppStore(app).saveSelection(
@@ -166,6 +171,10 @@ class FeedbackDiagnosticsSnapshotTest {
         assertTrue(header.contains("source_mode: single_app"))
         assertTrue(header.contains("selected_target_package: com.example.music"))
         assertTrue(header.contains("auto_detect_audio_source: false"))
+        assertTrue(header.contains("manual_disconnect_playback_action: resume_local"))
+        assertTrue(header.contains("abnormal_disconnect_playback_action: pause_playback"))
+        assertTrue(header.contains("auto_switch_on_bluetooth_headphones: true"))
+        assertTrue(header.contains("live_update_capsule_enabled: false"))
         assertTrue(header.contains("show_all_discovered: true"))
         assertTrue(header.contains("app_language: en"))
         assertTrue(header.contains("theme_mode: dark"))

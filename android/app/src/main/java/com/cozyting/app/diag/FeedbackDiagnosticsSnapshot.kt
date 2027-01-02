@@ -48,6 +48,10 @@ data class FeedbackDiagnosticsSnapshot(
     val sourceMode: String,
     val selectedTargetPackage: String,
     val autoDetectAudioSource: Boolean,
+    val manualDisconnectPlaybackAction: String,
+    val abnormalDisconnectPlaybackAction: String,
+    val autoSwitchOnBluetoothHeadphones: Boolean,
+    val liveUpdateCapsuleEnabled: Boolean,
     // Discovery & UI
     val showAllDiscovered: Boolean,
     val appLanguage: String,
@@ -89,6 +93,10 @@ data class FeedbackDiagnosticsSnapshot(
             appendLine("selected_target_package: ${sanitizeTargetPackage(selectedTargetPackage)}")
         }
         appendLine("auto_detect_audio_source: $autoDetectAudioSource")
+        appendLine("manual_disconnect_playback_action: $manualDisconnectPlaybackAction")
+        appendLine("abnormal_disconnect_playback_action: $abnormalDisconnectPlaybackAction")
+        appendLine("auto_switch_on_bluetooth_headphones: $autoSwitchOnBluetoothHeadphones")
+        appendLine("live_update_capsule_enabled: $liveUpdateCapsuleEnabled")
         appendLine("show_all_discovered: $showAllDiscovered")
         appendLine("app_language: $appLanguage")
         appendLine("theme_mode: $themeMode")
@@ -212,6 +220,10 @@ data class FeedbackDiagnosticsSnapshot(
                 sourceMode = resolvedSourceMode,
                 selectedTargetPackage = sanitizeTargetPackage(rawTargetPkg),
                 autoDetectAudioSource = settings.autoDetectAudioSource,
+                manualDisconnectPlaybackAction = settings.manualDisconnectPlaybackAction.id,
+                abnormalDisconnectPlaybackAction = settings.abnormalDisconnectPlaybackAction.id,
+                autoSwitchOnBluetoothHeadphones = settings.autoSwitchOnBluetoothHeadphones,
+                liveUpdateCapsuleEnabled = settings.liveUpdateCapsuleEnabled,
                 showAllDiscovered = settings.showAllDiscovered,
                 appLanguage = AppLocaleManager.readSelectedLanguage(appCtx).id,
                 themeMode = settings.themeMode.id,
